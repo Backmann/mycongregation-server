@@ -135,54 +135,6 @@ async function main() {
     return `${roleOf.get(r.actor_user_id) || 'учётная запись уже удалена'} ${d(r.created_at)}`;
   };
 
-  // ---- every row, congregation by congregation ----
-  const congregations = await q(
-    `SELECT id, timezone FROM congregations ORDER BY created_at`,
-  );
-  const expected = {}; // table -> rows expected to disappear
-  const expectNulls = {}; // "table.col set" -> links expected to clear
-  const take = new Map(); // table -> Set of ids
-  let ci = 0;
-  for (const c of congregations) {
-    ci++;
-    const today = todayIn(new Date(), c.timezone);
-    const lines = [];
-    for (const rule of RETENTION_RULES) {
-      if (rule.kind === 'counted' || !rule.on) continue;
-      const table = TABLE[rule.key];
-      const cut = cutoffDate(today, rule.keep);
-      const where = await svc.pastWhere(rule, c.id, cut);
-      const ids = (
-        await ds
-          .getRepository(rule.entity)
-          .find({ where, withDeleted: true, select: { id: true } })
-      ).map((r) => r.id);
-      // Held back: past their time by age alone, kept by STILL_NEEDED.
-      if (rule.kind === 'soft-deleted' && (rule.heldIds || rule.keepWhile)) {
-        const all = (
-          await q(
-            `SELECT count(*)::int n FROM "${table}" WHERE congregation_id = $1 AND deleted_at < $2`,
-            [c.id, cut],
-          )
-        )[0].n;
-        if (all !== ids.length)
-          lines.push(
-            `  ${rule.key}: удерживается ${all - ids.length} (${rule.kept})`,
-          );
-      }
-      if (!ids.length) continue;
-      const set = take.get(table) || new Set();
-      ids.forEach((id) => set.add(id));
-      take.set(table, set);
-      lines.push(`  ${rule.key}: ${ids.length} — срок до ${cut}`);
-      for (const id of ids) lines.push('    ' + (await describeRow(table, id)));
-    }
-    if (lines.length) {
-      console.log(`\n== Собрание ${ci} (сегодня ${today})`);
-      lines.forEach((l) => console.log(l));
-    }
-  }
-
   async function describeRow(table, id) {
     const by = await deletedBy(table, id);
     if (table === 'absences') {
@@ -223,8 +175,13 @@ async function main() {
     if (table === 'special_events') {
       const [r] = await q(
         `SELECT type, date, end_date, deleted_at, elsewhere,
-                jsonb_typeof(co_revert_data) = 'array' AND jsonb_array_length(co_revert_data) > 0 has_revert
-           FROM special_events WHERE id = $1`,
+                jsonb_typeof(co_revert_data) = 'array' AND jsonb_array_length(co_revert_data) > 0 has_revert,
+                EXISTS (SELECT 1 FROM special_events o
+                         WHERE o.congregation_id = e.congregation_id AND o.type = e.type
+                           AND o.deleted_at IS NULL
+                           AND o.date <= coalesce(e.end_date, e.date)
+                           AND coalesce(o.end_date, o.date) >= e.date) live_twin
+           FROM special_events e WHERE id = $1`,
         [id],
       );
       const kids = [];
@@ -251,7 +208,7 @@ async function main() {
         Date.parse(d(r.date)) < Date.parse(d(r.deleted_at))
           ? 'уже прошло'
           : 'ещё не наступило';
-      return `событие ${short(id)}: вид ${r.type}${r.elsewhere ? ' (в другом месте)' : ''}, дата ${d(r.date)}${r.end_date ? '…' + d(r.end_date) : ''}, при удалении ${when}, данные отмены визита: ${yn(r.has_revert)}, удалено ${d(r.deleted_at)} — ${by}; уйдёт с ним: ${kids.join(', ') || 'ничего'}; потеряют ссылку: ${links.join(', ') || 'никто'}`;
+      return `событие ${short(id)}: вид ${r.type}${r.elsewhere ? ' (в другом месте)' : ''}, дата ${d(r.date)}${r.end_date ? '…' + d(r.end_date) : ''}, при удалении ${when}, данные отмены визита: ${yn(r.has_revert)}, на эти даты живое событие того же вида: ${yn(r.live_twin)}, удалено ${d(r.deleted_at)} — ${by}; уйдёт с ним: ${kids.join(', ') || 'ничего'}; потеряют ссылку: ${links.join(', ') || 'никто'}`;
     }
     if (table === 'talk_exchange') {
       const [r] = await q(
@@ -297,94 +254,163 @@ async function main() {
     return `${table} ${short(id)}`;
   }
 
-  // ---- what may go with them: the whole cascade closure, and cleared links ----
-  const gone = new Map([...take].map(([t, set]) => [t, new Set(set)]));
-  const leafCount = {}; // children without an id column, counted per parent table
-  for (let changed = true; changed; ) {
-    changed = false;
-    for (const f of cascade) {
-      const parents = [...(gone.get(f.target) || [])];
-      if (!parents.length) continue;
-      if (!hasId.has(f.t)) {
-        leafCount[`${f.t}.${f.col}`] = (
+  // What one rule's rows take with them: the whole cascade closure, the
+  // links that point at them, and their own links.
+  async function expectFor(table, ids) {
+    const take = new Map([[table, new Set(ids)]]);
+    const gone = new Map([...take].map(([t, set]) => [t, new Set(set)]));
+    const leafCount = {}; // children without an id column, counted per parent table
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (const f of cascade) {
+        const parents = [...(gone.get(f.target) || [])];
+        if (!parents.length) continue;
+        if (!hasId.has(f.t)) {
+          leafCount[`${f.t}.${f.col}`] = (
+            await q(
+              `SELECT count(*)::int n FROM "${f.t}" WHERE "${f.col}" = ANY($1::uuid[])`,
+              [parents],
+            )
+          )[0].n;
+          continue;
+        }
+        const kids = (
           await q(
-            `SELECT count(*)::int n FROM "${f.t}" WHERE "${f.col}" = ANY($1::uuid[])`,
+            `SELECT id FROM "${f.t}" WHERE "${f.col}" = ANY($1::uuid[])`,
             [parents],
           )
-        )[0].n;
-        continue;
+        ).map((r) => r.id);
+        const set = gone.get(f.t) || new Set();
+        for (const id of kids)
+          if (!set.has(id)) {
+            set.add(id);
+            changed = true;
+          }
+        gone.set(f.t, set);
       }
-      const kids = (
-        await q(`SELECT id FROM "${f.t}" WHERE "${f.col}" = ANY($1::uuid[])`, [
-          parents,
-        ])
-      ).map((r) => r.id);
-      const set = gone.get(f.t) || new Set();
-      for (const id of kids)
-        if (!set.has(id)) {
-          set.add(id);
-          changed = true;
-        }
-      gone.set(f.t, set);
+    }
+    for (const [t, set] of gone) expected[t] = (expected[t] || 0) + set.size;
+    for (const [key, n] of Object.entries(leafCount)) {
+      const t = key.split('.')[0];
+      expected[t] = (expected[t] || 0) + n;
+      cascadedTotal[t] = (cascadedTotal[t] || 0) + n;
+    }
+    // A row that goes takes its own links with it: counted as cleared too.
+    for (const f of fks) {
+      const own = [...(gone.get(f.t) || [])];
+      if (!own.length || f.kind !== 'n' || !hasId.has(f.t)) continue;
+      const n = (
+        await q(
+          `SELECT count(*)::int n FROM "${f.t}" WHERE id = ANY($1::uuid[]) AND "${f.col}" IS NOT NULL`,
+          [own],
+        )
+      )[0].n;
+      expectNulls[`${f.t}.${f.col} set`] =
+        (expectNulls[`${f.t}.${f.col} set`] || 0) + n;
+    }
+    for (const f of setNull) {
+      const parents = [...(gone.get(f.target) || [])];
+      if (!parents.length) continue;
+      const own = [...(gone.get(f.t) || [])];
+      const n = (
+        await q(
+          `SELECT count(*)::int n FROM "${f.t}" WHERE "${f.col}" = ANY($1::uuid[])
+             ${hasId.has(f.t) ? 'AND NOT (id = ANY($2::uuid[]))' : ''}`,
+          hasId.has(f.t) ? [parents, own] : [parents],
+        )
+      )[0].n;
+      expectNulls[`${f.t}.${f.col} set`] =
+        (expectNulls[`${f.t}.${f.col} set`] || 0) + n;
+    }
+    for (const [t, set] of gone) {
+      const n = set.size - (t === table ? ids.length : 0);
+      if (n) cascadedTotal[t] = (cascadedTotal[t] || 0) + n;
     }
   }
-  for (const [t, set] of gone) expected[t] = set.size;
-  for (const [key, n] of Object.entries(leafCount)) {
-    const t = key.split('.')[0];
-    expected[t] = (expected[t] || 0) + n;
+
+  // ---- rule by rule, in the order the night runs them ----
+  // Each rule is listed on the state the rules before it left, its own
+  // cascade and cleared links are counted, and then it removes — the same
+  // condition and the same delete as the night (applyDated). A row held only
+  // by a row an earlier rule removed goes with this rule, as at night.
+  const congregations = await q(
+    `SELECT id, timezone FROM congregations ORDER BY created_at`,
+  );
+  const expected = {}; // table -> rows expected to disappear
+  const expectNulls = {}; // "table.col set" -> links expected to clear
+  const cascadedTotal = {};
+  const done = {};
+  let bad = 0;
+  let ci = 0;
+  for (const c of congregations) {
+    ci++;
+    const today = todayIn(new Date(), c.timezone);
+    let header = false;
+    const say = (l) => {
+      if (!header) console.log(`\n== Собрание ${ci} (сегодня ${today})`);
+      header = true;
+      console.log(l);
+    };
+    for (const rule of RETENTION_RULES) {
+      if (rule.kind === 'counted' || !rule.on) continue;
+      const table = TABLE[rule.key];
+      const cut = cutoffDate(today, rule.keep);
+      const where = await svc.pastWhere(rule, c.id, cut);
+      const ids = (
+        await ds
+          .getRepository(rule.entity)
+          .find({ where, withDeleted: true, select: { id: true } })
+      ).map((r) => r.id);
+      if (rule.kind === 'soft-deleted' && (rule.heldIds || rule.keepWhile)) {
+        const all = (
+          await q(
+            `SELECT count(*)::int n FROM "${table}" WHERE congregation_id = $1 AND deleted_at < $2`,
+            [c.id, cut],
+          )
+        )[0].n;
+        if (all !== ids.length)
+          say(`  ${rule.key}: удерживается ${all - ids.length} (${rule.kept})`);
+      }
+      if (!ids.length) continue;
+      say(`  ${rule.key}: ${ids.length} — срок до ${cut}`);
+      for (const id of ids) say('    ' + (await describeRow(table, id)));
+      await expectFor(table, ids);
+      const res = await ds
+        .createQueryBuilder()
+        .delete()
+        .from(rule.entity)
+        .where(await svc.pastWhere(rule, c.id, cut))
+        .execute();
+      done[rule.key] = (done[rule.key] || 0) + (res.affected ?? 0);
+      if ((res.affected ?? 0) !== ids.length) {
+        bad++;
+        say(
+          `  НЕ ТАК ${rule.key}: перечислено ${ids.length}, удалено ${res.affected}`,
+        );
+      }
+    }
   }
-  // A row that goes takes its own links with it: counted as cleared too.
-  for (const f of fks) {
-    const own = [...(gone.get(f.t) || [])];
-    if (!own.length || f.kind !== 'n' || !hasId.has(f.t)) continue;
-    const n = (
-      await q(
-        `SELECT count(*)::int n FROM "${f.t}" WHERE id = ANY($1::uuid[]) AND "${f.col}" IS NOT NULL`,
-        [own],
-      )
-    )[0].n;
-    expectNulls[`${f.t}.${f.col} set`] =
-      (expectNulls[`${f.t}.${f.col} set`] || 0) + n;
-  }
-  for (const f of setNull) {
-    const parents = [...(gone.get(f.target) || [])];
-    if (!parents.length) continue;
-    const own = [...(gone.get(f.t) || [])];
-    const n = (
-      await q(
-        `SELECT count(*)::int n FROM "${f.t}" WHERE "${f.col}" = ANY($1::uuid[])
-           ${hasId.has(f.t) ? 'AND NOT (id = ANY($2::uuid[]))' : ''}`,
-        hasId.has(f.t) ? [parents, own] : [parents],
-      )
-    )[0].n;
-    expectNulls[`${f.t}.${f.col} set`] =
-      (expectNulls[`${f.t}.${f.col} set`] || 0) + n;
-  }
-  const cascaded = [...gone]
-    .map(([t, set]) => [t, set.size - (take.get(t)?.size || 0)])
-    .filter(([, n]) => n > 0);
+  const cascaded = Object.entries(cascadedTotal).filter(([, n]) => n > 0);
   console.log(
-    `\n== Уйдёт вместе с ними (каскадом): ${
-      cascaded
-        .map(([t, n]) => `${t} ${n}`)
-        .concat(
-          Object.entries(leafCount)
-            .filter(([, n]) => n)
-            .map(([k, n]) => `${k} ${n}`),
-        )
-        .join(', ') || 'ничего'
-    }`,
+    `\n== Уйдёт вместе с ними (каскадом): ${cascaded.map(([t, n]) => `${t} ${n}`).join(', ') || 'ничего'}`,
   );
 
-  // ---- the removal, on the copy ----
-  const done = {};
+  // The night itself, after the list: nothing may be left for it.
+  const left = {};
   for (const c of congregations)
     for (const [k, n] of Object.entries(await svc.applyDated(c.id)))
-      done[k] = (done[k] || 0) + n;
+      if (n) left[k] = (left[k] || 0) + n;
+  if (Object.keys(left).length) {
+    bad++;
+    console.log(
+      `  НЕ ТАК ночное удаление нашло ещё: ${Object.entries(left)
+        .map(([k, n]) => `${k}=${n}`)
+        .join(' ')}`,
+    );
+  }
   const after = await snapshot();
 
   console.log('\n== Вся база до и после удаления (на копии)');
-  let bad = 0;
   for (const key of Object.keys(before)) {
     const diff = before[key] - after[key];
     const isLink = key.endsWith(' set');
