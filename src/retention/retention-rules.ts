@@ -393,11 +393,12 @@ export const RETENTION_RULES: RetentionRule[] = [
     kind: 'dated',
     key: 'absences',
     what: 'Отсутствия',
-    basis: 'Решение 31.10.2026 — месяц после окончания',
+    basis:
+      'Решение 31.10.2026 — месяц после окончания; 28.11.2026 (Р-21) — три месяца: недавнее видно при разговоре с братом',
     entity: Absence,
     column: 'endDate',
     emptyMeans: 'startDate',
-    keep: { months: 1 },
+    keep: { months: 3 },
     on: true,
   },
   {

@@ -40,11 +40,12 @@ describe('retention: the switched-on rules remove (real database)', () => {
     const absence = (end: string, deleted: string | null, cong = tenantId) =>
       one(
         `INSERT INTO absences (congregation_id, publisher_id, start_date, end_date, deleted_at)
-         VALUES ($1, $2, current_date - 90, ${end}, ${deleted ?? 'NULL'}) RETURNING id`,
+         VALUES ($1, $2, current_date - 200, ${end}, ${deleted ?? 'NULL'}) RETURNING id`,
         [cong, pub],
       );
-    const endedLongAgo = await absence('current_date - 40', null);
-    const endedYesterday = await absence('current_date - 1', null);
+    const endedLongAgo = await absence('current_date - 100', null);
+    // Three months (R-21): one ended two months ago is still kept.
+    const endedYesterday = await absence('current_date - 60', null);
     const deletedLongAgo = await absence(
       'current_date - 1',
       `now() - interval '40 days'`,
@@ -105,7 +106,7 @@ describe('retention: the switched-on rules remove (real database)', () => {
     ]);
     const otherOld = await one(
       `INSERT INTO absences (congregation_id, publisher_id, start_date, end_date)
-       VALUES ($1, $2, current_date - 90, current_date - 40) RETURNING id`,
+       VALUES ($1, $2, current_date - 200, current_date - 100) RETURNING id`,
       [otherTenant, pubOther],
     );
 
@@ -224,8 +225,8 @@ describe('retention: the switched-on rules remove (real database)', () => {
          VALUES ($1, $2, ${start}, NULL) RETURNING id`,
         [tenantId, pub],
       );
-    const dayLongAgo = await oneDay('current_date - 40');
-    const dayYesterday = await oneDay('current_date - 1');
+    const dayLongAgo = await oneDay('current_date - 100');
+    const dayYesterday = await oneDay('current_date - 60');
     // Another congregation's one-day absence 40 days ago.
     const pubOther = await h.addPublisher({
       firstName: 'Чужой',
@@ -237,7 +238,7 @@ describe('retention: the switched-on rules remove (real database)', () => {
     ]);
     const otherDay = await one(
       `INSERT INTO absences (congregation_id, publisher_id, start_date, end_date)
-       VALUES ($1, $2, current_date - 40, NULL) RETURNING id`,
+       VALUES ($1, $2, current_date - 100, NULL) RETURNING id`,
       [otherTenant, pubOther],
     );
     // A publisher card and a sign-in deleted 40 days ago: never erased here.
