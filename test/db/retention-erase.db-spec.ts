@@ -258,6 +258,29 @@ describe('retention: the switched-on rules remove (real database)', () => {
     await h.sql(`UPDATE users SET deleted_at = ${old} WHERE id = $1`, [
       userGone,
     ]);
+    // A part someone was told about, taken off him 40 days ago: the mark is
+    // how he hears it is gone. A removal still waiting for the programme
+    // notice of a meeting to come. And one of long ago, already said.
+    const told = await one(
+      `INSERT INTO assignments (congregation_id, week_start_date, event_type, part_key, deleted_at)
+       VALUES ($1, current_date + 4, 'midweek', 'bible_reading', ${old}) RETURNING id`,
+      [tenantId],
+    );
+    await h.sql(
+      `INSERT INTO assignment_notices (congregation_id, user_id, item_type, item_id, meeting_date, meeting_kind, label_key)
+       VALUES ($1, $2, 'part', $3, current_date + 4, 'midweek', 'bible_reading')`,
+      [tenantId, userGone, told],
+    );
+    const waiting = await one(
+      `INSERT INTO assignments (congregation_id, week_start_date, event_type, part_key, changed_since_publish, deleted_at)
+       VALUES ($1, current_date + 4, 'midweek', 'cbs_reader', true, ${old}) RETURNING id`,
+      [tenantId],
+    );
+    const saidLongAgo = await one(
+      `INSERT INTO assignments (congregation_id, week_start_date, event_type, part_key, changed_since_publish, deleted_at)
+       VALUES ($1, current_date - 60, 'midweek', 'cbs_reader', true, ${old}) RETURNING id`,
+      [tenantId],
+    );
     // Another congregation's part deleted 40 days ago.
     const otherPart = await one(
       `INSERT INTO assignments (congregation_id, week_start_date, event_type, part_key, deleted_at)
@@ -287,9 +310,12 @@ describe('retention: the switched-on rules remove (real database)', () => {
       ['absences', otherDay],
       ['publishers', cardGone],
       ['users', userGone],
+      ['assignments', told],
+      ['assignments', waiting],
     ] as const)
       expect([table, id, await exists(table, id)]).toEqual([table, id, true]);
     expect(await exists('absences', dayLongAgo)).toBe(false);
+    expect(await exists('assignments', saidLongAgo)).toBe(false);
     // The preview counted none of them, and says why.
     const row = (key: string) => preview.find((r) => r.key === key)!;
     expect(row('deleted:assignments').kept).toMatch(/визит/);

@@ -204,7 +204,14 @@ const STILL_NEEDED: Readonly<
   Record<string, Pick<SoftDeletedRule, 'keepWhile' | 'heldIds' | 'kept'>>
 > = {
   // A part hidden by a circuit overseer's visit (co-visit-template hidePart)
-  // comes back when the visit is moved or taken away (revert, restore by id).
+  // comes back when the visit is moved or taken away (revert, restore by id);
+  // any part a visit's revert data names stays, as an older visit without
+  // meeting marks tells the meetings it shaped from those rows (appliedKinds).
+  // A part someone was told about (a mark in assignment_notices) is how he
+  // learns it was taken off him (staleMarks); a removal still waiting for the
+  // programme notice of a meeting not yet held is said in it (changed). Both
+  // let go by themselves: marks of a past meeting go every evening.
+  // (Review of the readers, 28 November 2026.)
   assignments: {
     heldIds: (ds, congregationId) =>
       ids(
@@ -212,11 +219,16 @@ const STILL_NEEDED: Readonly<
         `SELECT DISTINCT op->>'id' AS id FROM special_events e,
            jsonb_array_elements(CASE WHEN jsonb_typeof(e.co_revert_data) = 'array'
              THEN e.co_revert_data ELSE '[]'::jsonb END) op
-         WHERE e.congregation_id = $1 AND op->>'op' = 'deleted'
-           AND op->>'id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'`,
+         WHERE e.congregation_id = $1
+           AND op->>'id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+         UNION SELECT item_id::text FROM assignment_notices
+         WHERE congregation_id = $1 AND item_type = 'part'
+         UNION SELECT id::text FROM assignments
+         WHERE congregation_id = $1 AND deleted_at IS NOT NULL
+           AND changed_since_publish AND week_start_date >= current_date - 7`,
         congregationId,
       ),
-    kept: 'кроме частей, которые скрыл визит районного: они вернутся при его переносе',
+    kept: 'кроме частей, которые скрыл визит районного, и снятых частей, о которых ещё не сказали',
   },
   // An entry set aside by a visit, or the overseer's own, comes back with
   // its note and host when the visit leaves the week or returns

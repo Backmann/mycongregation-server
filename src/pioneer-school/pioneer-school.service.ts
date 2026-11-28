@@ -695,7 +695,13 @@ export class PioneerSchoolService {
     tenantId: string,
     schoolId: string,
   ): Promise<void> {
-    const days = await this.daysRepo.find({ where: { schoolId } });
+    // Days already gone are history: neither written nor taken away (28
+    // November 2026). Opening a past school wrote its absences again, and
+    // the retention rule (R-20) erased them again the next night.
+    const today = await this.today(tenantId);
+    const days = (await this.daysRepo.find({ where: { schoolId } })).filter(
+      (d) => d.date.slice(0, 10) >= today,
+    );
     if (days.length === 0) return;
     const duties = await this.dutiesRepo.find({
       where: { dayId: In(days.map((d) => d.id)) },
