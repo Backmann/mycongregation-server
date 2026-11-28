@@ -5,6 +5,9 @@
 #   bash rehearse-release.sh <branch>
 #   REHEARSAL_ENV="WHERE_INVALID_VALUES=throw" bash rehearse-release.sh main
 #
+# REHEARSAL_INVENTORY=1 lists, row by row, what the retention rules would
+# remove, removes it on the copy and compares every table before and after.
+#
 # REHEARSAL_ENV: extra KEY=value settings for the rehearsal only (space
 # separated), on top of production's own — to try a setting before it is set
 # live. REHEARSAL_SWEEP=0 skips the sweep (scripts/rehearsal-sweep.cjs: every
@@ -215,6 +218,31 @@ if [ -n "$COL" ]; then
   fi
 else
   bad "no password column found on users"
+fi
+
+# What the retention rules would remove, row by row, and the removal itself
+# compared table by table (scripts/retention-inventory.cjs). Before the sweep:
+# the sweep's own night job would remove the rows first. Only on request.
+if [ "${REHEARSAL_INVENTORY:-0}" = 1 ]; then
+  step "Retention inventory: every row the rules would remove (on the copy)"
+  if [ ! -f "$SRC/scripts/retention-inventory.cjs" ]; then
+    bad "${REF} has no scripts/retention-inventory.cjs"
+  else
+    set +e
+    docker run --rm --init --name "$SWEEP" --network "$NET" --env-file "$ENVF" --memory 640m \
+      "${EXTRA_ENV[@]}" "${OWN_SECRETS[@]}" \
+      -e POSTGRES_HOST="$DB" -e POSTGRES_PORT=5432 -e POSTGRES_SSL=false \
+      -e SMTP_HOST=smtp.rehearsal.invalid \
+      --mount "type=bind,src=$SRC/scripts/retention-inventory.cjs,dst=/sweep/retention-inventory.cjs,readonly" \
+      --entrypoint node "$IMG" /sweep/retention-inventory.cjs
+    INV_RC=$?
+    set -e
+    case "$INV_RC" in
+      0) ok "inventory clean" ;;
+      1) bad "the inventory found problems (listed above)" ;;
+      *) bad "the inventory stopped with exit $INV_RC" ;;
+    esac
+  fi
 fi
 
 if [ "${REHEARSAL_SWEEP:-1}" != 0 ]; then

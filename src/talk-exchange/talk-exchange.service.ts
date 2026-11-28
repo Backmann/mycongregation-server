@@ -1990,6 +1990,17 @@ export class TalkExchangeService {
       }
     }
 
+    // A trip already gone writes no new absence (28 November 2026): the one
+    // it had is history, and once the retention rule (R-20) erased it, any
+    // edit of an old trip wrote it again for the next night to erase.
+    if (String(entry.date).slice(0, 10) < (await this.today(tenantId))) {
+      if (entry.linkedAbsenceId) {
+        entry.linkedAbsenceId = null;
+        await this.repo.save(entry);
+      }
+      return;
+    }
+
     const abs = this.absenceRepo.create({
       congregationId: tenantId,
       publisherId: entry.publisherId,
