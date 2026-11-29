@@ -235,14 +235,66 @@ describe('the Memorial: the invitation campaign task', () => {
     ).toBe(403);
   });
 
-  it('with no service overseer, the body coordinator gets it', async () => {
+  it('with no service overseer, the body coordinator gets it — not his assistant', async () => {
     const r = await h
       .as('admin')
       .delete(`/responsibilities/service_overseer/${overseerRole}`);
     expect([200, 204]).toContain(r.status);
+    // His assistant may not make a campaign: a task he cannot do is no help.
+    const helper = await h.addPublisher({
+      firstName: 'Помощник',
+      lastName: 'Координатора',
+      appointment: 'elder',
+      baptismDate: '2000-01-01',
+    });
+    await appoint('coordhelp', helper, 'body_coordinator_assistant');
     await event({ type: 'memorial', title: 'Вечеря', date: add(DATE, 3) });
     expect(await sync()).toBe(1);
     const [t] = await tasks();
     expect(await assignees(t.id)).toEqual([{ publisher_id: coordCard }]);
+  });
+
+  it('a campaign begun before the six weeks and still running is the one', async () => {
+    const M = add(DATE, 3);
+    const [before] = (await tasks()).filter((t) => t.kind_period === M);
+    expect(before.status).toBe('open');
+    // Starts seven weeks before, runs up to the evening.
+    await campaign(add(M, -49), M);
+    await sync();
+    const [after] = (await tasks()).filter((t) => t.kind_period === M);
+    expect(after.status).toBe('done');
+  });
+
+  it('the 15-hour switch is journalled; a second removal does nothing', async () => {
+    const id = await event({
+      type: 'campaign',
+      title: 'Кампания',
+      date: '2034-06-01',
+      endDate: '2034-06-21',
+    });
+    const on = await h
+      .as('admin')
+      .patch(`/special-events/${id}`, { auxReducedHours: true });
+    expect(on.status).toBe(200);
+    const journal = await h
+      .as('admin')
+      .get('/journal?entityType=special_event&limit=50');
+    expect(journal.status).toBe(200);
+    expect(JSON.stringify(journal.body)).toContain('auxReducedHours');
+
+    const count = async () =>
+      Number(
+        (
+          await h.sql<{ n: string }>(
+            `SELECT count(*) AS n FROM audit_logs
+              WHERE entity_type = 'special_event' AND entity_id = $1 AND action = 'DELETE'`,
+            [id],
+          )
+        )[0].n,
+      );
+    await remove(id);
+    expect(await count()).toBe(1);
+    await remove(id);
+    expect(await count()).toBe(1);
   });
 });
