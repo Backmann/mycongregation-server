@@ -25,6 +25,7 @@ import { UserRole } from '../common/enums/user-role.enum';
 
 describe('AuditRevertService', () => {
   let logRepo: any;
+  let rowExists: jest.Mock;
   let responsibilities: any;
   let assignmentsRepo: any;
   let assignments: any;
@@ -64,9 +65,11 @@ describe('AuditRevertService', () => {
   });
 
   beforeEach(() => {
+    rowExists = jest.fn(async () => true);
     logRepo = {
       findOne: jest.fn(async () => entry()),
       count: jest.fn(async () => 0),
+      manager: { getRepository: () => ({ exists: rowExists }) },
     };
     // What the caller holds, and the row a meeting part belongs to — both
     // consulted before anything is put back.
@@ -148,6 +151,18 @@ describe('AuditRevertService', () => {
     expect(assignments.update).toHaveBeenCalledWith('cong-1', 'a-1', {
       partTitle: 'Было',
     });
+  });
+
+  it('does not offer «Вернуть» for a row that is gone (29 November 2026)', async () => {
+    // Deleted, or erased by the retention rules: nothing to put a value back
+    // into. Pressed, it only answered «not found».
+    rowExists.mockResolvedValue(false);
+
+    const plan = await service.preview('cong-1', 'log-1', admin);
+
+    expect(plan.supported).toBe(false);
+    expect(plan.reason).toBe('gone');
+    expect(rowExists).toHaveBeenCalledWith({ where: { id: 'a-1' } });
   });
 
   it('refuses a kind of record it does not handle', async () => {

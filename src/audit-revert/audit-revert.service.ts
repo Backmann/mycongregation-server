@@ -26,6 +26,39 @@ import { REVERTABLE_FIELDS } from './revertable';
 import { Responsibility } from '../entities/responsibility.entity';
 import { ResponsibilityType } from '../common/enums/responsibility-type.enum';
 import { Assignment } from '../entities/assignment.entity';
+import type { EntityTarget, ObjectLiteral } from 'typeorm';
+import { LocalNeedsTopic } from '../entities/local-needs-topic.entity';
+import { Absence } from '../entities/absence.entity';
+import { Hall } from '../entities/hall.entity';
+import { Publisher } from '../entities/publisher.entity';
+import { ServiceGroup } from '../entities/service-group.entity';
+import { CartLocation } from '../entities/cart-location.entity';
+import { CircuitOverseer } from '../entities/circuit-overseer.entity';
+import { ExternalCongregation } from '../entities/external-congregation.entity';
+import { SpecialEvent } from '../entities/special-event.entity';
+import { PioneerSchool } from '../entities/pioneer-school.entity';
+import { CoVisitItem } from '../entities/co-visit-item.entity';
+
+/**
+ * The row each kind of record is about. A row deleted, or erased by the
+ * retention rules (R-20), has nothing left to put a value back into:
+ * «Вернуть» is not offered for it (29 November 2026) — pressed, it only
+ * answered «not found».
+ */
+const ROW_OF: Record<string, EntityTarget<ObjectLiteral>> = {
+  assignment: Assignment,
+  local_need: LocalNeedsTopic,
+  absence: Absence,
+  hall: Hall,
+  publisher: Publisher,
+  service_group: ServiceGroup,
+  cart_location: CartLocation,
+  circuit_overseer: CircuitOverseer,
+  external_congregation: ExternalCongregation,
+  special_event: SpecialEvent,
+  pioneer_school: PioneerSchool,
+  co_visit_item: CoVisitItem,
+};
 import { EVENT_TYPE_RESPONSIBILITY } from '../common/guards/assignment-section.guard';
 import { refusal } from '../common/errors/refusal';
 
@@ -342,6 +375,21 @@ export class AuditRevertService {
       return {
         supported: false,
         reason: 'notAllowed',
+        fields: [],
+        changedAfter: 0,
+      };
+    }
+
+    const rowOf = ROW_OF[log.entityType];
+    if (
+      rowOf &&
+      !(await this.logRepo.manager
+        .getRepository(rowOf)
+        .exists({ where: { id: log.entityId } }))
+    ) {
+      return {
+        supported: false,
+        reason: 'gone',
         fields: [],
         changedAfter: 0,
       };
