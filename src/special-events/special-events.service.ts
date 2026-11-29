@@ -58,6 +58,9 @@ const JOURNAL_FIELDS = [
   'meetingTime',
   'meetingAddress',
   'coWifeComes',
+  // Who opened a month to 15 hours for every auxiliary pioneer must be seen
+  // (review of 29 November: the switch now has more hands).
+  'auxReducedHours',
 ] as const;
 
 function journalView(e: SpecialEvent): Record<string, unknown> {
@@ -884,6 +887,9 @@ export class SpecialEventsService {
   ): Promise<void> {
     const event = await this.findOne(tenantId, id);
     await this.assertKeeps(user, event.type ?? null, event.type ?? null);
+    // Already removed: nothing to do. Before, a second DELETE wrote the
+    // journal again and could send «cancelled» to everyone a second time.
+    if (event.deletedAt) return;
     const today = await this.clock.todayFor(tenantId);
     const over = lastDay(event) < today;
     if (over && user.role !== UserRole.ADMIN) {

@@ -25,10 +25,15 @@ export const MEMORIAL_CAMPAIGN_DUE_DAYS = 21;
  */
 export function campaignFor(
   memorialDate: string,
-  campaigns: { date: string }[],
+  campaigns: { date: string; endDate?: string | null }[],
 ): boolean {
   const from = addDaysISO(memorialDate, -MEMORIAL_CAMPAIGN_FROM_DAYS);
-  return campaigns.some((c) => c.date >= from && c.date <= memorialDate);
+  // Any campaign that RUNS in the six weeks up to the evening — not only one
+  // that begins in them: one begun seven weeks before and still going is the
+  // Memorial's campaign too (review of 29 November).
+  return campaigns.some(
+    (c) => c.date <= memorialDate && (c.endDate ?? c.date) >= from,
+  );
 }
 
 /**
@@ -37,7 +42,7 @@ export function campaignFor(
  * The campaign has only to be created: once it is an event, the app itself
  * tells everybody and reminds them the day before it begins. Lest it be
  * forgotten, the service overseer and his assistant (or, with none, the body
- * coordinator and his) get a task six weeks before the Memorial, due three
+ * coordinator) get a task six weeks before the Memorial, due three
  * weeks before. It is not raised when the campaign is already there, closes
  * itself once it is, and opens again if the campaign is taken away; it goes
  * when the Memorial is moved or deleted (and comes back for the new day if
@@ -93,7 +98,7 @@ export class MemorialCampaignService {
       }),
       this.events().find({
         where: { congregationId, type: 'campaign', deletedAt: IsNull() },
-        select: { id: true, date: true },
+        select: { id: true, date: true, endDate: true },
       }),
     ]);
     const byDate = new Map(memorials.map((m) => [m.date, m]));
@@ -201,8 +206,8 @@ export class MemorialCampaignService {
 
   /**
    * Who arranges the congregation's ministry: the service overseer and his
-   * assistant. With neither appointed, the body coordinator and his — so the
-   * task is never nobody's.
+   * assistant. With neither appointed, the body coordinator — so the task is
+   * never nobody's.
    */
   private async keepers(congregationId: string): Promise<Publisher[]> {
     for (const types of [
@@ -210,10 +215,9 @@ export class MemorialCampaignService {
         ResponsibilityType.SERVICE_OVERSEER,
         ResponsibilityType.SERVICE_OVERSEER_ASSISTANT,
       ],
-      [
-        ResponsibilityType.BODY_COORDINATOR,
-        ResponsibilityType.BODY_COORDINATOR_ASSISTANT,
-      ],
+      // The coordinator alone: his assistant may not make a campaign (the
+      // server refuses him), and a task one cannot do is no help.
+      [ResponsibilityType.BODY_COORDINATOR],
     ]) {
       const held = await this.responsibilities.find({
         where: { congregationId, type: In(types) },
