@@ -71,8 +71,23 @@ function table(...parts: Record<string, Rule>[]): Record<string, Rule> {
 const copy = (columns: string) => as('copy', columns);
 const remove = (columns: string) => as('null', columns);
 
-/** Catalogues shared by everybody: no person's text in them. */
-export const CATALOGUES = new Set(['songs', 'public_talks']);
+/**
+ * Catalogues shared by everybody: no person's text in them. The map tables
+ * are public data — OpenStreetMap and the official addresses of the land —
+ * and a street or a place may well carry a word that is also somebody's
+ * name: read as names, they made the live copy refuse itself on 28 November
+ * 2026 (streets 383, places 83, address ids 39, house ids 22, street names 19).
+ * Anything typed by a person about a building stays outside this list.
+ */
+export const CATALOGUES = new Set([
+  'songs',
+  'public_talks',
+  'map_houses',
+  'map_places',
+  'map_addresses',
+  'map_streets',
+  'map_roads',
+]);
 
 export const PLAN: Record<string, TablePlan> = {
   // ── not copied at all ────────────────────────────────────────────────
