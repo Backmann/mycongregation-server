@@ -132,8 +132,21 @@ describe('backup-db.sh', () => {
     expect(r.status).toBe(1);
     expect(kept(box(), 'mycongregation')).toHaveLength(7);
     expect(kept(local(), 'mycongregation')).toHaveLength(7);
-    // The newest seven stay.
+    // The newest seven good ones stay, here as on the box: a failed dump
+    // leaves no file to push a good copy out.
     expect(kept(box(), 'mycongregation')[0]).toBe(name('mycongregation', 56));
+    expect(kept(local(), 'mycongregation')[0]).toBe(name('mycongregation', 56));
+    expect(kept(local(), 'mycongregation')).not.toContain(
+      'mycongregation_20261129_030000.sql.gz.gpg',
+    );
+  });
+
+  it('nights of failed dumps leave no files behind (review, 29 November 2026)', () => {
+    nights(local(), 'mycongregation', 10, 40);
+    for (let night = 0; night < 8; night++)
+      run({ DUMP_CMD: 'exit 1', NOW: String(NOW + night * 86400) });
+    expect(kept(local(), 'mycongregation')).toHaveLength(7);
+    expect(kept(local(), 'mycongregation')[0]).toBe(name('mycongregation', 46));
   });
 
   it('touches only the names it makes itself', () => {
@@ -173,6 +186,35 @@ describe('backup-db.sh', () => {
     nights(box(), 'mycongregation', 40);
     run({ OFFSITE_RM_CMD: 'cat >/dev/null' });
     expect(journal()).toContain('offsite prune mycongregation: LEFT 10 of 10');
+  });
+
+  it('never says OK when the box cannot be read back after removing', () => {
+    nights(box(), 'mycongregation', 40);
+    const calls = join(dir, 'ls-calls');
+    run({
+      OFFSITE_RM_CMD: 'cat >/dev/null',
+      // The first listing answers, every later one fails.
+      OFFSITE_LS_CMD: `n=$(cat '${calls}' 2>/dev/null || echo 0); echo $((n+1)) > '${calls}'; [ "$n" -lt 1 ] && ls -1 '${box()}' || exit 255`,
+    });
+    expect(journal()).toContain('offsite prune mycongregation: PROOF FAILED');
+    expect(journal().join('\n')).not.toMatch(/prune mycongregation: OK/);
+  });
+
+  it("says so when the box holds none of the project's copies", () => {
+    writeFileSync(join(box(), 'notes.txt'), 'x');
+    run({ OFFSITE_SEND_CMD: 'exit 1' });
+    expect(journal()).toContain('offsite prune mycongregation: LIST EMPTY');
+  });
+
+  it('a dry run writes nothing to the journal, even with the box away', () => {
+    nights(local(), 'mycongregation', 40);
+    const r = run({ PRUNE_DRY_RUN: '1', OFFSITE_LS_CMD: 'exit 255' });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain(
+      'offsite mycongregation: the box could not be listed',
+    );
+    expect(journal()).toEqual([]);
+    expect(existsSync(join(local(), 'backup.log'))).toBe(false);
   });
 
   it('a dry run lists what would go and removes nothing, makes nothing', () => {

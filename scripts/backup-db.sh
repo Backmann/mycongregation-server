@@ -126,6 +126,10 @@ dump_db() {
     say "${label}: OK $(basename "$out") (${size} bytes)"
     offsite "$out" "$label"
   else
+    # A failed dump leaves a file of a few bytes with a good name: it would
+    # count among the newest copies and push good ones out (review, 29
+    # November 2026).
+    rm -f "$out"
     log "FAIL ${label}: dump/encrypt failed"
     return 1
   fi
@@ -160,17 +164,30 @@ prune_local() {
 
 # Never stops the run: a box that cannot be read or written is told and left.
 prune_offsite() {
-  local label="$1" days="$2" names old n left
+  local label="$1" days="$2" names old n mine after left
   if ! names=$(remote_ls 2>/dev/null); then
+    if [ "${PRUNE_DRY_RUN:-0}" = 1 ]; then
+      echo "offsite ${label}: the box could not be listed"
+      return 0
+    fi
     log "FAIL ${label}: offsite list failed, nothing pruned"
     say "offsite prune ${label}: LIST FAILED"
     return 0
   fi
+  mine=$(printf '%s\n' "$names" | grep -cE "^${label}_[0-9]{8}_[0-9]{6}\.sql\.gz\.gpg$" || true)
   old=$(printf '%s\n' "$names" | past_their_time "$label" "$days" || true)
   n=$(printf '%s' "$old" | grep -c . || true)
   if [ "${PRUNE_DRY_RUN:-0}" = 1 ]; then
     [ -n "$old" ] && printf '%s\n' "$old" | sed "s/^/would remove offsite: /"
-    echo "offsite ${label}: ${n} of $(printf '%s\n' "$names" | grep -cE "^${label}_" || true) would go"
+    echo "offsite ${label}: ${n} of ${mine} would go"
+    return 0
+  fi
+  # A box that answers but holds none of this project's copies: either the
+  # listing reads differently than expected, or nothing was ever sent.
+  # Either way the 30 days are not kept by this run, so it is said.
+  if [ "${mine:-0}" -eq 0 ]; then
+    log "FAIL ${label}: offsite list holds none of its copies"
+    say "offsite prune ${label}: LIST EMPTY"
     return 0
   fi
   [ "$n" -eq 0 ] && return 0
@@ -179,8 +196,14 @@ prune_offsite() {
     say "offsite prune ${label}: RM FAILED"
     return 0
   fi
-  # Proof, as for sending: read the box again.
-  left=$(remote_ls 2>/dev/null | grep -cxF -f <(printf '%s\n' "$old") || true)
+  # Proof, as for sending: read the box again. A box that cannot be read
+  # proves nothing — that is said too, never «OK».
+  if ! after=$(remote_ls 2>/dev/null); then
+    log "FAIL ${label}: offsite prune not proved, the box could not be listed"
+    say "offsite prune ${label}: PROOF FAILED"
+    return 0
+  fi
+  left=$(printf '%s\n' "$after" | grep -cxF -f <(printf '%s\n' "$old") || true)
   if [ "${left:-0}" -gt 0 ]; then
     log "FAIL ${label}: offsite prune left ${left} of ${n}"
     say "offsite prune ${label}: LEFT ${left} of ${n}"

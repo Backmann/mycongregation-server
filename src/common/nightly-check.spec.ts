@@ -172,6 +172,8 @@ describe('nightly-check.sh', () => {
       'offsite prune mycongregation: LIST FAILED',
       'offsite prune mycongregation: RM FAILED',
       'offsite prune mycongregation: LEFT 3 of 10',
+      'offsite prune mycongregation: LIST EMPTY',
+      'offsite prune mycongregation: PROOF FAILED',
     ]) {
       const env = {
         ...healthy(),
