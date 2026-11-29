@@ -101,7 +101,12 @@ export type TaskKind =
   // without its hour, or elsewhere without its address; closes itself once
   // both are given (27 November 2026). Period: the Memorial's date. Lives in
   // tasks/memorial-details.service.ts.
-  | 'memorial_details';
+  | 'memorial_details'
+  // «Кампания приглашения на Вечерю»: six weeks before a Memorial with no
+  // campaign beginning in those weeks; due three weeks before; closes itself
+  // once the campaign is created (29 November 2026). Period: the Memorial's
+  // date. Lives in tasks/memorial-campaign.service.ts.
+  | 'memorial_campaign';
 
 @Entity('elder_tasks')
 @Index(['congregationId', 'status'])
