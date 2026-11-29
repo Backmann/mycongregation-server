@@ -78,6 +78,27 @@ import {
   rulesFromContext,
 } from '../common/week-rules.service';
 
+/**
+ * Who keeps one kind of event and nothing else (R-09; Memorial R-40). The
+ * controller's guard lets them in; assertKeeps holds them to their kind.
+ */
+export const NARROW_KEEPERS: readonly {
+  holders: ResponsibilityType[];
+  kind: string;
+}[] = [
+  {
+    holders: [ResponsibilityType.CLEANING_COORDINATOR],
+    kind: GENERAL_CLEANING_TYPE,
+  },
+  {
+    holders: [
+      ResponsibilityType.SERVICE_OVERSEER,
+      ResponsibilityType.SERVICE_OVERSEER_ASSISTANT,
+    ],
+    kind: 'campaign',
+  },
+];
+
 @Injectable()
 export class SpecialEventsService {
   constructor(
@@ -213,10 +234,13 @@ export class SpecialEventsService {
   /**
    * WHO KEEPS AN EVENT OF THIS KIND (25 November 2026, R-09): the
    * administrators and the coordinator of the body of elders every kind; the
-   * cleaning coordinator the general cleaning and nothing else. `before` is
-   * the kind the event has now (null for a new one), `after` the kind it will
-   * have: neither may be another's — so he cannot turn a cleaning into a
-   * convention, nor a convention into his cleaning to delete it.
+   * cleaning coordinator the general cleaning and nothing else; since 29
+   * November 2026 (Memorial R-40) the service overseer and his assistant the
+   * campaign and nothing else — they arrange the congregation's ministry, and
+   * the Memorial's campaign task is theirs. `before` is the kind the event has
+   * now (null for a new one), `after` the kind it will have: neither may be
+   * another's — so nobody turns his own kind into a convention, nor a
+   * convention into his own kind to delete it.
    */
   async assertKeeps(
     user: AuthenticatedUser,
@@ -224,12 +248,23 @@ export class SpecialEventsService {
     after: string | null | undefined,
   ): Promise<void> {
     if (await this.canManage(user)) return;
-    const own = (t: string | null | undefined) => t === GENERAL_CLEANING_TYPE;
-    const cleaner = await this.holds(user, [
-      ResponsibilityType.CLEANING_COORDINATOR,
-    ]);
-    if (cleaner && own(after) && (before === undefined || own(before))) {
-      return;
+    for (const { holders, kind } of NARROW_KEEPERS) {
+      const own = (t: string | null | undefined) => t === kind;
+      if (
+        own(after) &&
+        (before === undefined || own(before)) &&
+        (await this.holds(user, holders))
+      ) {
+        return;
+      }
+    }
+    if (await this.holds(user, NARROW_KEEPERS[1].holders)) {
+      throw new ForbiddenException(
+        refusal(
+          'EVENT_CAMPAIGN_ONLY',
+          'The service overseer keeps the campaign only.',
+        ),
+      );
     }
     throw new ForbiddenException(
       refusal(

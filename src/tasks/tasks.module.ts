@@ -20,6 +20,7 @@ import { CongregationClockModule } from '../common/congregation-clock.module';
 import { InactiveHoldsService } from './inactive-holds.service';
 import { AdminNotElderService } from './admin-not-elder.service';
 import { MemorialDetailsService } from './memorial-details.service';
+import { MemorialCampaignService } from './memorial-campaign.service';
 import { SpecialEvent } from '../entities/special-event.entity';
 import { PossibleDuplicateService } from './possible-duplicate.service';
 import { PublisherDistinctPair } from '../entities/publisher-distinct-pair.entity';
@@ -70,9 +71,11 @@ import { TalkExchange } from '../entities/talk-exchange.entity';
     AdminNotElderService,
     PossibleDuplicateService,
     MemorialDetailsService,
+    MemorialCampaignService,
   ],
   exports: [
     MemorialDetailsService,
+    MemorialCampaignService,
     InactiveHoldsService,
     AdminNotElderService,
     PossibleDuplicateService,

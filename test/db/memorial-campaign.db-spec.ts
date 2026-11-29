@@ -1,0 +1,248 @@
+import { Harness, startHarness } from './harness';
+import {
+  MEMORIAL_CAMPAIGN_DUE_DAYS,
+  MemorialCampaignService,
+} from '../../src/tasks/memorial-campaign.service';
+
+/**
+ * «Кампания приглашения на Вечерю» (Memorial R-40, 29 November 2026): six
+ * weeks before the Memorial the service overseer and his assistant are asked
+ * to create the campaign, due three weeks before; the task closes itself once
+ * the campaign is there and opens again if it is taken away.
+ */
+describe('the Memorial: the invitation campaign task', () => {
+  let h: Harness;
+  let tenant: string;
+  let overseerCard: string;
+  let coordCard: string;
+  let overseerRole: string;
+  const today = new Date().toISOString().slice(0, 10);
+  const add = (d: string, n: number) => {
+    const x = new Date(`${d}T00:00:00Z`);
+    x.setUTCDate(x.getUTCDate() + n);
+    return x.toISOString().slice(0, 10);
+  };
+  const monday = (d: string) =>
+    add(d, -((new Date(`${d}T00:00:00Z`).getUTCDay() + 6) % 7));
+  // A Monday five weeks ahead: inside the six weeks.
+  const DATE = add(monday(today), 35);
+  const sync = () => h.app.get(MemorialCampaignService).sync(tenant);
+  const tasks = () =>
+    h.sql<{
+      id: string;
+      status: string;
+      due_date: string;
+      kind_period: string;
+      done_by_id: string | null;
+    }>(
+      `SELECT id, status, to_char(due_date, 'YYYY-MM-DD') AS due_date, kind_period, done_by_id
+         FROM elder_tasks WHERE congregation_id = $1 AND kind = 'memorial_campaign'
+         ORDER BY created_at`,
+      [tenant],
+    );
+  const assignees = (taskId: string) =>
+    h.sql<{ publisher_id: string }>(
+      `SELECT publisher_id FROM elder_task_assignees WHERE task_id = $1`,
+      [taskId],
+    );
+  const event = async (body: Record<string, unknown>) => {
+    const r = await h.as('admin').post('/special-events', body);
+    expect(r.status).toBe(201);
+    return (r.body as { id: string }).id;
+  };
+  const campaign = (date: string, endDate?: string) =>
+    event({ type: 'campaign', title: 'Кампания', date, endDate });
+  const remove = async (id: string) => {
+    const r = await h.as('admin').delete(`/special-events/${id}`);
+    expect([200, 204]).toContain(r.status);
+  };
+  const appoint = async (login: string, card: string, type: string) => {
+    const user = await h.addUser({ login, role: 'elder', publisherId: card });
+    const r = await h
+      .as('admin')
+      .post('/responsibilities', { type, userId: user });
+    expect([200, 201]).toContain(r.status);
+    return user;
+  };
+
+  beforeAll(async () => {
+    h = await startHarness();
+    tenant = (
+      await h.sql<{ id: string }>(`SELECT id FROM congregations LIMIT 1`)
+    )[0].id;
+    const elder = (firstName: string) =>
+      h.addPublisher({
+        firstName,
+        lastName: 'Старейшина',
+        appointment: 'elder',
+        baptismDate: '2000-01-01',
+      });
+    overseerCard = await elder('Служебный');
+    coordCard = await elder('Координатор');
+    overseerRole = await appoint('svc', overseerCard, 'service_overseer');
+    await appoint('coord', coordCard, 'body_coordinator');
+  });
+  afterAll(async () => {
+    await h?.close();
+  });
+
+  let memorialId: string;
+
+  it('the service overseer gets it, due three weeks before', async () => {
+    memorialId = await event({ type: 'memorial', title: 'Вечеря', date: DATE });
+    // A campaign far from this Memorial is not its campaign.
+    const summer = await campaign(add(DATE, -70), add(DATE, -50));
+
+    expect(await sync()).toBe(1);
+    const [t] = await tasks();
+    const due = add(DATE, -MEMORIAL_CAMPAIGN_DUE_DAYS);
+    expect([t.status, t.kind_period, t.due_date]).toEqual([
+      'open',
+      DATE,
+      due < today ? today : due,
+    ]);
+    expect(await assignees(t.id)).toEqual([{ publisher_id: overseerCard }]);
+    // Once raised, never twice.
+    expect(await sync()).toBe(0);
+    await remove(summer);
+  });
+
+  let campaignId: string;
+
+  it('closes itself once the campaign is created', async () => {
+    campaignId = await campaign(add(DATE, -21), DATE);
+    await sync();
+    const [t] = await tasks();
+    expect([t.status, t.done_by_id]).toEqual(['done', null]);
+  });
+
+  it('opens again when the campaign is taken away', async () => {
+    await remove(campaignId);
+    await sync();
+    expect((await tasks())[0].status).toBe('open');
+  });
+
+  it('closed by hand, it stays closed', async () => {
+    const [t] = await tasks();
+    await h.sql(
+      `UPDATE elder_tasks SET status = 'done', done_at = now(), done_by_id = $2 WHERE id = $1`,
+      [t.id, overseerCard],
+    );
+    await sync();
+    expect((await tasks())[0].status).toBe('done');
+    await h.sql(`DELETE FROM elder_tasks WHERE id = $1`, [t.id]);
+    await h.sql(
+      `DELETE FROM elder_task_calendar_log WHERE congregation_id = $1 AND kind = 'memorial_campaign'`,
+      [tenant],
+    );
+  });
+
+  it('is not raised at all when the campaign is already there', async () => {
+    const early = await campaign(add(DATE, -40), DATE);
+    expect(await sync()).toBe(0);
+    expect(await tasks()).toEqual([]);
+    await remove(early);
+  });
+
+  it('moved: the open one goes, the new day raises its own', async () => {
+    expect(await sync()).toBe(1);
+    const moved = add(DATE, 7);
+    const r = await h
+      .as('admin')
+      .patch(`/special-events/${memorialId}`, { date: moved });
+    expect(r.status).toBe(200);
+    await sync();
+    expect((await tasks()).map((t) => [t.status, t.kind_period])).toEqual([
+      ['open', moved],
+    ]);
+    await remove(memorialId);
+    await sync();
+    expect(await tasks()).toEqual([]);
+  });
+
+  it('the service overseer keeps the campaign, and only the campaign', async () => {
+    const svc = h.as('svc');
+    // His own kind: created, changed, removed, brought back.
+    const mine = await svc.post('/special-events', {
+      type: 'campaign',
+      title: 'Кампания',
+      date: '2033-03-01',
+      endDate: '2033-03-21',
+    });
+    expect(mine.status).toBe(201);
+    const id = (mine.body as { id: string }).id;
+    expect(
+      (await svc.patch(`/special-events/${id}`, { endDate: '2033-03-22' }))
+        .status,
+    ).toBe(200);
+    expect([200, 204]).toContain(
+      (await svc.delete(`/special-events/${id}`)).status,
+    );
+    expect([200, 201]).toContain(
+      (await svc.post(`/special-events/${id}/restore`, {})).status,
+    );
+    // Not turned into another kind.
+    const turned = await svc.patch(`/special-events/${id}`, {
+      type: 'memorial',
+    });
+    expect([turned.status, turned.body.code]).toEqual([
+      403,
+      'EVENT_CAMPAIGN_ONLY',
+    ]);
+    // No other kind of his making, and none of another's to touch.
+    for (const type of [
+      'memorial',
+      'circuit_assembly',
+      'general_cleaning',
+      'other',
+    ]) {
+      const r = await svc.post('/special-events', {
+        type,
+        title: 'Чужое',
+        date: '2033-04-02',
+      });
+      expect([type, r.status]).toEqual([type, 403]);
+    }
+    const theirs = await event({
+      type: 'other',
+      title: 'Другое',
+      date: '2033-04-16',
+    });
+    expect(
+      (await svc.patch(`/special-events/${theirs}`, { time: '11:00' })).status,
+    ).toBe(403);
+    expect(
+      (await svc.patch(`/special-events/${theirs}`, { type: 'campaign' }))
+        .status,
+    ).toBe(403);
+    expect((await svc.delete(`/special-events/${theirs}`)).status).toBe(403);
+    // An elder with no such responsibility: nothing at all.
+    const plain = await h.addPublisher({
+      firstName: 'Просто',
+      lastName: 'Старейшина',
+      appointment: 'elder',
+      baptismDate: '2000-01-01',
+    });
+    await h.addUser({ login: 'plain', role: 'elder', publisherId: plain });
+    expect(
+      (
+        await h.as('plain').post('/special-events', {
+          type: 'campaign',
+          title: 'Кампания',
+          date: '2033-05-01',
+        })
+      ).status,
+    ).toBe(403);
+  });
+
+  it('with no service overseer, the body coordinator gets it', async () => {
+    const r = await h
+      .as('admin')
+      .delete(`/responsibilities/service_overseer/${overseerRole}`);
+    expect([200, 204]).toContain(r.status);
+    await event({ type: 'memorial', title: 'Вечеря', date: add(DATE, 3) });
+    expect(await sync()).toBe(1);
+    const [t] = await tasks();
+    expect(await assignees(t.id)).toEqual([{ publisher_id: coordCard }]);
+  });
+});
