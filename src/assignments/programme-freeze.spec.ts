@@ -657,6 +657,10 @@ describe('the journal’s «Вернуть» under the freeze', () => {
       }),
     };
     svc.freeze = freezeWith().freeze;
+    // The part is there: only the freeze stands in the way.
+    svc.logRepo = {
+      manager: { getRepository: () => ({ exists: async () => true }) },
+    };
     expect(await svc.preview(C, 'log-1', user(UserRole.ADMIN))).toMatchObject({
       supported: false,
       reason: 'programmeFrozen',
