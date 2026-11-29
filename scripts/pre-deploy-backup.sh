@@ -26,22 +26,28 @@
 #     tries to decrypt and always exits non-zero where no secret key exists
 #     (the trap that made verify-backup.sh fail silently from June to July).
 #
-# Keeps the newest $KEEP copies (default 30) in $DIR.
+# Keeps 30 days of copies in $DIR (R-20, 28 November 2026: 30 days
+# everywhere), and never fewer than the newest $KEEP_AT_LEAST (default 7) —
+# a quiet month without deploys must not leave none. Age is read from the
+# name. (Until 29 November 2026 it kept the newest 30, however old.)
 #
-# Test hooks: PG_CONTAINER, BACKUP_DIR, BACKUP_KEY, KEEP, and DUMP_CMD (a
-# command that writes a dump to stdout, replacing the docker exec).
+# Test hooks: PG_CONTAINER, BACKUP_DIR, BACKUP_KEY, KEEP_DAYS, KEEP_AT_LEAST,
+# NOW (epoch seconds), and DUMP_CMD (a command that writes a dump to stdout,
+# replacing the docker exec).
 set -euo pipefail
 
 COMMIT="${1:-unknown}"
 CONTAINER="${PG_CONTAINER:-mycongregation-postgres}"
 DIR="${BACKUP_DIR:-/root/backups/pre-deploy}"
 KEY="${BACKUP_KEY:-5E3D1B4D88584B4A}"
-KEEP="${KEEP:-30}"
+KEEP_DAYS="${KEEP_DAYS:-30}"
+KEEP_AT_LEAST="${KEEP_AT_LEAST:-7}"
+NOW="${NOW:-$(date +%s)}"
 
 mkdir -p "$DIR"
 chmod 700 "$DIR"
 
-stamp=$(date -u +%Y%m%dT%H%M%SZ)
+stamp=$(date -u -d "@$NOW" +%Y%m%dT%H%M%SZ)
 file="$DIR/mycongregation-$stamp-${COMMIT:0:7}.sql.gz.gpg"
 tmp="$file.partial"
 tail_file=$(mktemp)
@@ -84,7 +90,15 @@ fi
 mv "$tmp" "$file"
 chmod 600 "$file"
 
-# Oldest first; drop all but the newest $KEEP.
-ls -1 "$DIR"/mycongregation-*.sql.gz.gpg 2>/dev/null | sort | head -n -"$KEEP" | xargs -r rm -f
+# Past $KEEP_DAYS, beyond the newest $KEEP_AT_LEAST: only names made here.
+cutoff=$(date -u -d "@$(( NOW - KEEP_DAYS * 86400 ))" +%Y%m%dT%H%M%SZ)
+find "$DIR" -maxdepth 1 -type f -printf '%f\n' 2>/dev/null \
+  | { grep -E '^mycongregation-[0-9]{8}T[0-9]{6}Z-[^/]*\.sql\.gz\.gpg$' || true; } \
+  | sort -r \
+  | tail -n +"$(( KEEP_AT_LEAST + 1 ))" \
+  | while IFS= read -r old; do
+      s=${old#mycongregation-}; s=${s%%-*}
+      if [[ "$s" < "$cutoff" ]]; then rm -f "$DIR/$old"; fi
+    done
 
 echo "PRE-DEPLOY BACKUP: OK $(basename "$file") ($(du -h "$file" | cut -f1))"

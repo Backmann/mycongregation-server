@@ -167,6 +167,34 @@ describe('nightly-check.sh', () => {
     }
   });
 
+  it('fails when pruning the box did not go through (R-20)', () => {
+    for (const bad of [
+      'offsite prune mycongregation: LIST FAILED',
+      'offsite prune mycongregation: RM FAILED',
+      'offsite prune mycongregation: LEFT 3 of 10',
+      'offsite prune mycongregation: LIST EMPTY',
+      'offsite prune mycongregation: PROOF FAILED',
+    ]) {
+      const env = {
+        ...healthy(),
+        OFFSITE_LOG_CMD: journal([...GOOD_NIGHT, bad]),
+      };
+      const { code, out } = run(env);
+      expect(out).toContain(
+        'FAIL offsite prune: did not go through (mycongregation)',
+      );
+      expect(code).toBe(1);
+    }
+    const fine = run({
+      ...healthy(),
+      OFFSITE_LOG_CMD: journal([
+        ...GOOD_NIGHT,
+        'offsite prune mycongregation: OK removed 1',
+      ]),
+    });
+    expect(fine.code).toBe(0);
+  });
+
   it('warns on a filling disk and fails on a full one', () => {
     const warnEnv = {
       ...healthy(),
