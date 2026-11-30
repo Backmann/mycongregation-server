@@ -9,6 +9,7 @@ import {
 } from '../common/week-rules.service';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -711,10 +712,35 @@ export class TalkExchangeService {
     });
     if (!row) throw new NotFoundException('Talk exchange entry not found');
     if (!row.deletedAt) return row;
+    // Only what was DELETED comes back (review, 30 November 2026). Entries
+    // are also put away by the application itself — a guest set aside by a
+    // circuit visit, the overseer's own entry when his visit goes, the old
+    // row of a moved week — and those leave no «удалено» in the journal.
+    // Bringing one back by hand would contradict what put it away.
+    const [last] = (await this.repo.manager.query(
+      `SELECT action FROM audit_logs
+        WHERE congregation_id = $1 AND entity_type = 'talk_exchange' AND entity_id = $2
+        ORDER BY created_at DESC LIMIT 1`,
+      [tenantId, id],
+    )) as { action: string }[];
+    if (row.setAsideBy || last?.action !== 'DELETE') {
+      throw new ConflictException(
+        refusal(
+          'TALK_NOT_RESTORABLE',
+          'This entry was put away by the application, not deleted; it cannot be brought back by hand.',
+        ),
+      );
+    }
     // Another visit taken for that weekend since: refused in words, as a
     // new entry would be.
     await this.assertWeekFree(tenantId, row);
-    await this.repo.restore({ id, congregationId: tenantId });
+    try {
+      await this.repo.restore({ id, congregationId: tenantId });
+    } catch (err) {
+      // The «one a week» index, when another visit was saved at that moment.
+      if (isWeekTaken(err)) throw weekTaken();
+      throw err;
+    }
     row.deletedAt = null;
     // The trip's absence comes back in applySideEffects below: the outgoing
     // sync restores the very absence the entry links to.
@@ -739,11 +765,11 @@ export class TalkExchangeService {
     const result = await this.applySideEffects(tenantId, row, false);
     await this.openingSongToProgramme(tenantId, row, null, null);
     await this.specialTalkNotifications.announceIfNew(row, null);
-    await this.outgoingTalkNotifications?.announce(
+    // «Снова в силе» — not the words of a new trip.
+    await this.outgoingTalkNotifications?.announceRestored(
       tenantId,
       row.id,
       outgoingFacts(row),
-      null,
     );
     if (
       row.direction === TalkExchangeDirection.OUTGOING &&

@@ -252,6 +252,8 @@ export const REFUSAL_CODES = [
   // ---- talks, local needs, the elders' agenda ----
   'TALK_SLOT_NOBODY',
   'TALK_WEEK_TAKEN',
+  // Put away by the application (a visit, a move), not deleted: no undo.
+  'TALK_NOT_RESTORABLE',
   'TALK_SWAP_VISIT_WEEK',
   'TALK_MOVE_VISIT_WEEK',
   'TALKS_SET_ASIDE_FORBIDDEN',

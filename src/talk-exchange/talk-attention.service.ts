@@ -826,7 +826,9 @@ export class TalkAttentionService {
           title: STR[l].deletedTitle,
           body: STR[l].deletedBody(shortDay(date, l), host ?? STR[l].elsewhere),
         }),
-        `talk-attention:deleted:${entry.id}`,
+        // Every deletion is news — after an undo the entry can go again
+        // (30 November 2026); a key of the entry alone swallowed the second.
+        `talk-attention:deleted:${entry.id}:${Date.now()}`,
         {},
         actorUserId,
       );

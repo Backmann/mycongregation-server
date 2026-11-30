@@ -91,13 +91,6 @@ describe('undoing a deletion in the talk exchange (real database)', () => {
     expect(gone).toEqual([{ deleted: true }]);
     expect(await outbox(coordUser, 'talk-attention:deleted:%')).toHaveLength(1);
 
-    // A real undo comes long after the trip was entered: the notice of then
-    // is not the one of now (a key holds ten seconds against a double tap).
-    await h.sql(
-      `UPDATE notification_outbox SET dedupe_key = dedupe_key || ':then'
-        WHERE user_id = $1 AND dedupe_key LIKE 'outgoing-talk:%:assigned:%'`,
-      [brotherUser],
-    );
     const back = await h.as('admin').post(`/talk-exchange/${id}/restore`, {});
     expect([200, 201]).toContain(back.status);
     const rows = await h.sql<{ entry: boolean; absence: string }>(
@@ -118,10 +111,12 @@ describe('undoing a deletion in the talk exchange (real database)', () => {
       1,
     );
     const told = await outbox(brotherUser, 'outgoing-talk:%');
+    // All inside ten seconds, as an undo is: each still said, the last one
+    // «снова в силе» — not swallowed as a repeat of «назначена».
     expect(told.map((t) => t.key.split(':')[2])).toEqual([
       'assigned',
       'cancelled',
-      'assigned',
+      'restored',
     ]);
     // Journalled as a restore.
     const [{ n }] = await h.sql<{ n: string }>(
@@ -136,6 +131,41 @@ describe('undoing a deletion in the talk exchange (real database)', () => {
     expect(await outbox(coordUser, 'talk-attention:restored:%')).toHaveLength(
       1,
     );
+  });
+
+  it('deleted again after an undo: everybody is told again', async () => {
+    const made = await h.as('admin').post('/talk-exchange', {
+      direction: 'outgoing',
+      date: addDays(monday(7), 6),
+      publisherId: brother,
+      speakerCongregation: 'Другое',
+    });
+    const id = (made.body as { id: string }).id;
+    await h.as('admin').delete(`/talk-exchange/${id}`);
+    await h.as('admin').post(`/talk-exchange/${id}/restore`, {});
+    await h.as('admin').delete(`/talk-exchange/${id}`);
+    expect(
+      await outbox(coordUser, `talk-attention:deleted:${id}%`),
+    ).toHaveLength(2);
+    const last = (await outbox(brotherUser, `outgoing-talk:${id}:%`)).map(
+      (t) => t.key.split(':')[2],
+    );
+    expect(last).toEqual(['assigned', 'cancelled', 'restored', 'cancelled']);
+  });
+
+  it('an entry put away by the application, not deleted, does not come back', async () => {
+    const made = await h.as('admin').post('/talk-exchange', {
+      direction: 'incoming',
+      date: addDays(monday(18), 6),
+      speakerName: 'Отложенный Гость',
+    });
+    const id = (made.body as { id: string }).id;
+    // As a circuit visit or a moved week puts it away: no «удалено» journalled.
+    await h.sql(`UPDATE talk_exchange SET deleted_at = now() WHERE id = $1`, [
+      id,
+    ]);
+    const back = await h.as('admin').post(`/talk-exchange/${id}/restore`, {});
+    expect([back.status, back.body.code]).toEqual([409, 'TALK_NOT_RESTORABLE']);
   });
 
   it('a guest comes back into the weekend programme', async () => {
