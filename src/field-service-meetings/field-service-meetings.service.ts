@@ -316,6 +316,8 @@ export class FieldServiceMeetingsService {
       conductorPublisherId: string | null;
     },
     confirmed: boolean | undefined,
+    /** Only meetings changed after this moment count (a deleted one's return). */
+    since?: Date,
   ): Promise<void> {
     if (confirmed) return;
     const same = (
@@ -327,7 +329,10 @@ export class FieldServiceMeetingsService {
           cancelledAt: IsNull(),
         },
       })
-    ).filter((o) => o.id !== m.id);
+    ).filter(
+      (o) =>
+        o.id !== m.id && (!since || o.updatedAt.getTime() >= since.getTime()),
+    );
     const audience = (x: {
       isGeneral: boolean;
       serviceGroupId: string | null;
@@ -1327,7 +1332,10 @@ export class FieldServiceMeetingsService {
       throw new NotFoundException('Field service meeting not found');
     }
     await this.assertNotHeld(congregationId, meetingDateISO(entity), entity.id);
-    await this.repo.delete({ id, congregationId });
+    // Kept, not erased (30 November 2026): «Отменить» brings back the very
+    // meeting — territory, notice, theme and all — and the nightly retention
+    // erases it after 30 days.
+    await this.repo.softDelete({ id, congregationId });
     await this.rememberRemoved(congregationId, {
       date: meetingDateISO(entity),
       startTime: entity.startTime,
@@ -1362,6 +1370,105 @@ export class FieldServiceMeetingsService {
       toAssigned: true,
       toAudience: true,
     });
+  }
+
+  /**
+   * «Отменить» after a delete (30 November 2026): the same meeting comes
+   * back. The rules of a new one stand — not on a day already past, nor on
+   * one an assembly or a visit has taken; the same meeting, or another of
+   * its conductor, put on that day SINCE it was deleted refuses it (what
+   * stood beside it before was accepted when it was made). The day is no
+   * longer «removed» for the month's preparation. Who was told it was
+   * called off hears it stands again; a draft comes back as quietly as it
+   * went, and so does a meeting already cancelled before it was deleted.
+   */
+  async undelete(
+    congregationId: string,
+    id: string,
+  ): Promise<FieldServiceMeeting> {
+    const entity = await this.repo.findOne({
+      where: { id, congregationId },
+      withDeleted: true,
+    });
+    if (!entity) {
+      throw new NotFoundException('Field service meeting not found');
+    }
+    if (!entity.deletedAt) return entity;
+    // The journal's last word on it — refusals (DENY) are no change.
+    const [last] = (await this.repo.manager.query(
+      `SELECT action, source FROM audit_logs
+        WHERE congregation_id = $1 AND entity_type = 'field_service_meeting'
+          AND entity_id = $2 AND action <> 'DENY'
+        ORDER BY created_at DESC LIMIT 1`,
+      [congregationId, id],
+    )) as { action: string; source: string }[];
+    if (last?.action !== 'DELETE' || last.source !== 'user') {
+      throw new ConflictException(
+        refusal(
+          'FS_NOT_RESTORABLE',
+          'This field service meeting was not deleted by hand; it cannot be brought back.',
+        ),
+      );
+    }
+    const date = meetingDateISO(entity);
+    await this.assertNotHeld(congregationId, date, entity.id);
+    // The conductor may have been taken off the list of those who conduct,
+    // or the group dissolved, while it lay deleted.
+    await this.assertConsistent(congregationId, {
+      conductorPublisherId: entity.conductorPublisherId,
+      isGeneral: entity.isGeneral,
+      serviceGroupId: entity.serviceGroupId,
+      serviceOverseerVisit: entity.serviceOverseerVisit,
+      serviceOverseerPublisherId: entity.serviceOverseerPublisherId,
+      serviceOverseerAssistantId: entity.serviceOverseerAssistantId,
+    });
+    await this.assertDayFree(congregationId, date);
+    await this.assertNoConflicts(
+      congregationId,
+      {
+        id: entity.id,
+        weekStartDate: entity.weekStartDate,
+        dayOfWeek: entity.dayOfWeek,
+        startTime: entity.startTime,
+        isGeneral: entity.isGeneral,
+        serviceGroupId: entity.serviceGroupId,
+        conductorPublisherId: entity.conductorPublisherId,
+      },
+      false,
+      entity.deletedAt,
+    );
+    await this.repo.restore({ id, congregationId });
+    if (this.removedRepo) {
+      await this.removedRepo.delete({
+        congregationId,
+        date,
+        startTime: entity.startTime,
+        serviceGroupId: entity.serviceGroupId ?? IsNull(),
+        isGeneral: entity.isGeneral,
+      });
+    }
+    const back = (await this.repo.findOne({ where: { id, congregationId } }))!;
+    await this.auditLog.logEvent({
+      tenantId: congregationId,
+      entityType: 'field_service_meeting',
+      entityId: id,
+      action: 'RESTORE',
+      subjectId: back.conductorPublisherId,
+      detail: {
+        weekStartDate: back.weekStartDate,
+        startTime: back.startTime,
+        address: back.address,
+        draft: back.publishedAt === null,
+      },
+    });
+    if (back.publishedAt !== null && !back.cancelledAt) {
+      await this.notifyChange(congregationId, back, {
+        kind: 'restored',
+        toAssigned: true,
+        toAudience: true,
+      });
+    }
+    return back;
   }
 
   /**

@@ -26,6 +26,7 @@ const plain = { id: 'u-plain', role: UserRole.PUBLISHER } as never;
 
 describe('AuxiliaryPioneersService', () => {
   let service: AuxiliaryPioneersService;
+  let audit: { logEvent: jest.Mock };
   let repo: {
     find: jest.Mock;
     findOne: jest.Mock;
@@ -33,6 +34,7 @@ describe('AuxiliaryPioneersService', () => {
     save: jest.Mock;
     delete: jest.Mock;
     remove: jest.Mock;
+    softDelete: jest.Mock;
   };
   let publisherRepo: { find: jest.Mock; findOne: jest.Mock };
   let responsibilityRepo: { count: jest.Mock };
@@ -50,6 +52,7 @@ describe('AuxiliaryPioneersService', () => {
       save: jest.fn(async (v) => ({ id: 'new', ...v })),
       delete: jest.fn(),
       remove: jest.fn(async (v) => v),
+      softDelete: jest.fn(),
     };
     publisherRepo = {
       find: jest.fn().mockResolvedValue([]),
@@ -88,6 +91,7 @@ describe('AuxiliaryPioneersService', () => {
       ],
     }).compile();
     service = moduleRef.get(AuxiliaryPioneersService);
+    audit = moduleRef.get(AuditLogService);
   });
 
   describe('permissions', () => {
@@ -646,7 +650,20 @@ describe('AuxiliaryPioneersService', () => {
       );
 
       expect(closed).toBe(1);
-      expect(repo.remove).toHaveBeenCalled();
+      expect(repo.softDelete).toHaveBeenCalledWith({
+        id: 'a2',
+        congregationId: CONG,
+      });
+      // The application's own step: journalled as such, so «Отменить»
+      // (restore, which wants a person's DELETE) cannot bring it back.
+      expect(audit.logEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entityId: 'a2',
+          action: 'DELETE',
+          system: true,
+          detail: expect.objectContaining({ reason: 'became_pioneer' }),
+        }),
+      );
       expect(repo.save).not.toHaveBeenCalled();
     });
 

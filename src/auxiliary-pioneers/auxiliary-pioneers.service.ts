@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -1096,12 +1097,20 @@ export class AuxiliaryPioneersService {
   async undoJustCreated(congregationId: string, id: string): Promise<void> {
     const row = await this.repo.findOne({ where: { id, congregationId } });
     if (!row) return;
-    await this.writeDelete(congregationId, row);
+    // The application's own step: «Отменить» must not bring it back.
+    await this.writeDelete(congregationId, row, true);
   }
 
+  /**
+   * Kept, not erased (30 November 2026): «Отменить» brings back the very
+   * row, and the nightly retention erases it after 30 days. `system` marks
+   * a removal the application made on its own — restore() refuses those.
+   */
   private async writeDelete(
     congregationId: string,
     row: AuxiliaryPioneer,
+    system = false,
+    reason?: string,
   ): Promise<void> {
     const id = row.id;
     await this.auditLog.logEvent({
@@ -1110,9 +1119,84 @@ export class AuxiliaryPioneersService {
       entityId: id,
       action: 'DELETE',
       subjectId: row.publisherId,
+      detail: {
+        startMonth: row.startMonth,
+        endMonth: row.endMonth,
+        ...(reason ? { reason } : {}),
+      },
+      system,
+    });
+    await this.repo.softDelete({ id, congregationId });
+  }
+
+  /**
+   * «Отменить» after a delete (30 November 2026): the same row comes back,
+   * by the rules a new period is made by — no month taken by another
+   * period of his, not while he is a regular pioneer, not into a closed
+   * month — and a period already begun only by the two who may delete one.
+   * Only what a person deleted comes back: a period the application took
+   * away (cut by a pioneer appointment, a refused report's month) stays
+   * away.
+   */
+  async restore(
+    congregationId: string,
+    user: AuthenticatedUser,
+    id: string,
+  ): Promise<AuxiliaryPioneer> {
+    await this.assertCanManage(congregationId, user);
+    const row = await this.repo.findOne({
+      where: { id, congregationId },
+      withDeleted: true,
+    });
+    if (!row) throw new NotFoundException('Record not found.');
+    if (!row.deletedAt) return row;
+    const [last] = (await this.repo.manager.query(
+      `SELECT action, source FROM audit_logs
+        WHERE congregation_id = $1 AND entity_type = 'auxiliary_pioneer'
+          AND entity_id = $2 AND action <> 'DENY'
+        ORDER BY created_at DESC LIMIT 1`,
+      [congregationId, id],
+    )) as { action: string; source: string }[];
+    if (last?.action !== 'DELETE' || last.source !== 'user') {
+      throw new ConflictException(
+        refusal(
+          'AUX_NOT_RESTORABLE',
+          'This period was taken away by the application; it cannot be brought back by hand.',
+        ),
+      );
+    }
+    const nowKey = await this.currentMonthKey(congregationId);
+    if (
+      row.startMonth.slice(0, 7) <= nowKey &&
+      !(await this.mayChangeClosed(congregationId, user))
+    ) {
+      throw new ForbiddenException(
+        refusal(
+          'AUX_RESTORE_STARTED',
+          'This period has already begun; only those who may delete it may bring it back.',
+        ),
+      );
+    }
+    const span = spanOf(row);
+    await this.assertPeriodAllowed(
+      congregationId,
+      user,
+      row.publisherId,
+      span,
+      AuxiliaryPioneersService.changedMonths(null, span, nowKey),
+      row.id,
+    );
+    await this.repo.restore({ id, congregationId });
+    row.deletedAt = null;
+    await this.auditLog.logEvent({
+      tenantId: congregationId,
+      entityType: 'auxiliary_pioneer',
+      entityId: id,
+      action: 'RESTORE',
+      subjectId: row.publisherId,
       detail: { startMonth: row.startMonth, endMonth: row.endMonth },
     });
-    await this.repo.delete({ id, congregationId });
+    return row;
   }
 
   /**
@@ -1329,19 +1413,9 @@ export class AuxiliaryPioneersService {
       // Journalled like any other change (29 October 2026): these two used
       // to cut a period short, or take it away, without a line.
       if (row.startMonth >= `${fromKey}-01`) {
-        await this.auditLog.logEvent({
-          tenantId: congregationId,
-          entityType: 'auxiliary_pioneer',
-          entityId: row.id,
-          action: 'DELETE',
-          subjectId: row.publisherId,
-          detail: {
-            startMonth: row.startMonth,
-            endMonth: row.endMonth,
-            reason,
-          },
-        });
-        await this.repo.remove(row);
+        // The application's own consequence of the pioneer appointment:
+        // journalled as such, so «Отменить» cannot undo half of it.
+        await this.writeDelete(congregationId, row, true, reason);
       } else {
         const before = {
           endMonth: row.endMonth,

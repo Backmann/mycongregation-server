@@ -894,12 +894,19 @@ export class CardMergeService {
 
     // Pioneer spells and auxiliary months that overlap: one side's stays.
     for (const table of ['pioneer_spells', 'auxiliary_pioneers'] as const) {
+      // A deleted auxiliary period (kept for «Отменить» since 30 November
+      // 2026) holds no month: it is no conflict. Brought back later, the
+      // restore asks the overlap rule again.
+      const live =
+        table === 'auxiliary_pioneers'
+          ? ' AND a.deleted_at IS NULL AND b.deleted_at IS NULL'
+          : '';
       const overlap: { a: string; b: string }[] = await m.query(
         `SELECT a.id AS a, b.id AS b FROM "${table}" a JOIN "${table}" b
             ON b.publisher_id = $2
            AND a.start_month <= COALESCE(b.end_month, DATE '9999-12-01')
            AND b.start_month <= COALESCE(a.end_month, DATE '9999-12-01')
-         WHERE a.publisher_id = $1`,
+         WHERE a.publisher_id = $1${live}`,
         [A, B],
       );
       if (overlap.length === 0) continue;

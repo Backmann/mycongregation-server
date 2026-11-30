@@ -269,7 +269,7 @@ export const PLAN: Record<string, TablePlan> = {
       conductor_publisher_id created_at updated_at is_general
       service_group_id service_overseer_visit service_overseer_publisher_id
       service_overseer_assistant_id published_at cancelled_at moved_from_date
-      territory_id`),
+      territory_id deleted_at`),
     { address: 'label:Адрес', source_url: 'url' },
     // Free text, like the theme: a notice or the reason a meeting was called
     // off may name a brother's flat.
@@ -560,7 +560,7 @@ export const PLAN: Record<string, TablePlan> = {
   ),
   auxiliary_pioneers: table(
     copy(`id congregation_id publisher_id start_month end_month
-      until_cancelled created_by created_at updated_at reduced_months`),
+      until_cancelled created_by created_at updated_at deleted_at reduced_months`),
     remove('note'),
   ),
   absences: table(

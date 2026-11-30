@@ -254,6 +254,12 @@ export const REFUSAL_CODES = [
   'TALK_WEEK_TAKEN',
   // Put away by the application (a visit, a move), not deleted: no undo.
   'TALK_NOT_RESTORABLE',
+  // «Отменить» after a delete (30 November 2026): what the application took
+  // away itself does not come back; a begun period only for those who may
+  // delete one.
+  'AUX_NOT_RESTORABLE',
+  'AUX_RESTORE_STARTED',
+  'FS_NOT_RESTORABLE',
   'TALK_SWAP_VISIT_WEEK',
   'TALK_MOVE_VISIT_WEEK',
   'TALKS_SET_ASIDE_FORBIDDEN',

@@ -198,6 +198,20 @@ export class FieldServiceMeetingsController {
     return this.service.restore(congregationId, id, dto);
   }
 
+  /** «Отменить» after a delete: the same meeting comes back. */
+  @Post(':id/undelete')
+  @UseGuards(ResponsibilityGuard)
+  @RequireResponsibility(
+    ResponsibilityType.SERVICE_OVERSEER,
+    ResponsibilityType.SERVICE_OVERSEER_ASSISTANT,
+  )
+  undelete(
+    @TenantId() congregationId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.undelete(congregationId, id);
+  }
+
   @Delete(':id')
   @UseGuards(ResponsibilityGuard)
   @RequireResponsibility(

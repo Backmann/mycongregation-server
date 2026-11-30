@@ -65,7 +65,7 @@ describe('field-service meetings after planning (real database)', () => {
     }>(
       `SELECT id, start_time, address, published_at IS NOT NULL AS published
          FROM field_service_meetings
-        WHERE week_start_date = $1
+        WHERE week_start_date = $1 AND deleted_at IS NULL
           AND week_start_date + (day_of_week - 1) = $2::date
         ORDER BY start_time`,
       [mondayOf(date), date],

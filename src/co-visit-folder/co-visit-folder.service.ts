@@ -408,7 +408,7 @@ export class CoVisitFolderService {
           ),
           await this.stamp(
             rowsStamp(
-              `auxiliary_pioneers t WHERE t.publisher_id IN (${members})`,
+              `auxiliary_pioneers t WHERE t.publisher_id IN (${members}) AND t.deleted_at IS NULL`,
               ts,
             ),
             params.slice(0, n - 1),
