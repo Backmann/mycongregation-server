@@ -209,6 +209,77 @@ describe('undoing a deletion: auxiliary pioneers and field service meetings (rea
       expect(back.body.code).toBe('AUX_NOT_RESTORABLE');
     });
 
+    it('does not come back for a person who has left', async () => {
+      const gone = await h.addPublisher({
+        firstName: 'Ушедшая',
+        lastName: 'Сестра',
+        appointment: 'publisher',
+        baptismDate: '2004-01-01',
+      });
+      const made = await h.as('admin').post('/auxiliary-pioneers', {
+        publisherId: gone,
+        startMonth: month(4),
+        endMonth: month(4),
+      });
+      const id = (made.body as { id: string }).id;
+      await h.as('admin').delete(`/auxiliary-pioneers/${id}`);
+      // Departed while the period lay deleted.
+      await h.sql(
+        `UPDATE publishers SET removed_at = now(), is_active = false WHERE id = $1`,
+        [gone],
+      );
+      const back = await h
+        .as('admin')
+        .post(`/auxiliary-pioneers/${id}/restore`);
+      expect(back.status).toBe(409);
+      expect(back.body.code).toBe('AUX_PUBLISHER_GONE');
+    });
+
+    it('does not come back into a month closed since — not even for the administrator', async () => {
+      const made = await h.as('admin').post('/auxiliary-pioneers', {
+        publisherId: sister,
+        startMonth: month(0),
+        endMonth: month(0),
+      });
+      expect(made.status).toBe(201);
+      const id = (made.body as { id: string }).id;
+      await h.as('admin').delete(`/auxiliary-pioneers/${id}`);
+      await h.sql(
+        `INSERT INTO report_month_closures (congregation_id, report_month) VALUES ($1, $2)`,
+        [cong, month(0)],
+      );
+      try {
+        const back = await h
+          .as('admin')
+          .post(`/auxiliary-pioneers/${id}/restore`);
+        expect(back.status).toBe(403);
+        expect(back.body.code).toBe('AUX_MONTH_CLOSED');
+      } finally {
+        await h.sql(
+          `DELETE FROM report_month_closures WHERE congregation_id = $1 AND report_month = $2`,
+          [cong, month(0)],
+        );
+      }
+    });
+
+    it('a deleted period does not keep a mistaken card from being erased', async () => {
+      const mistake = await h.addPublisher({
+        firstName: 'Ошибочная',
+        lastName: 'Карточка',
+        appointment: 'publisher',
+        baptismDate: '2005-01-01',
+      });
+      const made = await h.as('admin').post('/auxiliary-pioneers', {
+        publisherId: mistake,
+        startMonth: month(6),
+        endMonth: month(6),
+      });
+      const id = (made.body as { id: string }).id;
+      await h.as('admin').delete(`/auxiliary-pioneers/${id}`);
+      const purge = await h.as('admin').delete(`/publishers/${mistake}`);
+      expect(purge.status).toBeLessThan(300);
+    });
+
     it('a deleted period is no overlap when two cards are merged', async () => {
       const a = await h.addPublisher({
         firstName: 'Карточка',
@@ -320,20 +391,94 @@ describe('undoing a deletion: auxiliary pioneers and field service meetings (rea
           [id],
         ),
       ).toHaveLength(0);
+      // Confirmed by the planner, as when one is made beside another.
+      const confirmed = await h
+        .as('admin')
+        .post(`/field-service-meetings/${id}/undelete`, {
+          confirmConflicts: true,
+        });
+      expect(confirmed.status).toBeLessThan(300);
     });
 
-    it('what stood beside it before it was deleted does not refuse it', async () => {
-      // Two at the same hour, the second confirmed by the overseer then.
-      const week = monday(9);
-      const a = await create({ weekStartDate: week });
-      const b = await create({ weekStartDate: week, confirmConflicts: true });
-      expect(b.status).toBe(201);
-      const id = (a.body as { id: string }).id;
+    it('a meeting cancelled before it was deleted comes back cancelled, and nobody is told', async () => {
+      const made = await create({ weekStartDate: monday(9) });
+      const id = (made.body as { id: string }).id;
+      expect(
+        (
+          await h
+            .as('admin')
+            .post(`/field-service-meetings/${id}/cancel`, { reason: 'дождь' })
+        ).status,
+      ).toBeLessThan(300);
       await h.as('admin').delete(`/field-service-meetings/${id}`);
+      const before = (
+        await outbox(conductorUser, `field_service_change:${id}:%`)
+      ).length;
       const back = await h
         .as('admin')
         .post(`/field-service-meetings/${id}/undelete`);
       expect(back.status).toBeLessThan(300);
+      expect(back.body.cancelledAt).not.toBeNull();
+      expect(
+        await outbox(conductorUser, `field_service_change:${id}:%`),
+      ).toHaveLength(before);
+    });
+
+    it('only the planners may bring one back', async () => {
+      const made = await create({ weekStartDate: monday(10) });
+      const id = (made.body as { id: string }).id;
+      await h.as('admin').delete(`/field-service-meetings/${id}`);
+      const refused = await h
+        .as('fs.conductor')
+        .post(`/field-service-meetings/${id}/undelete`);
+      expect(refused.status).toBe(403);
+    });
+
+    it('a territory that changed hands while it lay deleted is let go', async () => {
+      const ring = [
+        [7.2, 51.2],
+        [7.21, 51.2],
+        [7.21, 51.21],
+        [7.2, 51.21],
+        [7.2, 51.2],
+      ];
+      const [{ id: territory }] = await h.sql<{ id: string }>(
+        `INSERT INTO territories (congregation_id, number, category, geometry)
+         VALUES ($1, 'U1', 'residential', $2) RETURNING id`,
+        [cong, JSON.stringify({ type: 'Polygon', coordinates: [ring] })],
+      );
+      const [{ id: holding }] = await h.sql<{ id: string }>(
+        `INSERT INTO territory_assignments (congregation_id, territory_id, publisher_id, holder_name, assigned_on)
+         VALUES ($1, $2, $3, 'Ведущий', current_date) RETURNING id`,
+        [cong, territory, conductor],
+      );
+      const kept = (
+        (await create({ weekStartDate: monday(11) })).body as { id: string }
+      ).id;
+      const moved = (
+        (await create({ weekStartDate: monday(12) })).body as { id: string }
+      ).id;
+      await h.sql(
+        `UPDATE field_service_meetings SET territory_id = $1 WHERE id = ANY($2::uuid[])`,
+        [territory, [kept, moved]],
+      );
+      await h.as('admin').delete(`/field-service-meetings/${kept}`);
+      // Still his: it comes back with it.
+      await h.as('admin').post(`/field-service-meetings/${kept}/undelete`);
+      await h.as('admin').delete(`/field-service-meetings/${moved}`);
+      // Returned while the second lay deleted.
+      await h.sql(
+        `UPDATE territory_assignments SET returned_on = current_date WHERE id = $1`,
+        [holding],
+      );
+      await h.as('admin').post(`/field-service-meetings/${moved}/undelete`);
+      const rows = await h.sql<{ id: string; territory: string | null }>(
+        `SELECT id, territory_id AS territory FROM field_service_meetings WHERE id = ANY($1::uuid[])`,
+        [[kept, moved]],
+      );
+      const by = new Map(rows.map((r) => [r.id, r.territory]));
+      expect(by.get(kept)).toBe(territory);
+      expect(by.get(moved)).toBeNull();
     });
 
     it('a deleted meeting is in no week a reader loads', async () => {

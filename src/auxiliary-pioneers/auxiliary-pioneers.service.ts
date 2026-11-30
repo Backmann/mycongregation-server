@@ -1165,6 +1165,31 @@ export class AuxiliaryPioneersService {
         ),
       );
     }
+    // The person is still here and may still serve (review, 30 November
+    // 2026): a card removed or departed while the period lay deleted — whose
+    // open periods departure ends — gets none back.
+    const publisher = await this.publisherRepo.findOne({
+      where: { id: row.publisherId, congregationId },
+    });
+    if (!publisher || publisher.removedAt || !publisher.isActive) {
+      throw new ConflictException(
+        refusal(
+          'AUX_PUBLISHER_GONE',
+          'This person is no longer in the congregation; the period cannot come back.',
+        ),
+      );
+    }
+    if (
+      publisher.appointment === PublisherAppointment.UNBAPTIZED_PUBLISHER ||
+      publisher.appointment === PublisherAppointment.STUDENT
+    ) {
+      throw new BadRequestException(
+        refusal(
+          'PIONEER_NOT_BAPTIZED',
+          'Only baptized publishers can serve as auxiliary pioneers.',
+        ),
+      );
+    }
     const nowKey = await this.currentMonthKey(congregationId);
     if (
       row.startMonth.slice(0, 7) <= nowKey &&
@@ -1178,15 +1203,32 @@ export class AuxiliaryPioneersService {
       );
     }
     const span = spanOf(row);
+    // `null`, not the user: as a deletion is not let across a closed month,
+    // neither is its undoing — a month sent to the branch stays as sent,
+    // whoever asks (review, 30 November 2026).
     await this.assertPeriodAllowed(
       congregationId,
-      user,
+      null,
       row.publisherId,
       span,
       AuxiliaryPioneersService.changedMonths(null, span, nowKey),
       row.id,
     );
-    await this.repo.restore({ id, congregationId });
+    // Its 15-hour months stay as chosen: a choice the period holds stays
+    // even where 15 is no longer open (settleReducedMonths).
+    // Only a row still deleted is brought back; `affected` says whether
+    // this request was the one that did.
+    const done = await this.repo
+      .createQueryBuilder()
+      .update()
+      .set({ deletedAt: null })
+      .where('id = :id AND congregation_id = :c AND deleted_at IS NOT NULL', {
+        id,
+        c: congregationId,
+      })
+      .execute();
+    // Two taps at once: the second finds it back already, and says nothing.
+    if (!done.affected) return { ...row, deletedAt: null };
     row.deletedAt = null;
     await this.auditLog.logEvent({
       tenantId: congregationId,

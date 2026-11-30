@@ -22,6 +22,7 @@ import { CreateFieldServiceMeetingDto } from './dto/create-field-service-meeting
 import {
   CancelFieldServiceMeetingDto,
   RestoreFieldServiceMeetingDto,
+  UndeleteFieldServiceMeetingDto,
 } from './dto/cancel-field-service-meeting.dto';
 import { UpdateFieldServiceMeetingDto } from './dto/update-field-service-meeting.dto';
 import { QueryFieldServiceMeetingsDto } from './dto/query-field-service-meetings.dto';
@@ -208,8 +209,9 @@ export class FieldServiceMeetingsController {
   undelete(
     @TenantId() congregationId: string,
     @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UndeleteFieldServiceMeetingDto,
   ) {
-    return this.service.undelete(congregationId, id);
+    return this.service.undelete(congregationId, id, dto.confirmConflicts);
   }
 
   @Delete(':id')

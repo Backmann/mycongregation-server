@@ -667,6 +667,31 @@ describe('AuxiliaryPioneersService', () => {
       expect(repo.save).not.toHaveBeenCalled();
     });
 
+    it('a refused report’s month taken back is the application’s own step', async () => {
+      // undoJustCreated (ServiceReportsService.undoAuxSpell): journalled as
+      // system, so «Отменить» (restore) cannot bring the half-state back.
+      repo.findOne.mockResolvedValue({
+        id: 'a9',
+        congregationId: CONG,
+        publisherId: 'p1',
+        startMonth: '2026-08-01',
+        endMonth: '2026-08-01',
+        untilCancelled: false,
+      });
+      await service.undoJustCreated(CONG, 'a9');
+      expect(repo.softDelete).toHaveBeenCalledWith({
+        id: 'a9',
+        congregationId: CONG,
+      });
+      expect(audit.logEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entityId: 'a9',
+          action: 'DELETE',
+          system: true,
+        }),
+      );
+    });
+
     it('leaves already-ended periods untouched', async () => {
       repo.find.mockResolvedValue([
         {

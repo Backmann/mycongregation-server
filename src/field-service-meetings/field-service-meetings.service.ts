@@ -10,6 +10,7 @@ import { assertAssignable } from '../common/inactive';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import { FieldServiceMeeting } from '../entities/field-service-meeting.entity';
+import { meetingTerritoryOptions } from '../territories/meeting-territory';
 import { Responsibility } from '../entities/responsibility.entity';
 import { ResponsibilityType } from '../common/enums/responsibility-type.enum';
 import { UserRole } from '../common/enums/user-role.enum';
@@ -316,8 +317,6 @@ export class FieldServiceMeetingsService {
       conductorPublisherId: string | null;
     },
     confirmed: boolean | undefined,
-    /** Only meetings changed after this moment count (a deleted one's return). */
-    since?: Date,
   ): Promise<void> {
     if (confirmed) return;
     const same = (
@@ -329,10 +328,7 @@ export class FieldServiceMeetingsService {
           cancelledAt: IsNull(),
         },
       })
-    ).filter(
-      (o) =>
-        o.id !== m.id && (!since || o.updatedAt.getTime() >= since.getTime()),
-    );
+    ).filter((o) => o.id !== m.id);
     const audience = (x: {
       isGeneral: boolean;
       serviceGroupId: string | null;
@@ -1375,16 +1371,20 @@ export class FieldServiceMeetingsService {
   /**
    * «Отменить» after a delete (30 November 2026): the same meeting comes
    * back. The rules of a new one stand — not on a day already past, nor on
-   * one an assembly or a visit has taken; the same meeting, or another of
-   * its conductor, put on that day SINCE it was deleted refuses it (what
-   * stood beside it before was accepted when it was made). The day is no
-   * longer «removed» for the month's preparation. Who was told it was
-   * called off hears it stands again; a draft comes back as quietly as it
-   * went, and so does a meeting already cancelled before it was deleted.
+   * one an assembly or a visit has taken; the same meeting on that day, or
+   * another of its conductor, is said, and it comes back only when the
+   * planner confirms, as when one is made (review, 30 November 2026: a
+   * guess at which of them were there before misjudged an edited one). A
+   * territory no longer its conductor's or group's is let go, as a change
+   * of hands lets it go (meeting-territory.ts). The day is no longer
+   * «removed» for the month's preparation. Who was told it was called off
+   * hears it stands again; a draft comes back as quietly as it went, and so
+   * does a meeting already cancelled before it was deleted.
    */
   async undelete(
     congregationId: string,
     id: string,
+    confirmConflicts?: boolean,
   ): Promise<FieldServiceMeeting> {
     const entity = await this.repo.findOne({
       where: { id, congregationId },
@@ -1434,19 +1434,44 @@ export class FieldServiceMeetingsService {
         serviceGroupId: entity.serviceGroupId,
         conductorPublisherId: entity.conductorPublisherId,
       },
-      false,
-      entity.deletedAt,
+      confirmConflicts,
     );
-    await this.repo.restore({ id, congregationId });
-    if (this.removedRepo) {
-      await this.removedRepo.delete({
+    // Only a row still deleted is brought back; `affected` says whether
+    // this request was the one that did.
+    const done = await this.repo
+      .createQueryBuilder()
+      .update()
+      .set({ deletedAt: null })
+      .where('id = :id AND congregation_id = :c AND deleted_at IS NOT NULL', {
+        id,
+        c: congregationId,
+      })
+      .execute();
+    // Two taps at once: the second finds it back already, and says nothing.
+    if (!done.affected) {
+      return (await this.repo.findOne({ where: { id, congregationId } }))!;
+    }
+    const territoryReleased =
+      !!entity.territoryId &&
+      !(await meetingTerritoryOptions(this.repo.manager, entity)).some(
+        (o) => o.territoryId === entity.territoryId,
+      );
+    if (territoryReleased) {
+      await this.repo.update({ id, congregationId }, { territoryId: null });
+    }
+    // The one memory its deletion wrote — the newest of that day and hour —
+    // not another meeting's of the same key.
+    const memory = await this.removedRepo?.findOne({
+      where: {
         congregationId,
         date,
         startTime: entity.startTime,
         serviceGroupId: entity.serviceGroupId ?? IsNull(),
         isGeneral: entity.isGeneral,
-      });
-    }
+      },
+      order: { removedAt: 'DESC' },
+    });
+    if (memory) await this.removedRepo!.delete({ id: memory.id });
     const back = (await this.repo.findOne({ where: { id, congregationId } }))!;
     await this.auditLog.logEvent({
       tenantId: congregationId,
@@ -1459,6 +1484,7 @@ export class FieldServiceMeetingsService {
         startTime: back.startTime,
         address: back.address,
         draft: back.publishedAt === null,
+        ...(territoryReleased ? { territoryReleased: true } : {}),
       },
     });
     if (back.publishedAt !== null && !back.cancelledAt) {
