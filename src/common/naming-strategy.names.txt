@@ -115,6 +115,7 @@ column aux_pioneer_applications.updated_at
 column auxiliary_pioneers.congregation_id
 column auxiliary_pioneers.created_at
 column auxiliary_pioneers.created_by
+column auxiliary_pioneers.deleted_at
 column auxiliary_pioneers.end_month
 column auxiliary_pioneers.id
 column auxiliary_pioneers.note
@@ -424,6 +425,7 @@ column field_service_meetings.conductor_publisher_id
 column field_service_meetings.congregation_id
 column field_service_meetings.created_at
 column field_service_meetings.day_of_week
+column field_service_meetings.deleted_at
 column field_service_meetings.id
 column field_service_meetings.is_general
 column field_service_meetings.moved_from_date

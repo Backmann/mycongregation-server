@@ -21,3 +21,11 @@ export class RestoreFieldServiceMeetingDto {
   @IsBoolean()
   notifyAudience?: boolean;
 }
+
+/** Bring a DELETED meeting back (30 November 2026). */
+export class UndeleteFieldServiceMeetingDto {
+  /** Comes back beside the same meeting, or another of its conductor's. */
+  @IsOptional()
+  @IsBoolean()
+  confirmConflicts?: boolean;
+}

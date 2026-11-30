@@ -9,6 +9,7 @@ import { Absence } from '../entities/absence.entity';
 import { Assignment } from '../entities/assignment.entity';
 import { AssignmentNotice } from '../entities/assignment-notice.entity';
 import { AuxPioneerApplication } from '../entities/aux-pioneer-application.entity';
+import { AuxiliaryPioneer } from '../entities/auxiliary-pioneer.entity';
 import { CartWeek } from '../entities/cart-week.entity';
 import { CleaningAssignment } from '../entities/cleaning-assignment.entity';
 import { CoVisitItem } from '../entities/co-visit-item.entity';
@@ -180,6 +181,10 @@ const TWELVE_MONTHS: RetentionKeep = { months: 12 };
 const ERASED_NOW: ReadonlySet<string> = new Set([
   'assignments',
   'absences',
+  // Kept when deleted only since 30 November 2026, for «Отменить»; nothing
+  // points at either row, so there was nothing old to look at first.
+  'auxiliary-pioneers',
+  'field-service-meetings',
   'special-events',
   'talk-exchange',
   'visiting-speakers',
@@ -517,8 +522,10 @@ export const RETENTION_RULES: RetentionRule[] = [
     [
       [Assignment, 'assignments'],
       [Absence, 'absences'],
+      [AuxiliaryPioneer, 'auxiliary-pioneers'],
       [CoVisitItem, 'co-visit-items'],
       [ExternalCongregation, 'external-congregations'],
+      [FieldServiceMeeting, 'field-service-meetings'],
       [LocalNeedsTopic, 'local-needs-topics'],
       [MemorialItem, 'memorial-items'],
       [PioneerMeeting, 'pioneer-meetings'],

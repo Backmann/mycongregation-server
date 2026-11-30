@@ -47,6 +47,7 @@ function build(rows: Row[] = [], planner?: { dayTaken: jest.Mock }) {
       return r ? { ...r } : null;
     }),
     delete: jest.fn(async () => ({ affected: 1 })),
+    softDelete: jest.fn(async () => ({ affected: 1 })),
     update: jest.fn(async () => ({ affected: 1 })),
     createQueryBuilder: jest.fn(() => qb),
     // What stands on a day — the conflict check (16 October 2026).
@@ -165,7 +166,7 @@ describe('moving a meeting', () => {
     } as any);
     expect(saved.weekStartDate).toBe('2026-10-19');
     expect(saved.id).toBe('m-1');
-    expect(repo.delete).not.toHaveBeenCalled();
+    expect(repo.softDelete).not.toHaveBeenCalled();
   });
 
   it('refuses a week that is not a Monday', async () => {

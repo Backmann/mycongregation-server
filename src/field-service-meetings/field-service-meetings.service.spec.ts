@@ -229,6 +229,7 @@ describe('FieldServiceMeetingsService', () => {
       find: jest.fn(async () => []),
       findOne: jest.fn(async () => null),
       delete: jest.fn(),
+      softDelete: jest.fn(),
     } as any;
     const svc = new FieldServiceMeetingsService(
       repo,
@@ -247,7 +248,7 @@ describe('FieldServiceMeetingsService', () => {
     expect(repo.findOne).toHaveBeenCalledWith({
       where: { id: 'missing', congregationId: CONG },
     });
-    expect(repo.delete).not.toHaveBeenCalled();
+    expect(repo.softDelete).not.toHaveBeenCalled();
   });
 });
 
@@ -374,6 +375,7 @@ describe('FieldServiceMeetingsService conductor pushes', () => {
       find: jest.fn(async () => []),
       findOne: jest.fn().mockResolvedValue({ ...meetingRow, id: 'm9' }),
       delete: jest.fn().mockResolvedValue({}),
+      softDelete: jest.fn().mockResolvedValue({}),
     } as any;
     const audit = {
       logCreate: jest.fn(),
@@ -476,6 +478,7 @@ describe('FieldServiceMeetingsService conductor pushes', () => {
       find: jest.fn(async () => []),
       findOne: jest.fn(async () => existing),
       delete: jest.fn(async () => ({ affected: 1 })),
+      softDelete: jest.fn(async () => ({ affected: 1 })),
     } as any;
     const push = makePush();
     const notify = makeNotify();
@@ -492,7 +495,7 @@ describe('FieldServiceMeetingsService conductor pushes', () => {
 
     await svc.remove(CONG, 'm1');
 
-    expect(repo.delete).toHaveBeenCalled();
+    expect(repo.softDelete).toHaveBeenCalled();
     expect(notify.notify).toHaveBeenCalledTimes(1);
   });
 

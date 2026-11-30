@@ -46,6 +46,7 @@ function build(rows: Row[] = []) {
       return r ? { ...r } : null;
     }),
     delete: jest.fn(async () => ({ affected: 1 })),
+    softDelete: jest.fn(async () => ({ affected: 1 })),
     update: jest.fn(async () => ({ affected: 1 })),
     createQueryBuilder: jest.fn(() => qb),
   };
@@ -194,7 +195,7 @@ describe('a draft is told to nobody', () => {
     };
     const { svc, notify, repo } = build([draft]);
     await svc.remove(CONG, 'm-d');
-    expect(repo.delete).toHaveBeenCalled();
+    expect(repo.softDelete).toHaveBeenCalled();
     expect(notify.notify).not.toHaveBeenCalled();
   });
 });

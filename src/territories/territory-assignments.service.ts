@@ -18,6 +18,7 @@ import { TerritorySplit } from '../entities/territory-split.entity';
 import { TerritoryStreetMark } from '../entities/territory-street-mark.entity';
 import { Publisher } from '../entities/publisher.entity';
 import { ServiceGroup } from '../entities/service-group.entity';
+import { meetingTerritoryOptions } from './meeting-territory';
 import { FieldServiceMeeting } from '../entities/field-service-meeting.entity';
 import { Congregation } from '../entities/congregation.entity';
 import { PublisherStatus } from '../common/enums/publisher-status.enum';
@@ -1370,45 +1371,7 @@ export class TerritoryAssignmentsService {
 
   /** What a meeting may go out to: its conductor's own, or its group's. */
   private async meetingOptions(m: FieldServiceMeeting) {
-    const open = { completedOn: IsNull(), returnedOn: IsNull() };
-    const where = [
-      ...(m.conductorPublisherId
-        ? [
-            {
-              congregationId: m.congregationId,
-              publisherId: m.conductorPublisherId,
-              ...open,
-            },
-          ]
-        : []),
-      ...(m.serviceGroupId
-        ? [
-            {
-              congregationId: m.congregationId,
-              forGroupId: m.serviceGroupId,
-              ...open,
-            },
-          ]
-        : []),
-    ];
-    if (where.length === 0) return [];
-    const held = await this.assignments.find({ where });
-    const ids = [...new Set(held.map((a) => a.territoryId))];
-    if (ids.length === 0) return [];
-    const terr = await this.territories.find({
-      where: {
-        id: In(ids),
-        congregationId: m.congregationId,
-        archivedAt: IsNull(),
-      },
-      select: { id: true, number: true, locality: true },
-      order: { number: 'ASC' },
-    });
-    return terr.map((t) => ({
-      territoryId: t.id,
-      number: t.number,
-      locality: t.locality,
-    }));
+    return meetingTerritoryOptions(this.assignments.manager, m);
   }
 
   /** The meeting's territory is still one it may go out to. */
