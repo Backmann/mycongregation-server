@@ -310,6 +310,39 @@ describe('the Memorial: the invitation campaign task', () => {
     expect([200, 204]).toContain(off.status);
   });
 
+  it('holding two narrow rights, he is told both kinds he keeps', async () => {
+    // The service overseer is also the cleaning coordinator.
+    const r = await h.as('admin').post('/responsibilities', {
+      type: 'cleaning_coordinator',
+      userId: overseerRole,
+    });
+    expect([200, 201]).toContain(r.status);
+    const refused = await h.as('svc').post('/special-events', {
+      type: 'other',
+      title: 'Чужое',
+      date: '2034-09-02',
+    });
+    expect([refused.status, refused.body.code, refused.body.kinds]).toEqual([
+      403,
+      'EVENT_KINDS_ONLY',
+      ['general_cleaning', 'campaign'],
+    ]);
+    // Both his kinds are still his.
+    for (const type of ['general_cleaning', 'campaign']) {
+      const made = await h.as('svc').post('/special-events', {
+        type,
+        title: 'Своё',
+        date: '2034-09-05',
+        endDate: type === 'campaign' ? '2034-09-12' : undefined,
+      });
+      expect([type, made.status]).toEqual([type, 201]);
+    }
+    const off = await h
+      .as('admin')
+      .delete(`/responsibilities/cleaning_coordinator/${overseerRole}`);
+    expect([200, 204]).toContain(off.status);
+  });
+
   it('with no service overseer, the body coordinator gets it — not his assistant', async () => {
     const r = await h
       .as('admin')
