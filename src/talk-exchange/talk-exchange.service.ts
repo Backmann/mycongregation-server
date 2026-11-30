@@ -692,6 +692,69 @@ export class TalkExchangeService {
     );
   }
 
+  /**
+   * «Отменить» after a deletion (30 November 2026): the entry back, and
+   * everything its deletion took with it — the trip's absence, the guest's
+   * place in the weekend programme, the visit's opening song. The brother who
+   * was told not to prepare is told he goes (the words of a new trip); those
+   * told «поездка удалена» hear it stands again. Already standing: nothing.
+   */
+  async restore(
+    tenantId: string,
+    id: string,
+    user: AuthenticatedUser,
+  ): Promise<TalkExchangeResult> {
+    await this.assertCanWrite(user);
+    const row = await this.repo.findOne({
+      where: { id, congregationId: tenantId },
+      withDeleted: true,
+    });
+    if (!row) throw new NotFoundException('Talk exchange entry not found');
+    if (!row.deletedAt) return row;
+    // Another visit taken for that weekend since: refused in words, as a
+    // new entry would be.
+    await this.assertWeekFree(tenantId, row);
+    await this.repo.restore({ id, congregationId: tenantId });
+    row.deletedAt = null;
+    // The trip's absence comes back in applySideEffects below: the outgoing
+    // sync restores the very absence the entry links to.
+    if (row.direction === TalkExchangeDirection.INCOMING) {
+      row.meetingCancelled = await this.weekCancelled(
+        tenantId,
+        mondayOf(row.date),
+      );
+      await this.repo.update(
+        { id, congregationId: tenantId },
+        { meetingCancelled: row.meetingCancelled },
+      );
+    }
+    await this.auditLog.logEvent({
+      tenantId,
+      entityType: 'talk_exchange',
+      entityId: id,
+      action: 'RESTORE',
+      subjectId: row.publisherId ?? row.hospitalityPublisherId,
+      detail: snapshot(row),
+    });
+    const result = await this.applySideEffects(tenantId, row, false);
+    await this.openingSongToProgramme(tenantId, row, null, null);
+    await this.specialTalkNotifications.announceIfNew(row, null);
+    await this.outgoingTalkNotifications?.announce(
+      tenantId,
+      row.id,
+      outgoingFacts(row),
+      null,
+    );
+    if (
+      row.direction === TalkExchangeDirection.OUTGOING &&
+      row.publisherId &&
+      row.status !== TalkExchangeStatus.DID_NOT_HAPPEN
+    ) {
+      await this.attention?.tripRestored(tenantId, row, user.id);
+    }
+    return result;
+  }
+
   /** Clear the weekend public-talk slot if it still reflects an invited speaker. */
   /**
    * Кто это, если известно только имя.
