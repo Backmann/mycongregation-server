@@ -12,9 +12,9 @@ describe('pioneer school: busy at the meeting means that day (real database)', (
   let helperId: string;
   let publisherId: string;
 
-  // Monday 5 April 2027 to Saturday 10 April; the midweek meeting is on the
+  // Monday 5 April 2083 to Saturday 10 April; the midweek meeting is on the
   // Wednesday (7th), the weekend meeting on the Sunday (11th).
-  const WEEK = '2027-04-05';
+  const WEEK = '2083-04-05';
 
   beforeAll(async () => {
     h = await startHarness();
@@ -45,8 +45,8 @@ describe('pioneer school: busy at the meeting means that day (real database)', (
     helperId = helper.body.id;
     const school = await h.as('admin').post('/pioneer-school', {
       title: 'Школа',
-      startDate: '2027-04-05',
-      endDate: '2027-04-10',
+      startDate: '2083-04-05',
+      endDate: '2083-04-10',
     });
     expect([200, 201]).toContain(school.status);
     schoolId = school.body.id;
@@ -101,15 +101,15 @@ describe('pioneer school: busy at the meeting means that day (real database)', (
   };
 
   it('a Sunday microphone does not make him busy on the school’s Wednesday', async () => {
-    const wed = await firstDutyOn('2027-04-07');
+    const wed = await firstDutyOn('2083-04-07');
     await meetingDuty('weekend');
     await put(wed);
     expect(await warningsOf(wed)).not.toContain('busyAtMeeting');
   });
 
   it('a midweek microphone makes him busy on that Wednesday, not on the Monday', async () => {
-    const wed = await firstDutyOn('2027-04-07');
-    const mon = await firstDutyOn('2027-04-05');
+    const wed = await firstDutyOn('2083-04-07');
+    const mon = await firstDutyOn('2083-04-05');
     await meetingDuty('midweek');
     await put(wed);
     await put(mon);

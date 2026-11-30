@@ -12,8 +12,8 @@ describe('meeting moves (real database)', () => {
   let helperId: string;
   let publisherId: string;
 
-  // Monday 5 April 2027; the midweek meeting is on the Wednesday (7th).
-  const WEEK = '2027-04-05';
+  // Monday 5 April 2083; the midweek meeting is on the Wednesday (7th).
+  const WEEK = '2083-04-05';
 
   beforeAll(async () => {
     h = await startHarness();
@@ -44,8 +44,8 @@ describe('meeting moves (real database)', () => {
     helperId = helper.body.id;
     const school = await h.as('admin').post('/pioneer-school', {
       title: 'Школа',
-      startDate: '2027-04-05',
-      endDate: '2027-04-10',
+      startDate: '2083-04-05',
+      endDate: '2083-04-10',
     });
     expect([200, 201]).toContain(school.status);
     schoolId = school.body.id;
@@ -77,24 +77,24 @@ describe('meeting moves (real database)', () => {
 
   describe('the table keeps its own rules', () => {
     it('one move per meeting per week', async () => {
-      await move(WEEK, 'midweek', '2027-04-05');
-      await expect(move(WEEK, 'midweek', '2027-04-06')).rejects.toThrow();
-      await expect(move(WEEK, 'weekend', '2027-04-10')).resolves.toBeDefined();
+      await move(WEEK, 'midweek', '2083-04-05');
+      await expect(move(WEEK, 'midweek', '2083-04-06')).rejects.toThrow();
+      await expect(move(WEEK, 'weekend', '2083-04-10')).resolves.toBeDefined();
     });
     it('the new day stays inside its own week', async () => {
-      await expect(move(WEEK, 'midweek', '2027-04-12')).rejects.toThrow();
-      await expect(move(WEEK, 'midweek', '2027-04-04')).rejects.toThrow();
+      await expect(move(WEEK, 'midweek', '2083-04-12')).rejects.toThrow();
+      await expect(move(WEEK, 'midweek', '2083-04-04')).rejects.toThrow();
     });
     it('the week is given by its Monday', async () => {
       await expect(
-        move('2027-04-06', 'midweek', '2027-04-07'),
+        move('2083-04-06', 'midweek', '2083-04-07'),
       ).rejects.toThrow();
     });
     it('a real hour and a known kind', async () => {
       await expect(
-        move(WEEK, 'midweek', '2027-04-05', '25:00'),
+        move(WEEK, 'midweek', '2083-04-05', '25:00'),
       ).rejects.toThrow();
-      await expect(move(WEEK, 'memorial', '2027-04-05')).rejects.toThrow();
+      await expect(move(WEEK, 'memorial', '2083-04-05')).rejects.toThrow();
     });
   });
 
@@ -130,14 +130,14 @@ describe('meeting moves (real database)', () => {
          VALUES ($1, $2, 'midweek', 'microphone', 0, $3)`,
         [tenantId, WEEK, publisherId],
       );
-      const mon = await firstDutyOn('2027-04-05');
-      const wed = await firstDutyOn('2027-04-07');
+      const mon = await firstDutyOn('2083-04-05');
+      const wed = await firstDutyOn('2083-04-07');
       await put(mon);
       await put(wed);
       // Without the move: the Wednesday.
       expect(await warningsOf(wed)).toContain('busyAtMeeting');
       expect(await warningsOf(mon)).not.toContain('busyAtMeeting');
-      await move(WEEK, 'midweek', '2027-04-05');
+      await move(WEEK, 'midweek', '2083-04-05');
       expect(await warningsOf(mon)).toContain('busyAtMeeting');
       expect(await warningsOf(wed)).not.toContain('busyAtMeeting');
     });

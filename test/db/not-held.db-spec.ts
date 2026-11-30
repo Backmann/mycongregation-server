@@ -17,10 +17,37 @@ describe('assignments on meetings that are not held (real database)', () => {
   let markusUser = '';
   let adminUser = '';
 
-  const CONGRESS = '2027-03-22'; // convention Fri 26th — Sun 28th
-  const VISIT = '2027-03-15'; // circuit overseer: midweek moves to Tuesday
-  const MEMORIAL = '2027-04-05'; // Memorial on Thursday 8th: takes the midweek
-  const REPLACED = '2027-04-26'; // an event on Sunday 2nd May replaces the weekend
+  // Weeks AHEAD OF TODAY, inside the year the service looks at — counted
+  // from today, not written down: fixed weeks of 2027 would have fallen out
+  // of that year, or into the past, and failed the suite (found by running
+  // it on a faked date, 30 November 2026).
+  const addDays = (iso: string, n: number) => {
+    const d = new Date(`${iso}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  };
+  const today = new Date().toISOString().slice(0, 10);
+  const thisMonday = addDays(
+    today,
+    -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7),
+  );
+  // About fifteen weeks ahead; a week later while the convention's three
+  // days would cross into another month (its notice names them as «26–28
+  // марта»).
+  let base = addDays(thisMonday, 15 * 7);
+  while (addDays(base, 11).slice(0, 7) !== addDays(base, 13).slice(0, 7)) {
+    base = addDays(base, 7);
+  }
+  const VISIT = base; // circuit overseer: midweek moves to Tuesday
+  const CONGRESS = addDays(base, 7); // convention Fri — Sun of this week
+  const MEMORIAL = addDays(base, 21); // Memorial on Thursday: takes the midweek
+  const REPLACED = addDays(base, 42); // an event on its Sunday replaces the weekend
+  const ruDay = (iso: string) =>
+    new Date(`${iso}T12:00:00Z`).toLocaleDateString('ru-RU', {
+      day: 'numeric',
+      month: 'long',
+      timeZone: 'UTC',
+    });
   const PAST = '2026-10-26'; // convention Fri 30th Oct — Sun 1st Nov: past
 
   type Meeting = {
@@ -120,7 +147,9 @@ describe('assignments on meetings that are not held (real database)', () => {
     )[0].id;
   };
   const congress = () =>
-    event('regional_convention', '2027-03-26', { end_date: '2027-03-28' });
+    event('regional_convention', addDays(CONGRESS, 4), {
+      end_date: addDays(CONGRESS, 6),
+    });
   const status = async (id: string) =>
     (
       await h.sql<{ status: string; changed: boolean }>(
@@ -131,8 +160,8 @@ describe('assignments on meetings that are not held (real database)', () => {
   const notice = (userId: string, itemType: 'part' | 'duty', itemId: string) =>
     h.sql(
       `INSERT INTO assignment_notices (congregation_id, user_id, item_type, item_id, meeting_date, meeting_kind, label_key)
-       VALUES ($1, $2, $3, $4, '2027-03-28', 'weekend', 'x')`,
-      [tenant, userId, itemType, itemId],
+       VALUES ($1, $2, $3, $4, $5, 'weekend', 'x')`,
+      [tenant, userId, itemType, itemId, addDays(CONGRESS, 6)],
     );
   const notices = async () =>
     (
@@ -256,18 +285,18 @@ describe('assignments on meetings that are not held (real database)', () => {
   });
 
   it('the circuit overseer’s week is held (on Tuesday): nothing to show', async () => {
-    await event('circuit_overseer_visit', '2027-03-16', {
-      end_date: '2027-03-21',
+    await event('circuit_overseer_visit', addDays(VISIT, 1), {
+      end_date: addDays(VISIT, 6),
     });
     await part(VISIT, 'midweek', 'bible_reading', anna);
     expect((await view('admin')).meetings).toEqual([]);
   });
 
   it('the Memorial takes the midweek only; an event «instead of the meeting» takes its day', async () => {
-    await event('memorial', '2027-04-08', { time: '19:30' });
+    await event('memorial', addDays(MEMORIAL, 3), { time: '19:30' });
     await part(MEMORIAL, 'midweek', 'bible_reading', anna);
     await part(MEMORIAL, 'weekend', 'watchtower_reader', peter);
-    await event('other', '2027-05-02', { replaces_meeting: true });
+    await event('other', addDays(REPLACED, 6), { replaces_meeting: true });
     await part(REPLACED, 'weekend', 'watchtower_reader', peter);
     await part(REPLACED, 'midweek', 'bible_reading', anna);
     const v = await view('admin');
@@ -347,7 +376,7 @@ describe('assignments on meetings that are not held (real database)', () => {
     });
     const booked = await h.as('admin').post('/talk-exchange', {
       direction: 'incoming',
-      date: '2027-03-28',
+      date: addDays(CONGRESS, 6),
       speakerName: 'Гюнтер Майер',
     });
     expect(booked.status).toBe(201);
@@ -465,7 +494,7 @@ describe('assignments on meetings that are not held (real database)', () => {
     await h.app.get(NotHeldService).alert(tenant);
     const [told] = await outbox(markusUser);
     expect(told.title).toBe(
-      'Событие regional_convention 26–28 марта: 2 назначения без встречи',
+      `Событие regional_convention ${new Date(`${addDays(CONGRESS, 4)}T12:00:00Z`).getUTCDate()}–${ruDay(addDays(CONGRESS, 6))}: 2 назначения без встречи`,
     );
   });
 
@@ -554,7 +583,7 @@ describe('assignments on meetings that are not held (real database)', () => {
     expect(await run()).toBe(0);
     const told = await outbox(markusUser);
     expect(told.map((x) => x.title)).toEqual([
-      'Встреча 24 марта снова проводится',
+      `Встреча ${ruDay(addDays(CONGRESS, 2))} снова проводится`,
     ]);
   });
 
@@ -565,7 +594,7 @@ describe('assignments on meetings that are not held (real database)', () => {
     });
     const booked = await h.as('admin').post('/talk-exchange', {
       direction: 'incoming',
-      date: '2027-03-28',
+      date: addDays(CONGRESS, 6),
       speakerName: 'Гюнтер Майер',
     });
     expect(booked.status).toBe(201);

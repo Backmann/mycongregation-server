@@ -260,12 +260,12 @@ describe('the one-time repair of cards from half-typed names (real database)', (
     await card('Пауль', 'Майер');
 
     const r = await h.as('admin').post('/assignments', {
-      weekStartDate: '2027-10-04',
+      weekStartDate: '2083-10-04',
       eventType: 'weekend',
       partKey: 'public_talk_speaker',
     });
     const r2 = await h.as('admin').post('/assignments', {
-      weekStartDate: '2027-10-11',
+      weekStartDate: '2083-10-11',
       eventType: 'weekend',
       partKey: 'public_talk_speaker',
     });
