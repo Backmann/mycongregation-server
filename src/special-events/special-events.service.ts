@@ -26,6 +26,7 @@ import { CongregationClock } from '../common/congregation-clock.service';
 import { mondayOf } from '../common/week';
 import { UserRole } from '../common/enums/user-role.enum';
 import { ResponsibilityType } from '../common/enums/responsibility-type.enum';
+import { NARROW_KEEPERS } from './narrow-keepers';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { EventNotificationsService } from './event-notifications.service';
 import { MemorialService } from '../memorial/memorial.service';
@@ -80,27 +81,6 @@ import {
   loadWeekRulesContext,
   rulesFromContext,
 } from '../common/week-rules.service';
-
-/**
- * Who keeps one kind of event and nothing else (R-09; Memorial R-40). The
- * controller's guard lets them in; assertKeeps holds them to their kind.
- */
-export const NARROW_KEEPERS: readonly {
-  holders: ResponsibilityType[];
-  kind: string;
-}[] = [
-  {
-    holders: [ResponsibilityType.CLEANING_COORDINATOR],
-    kind: GENERAL_CLEANING_TYPE,
-  },
-  {
-    holders: [
-      ResponsibilityType.SERVICE_OVERSEER,
-      ResponsibilityType.SERVICE_OVERSEER_ASSISTANT,
-    ],
-    kind: 'campaign',
-  },
-];
 
 @Injectable()
 export class SpecialEventsService {
@@ -261,7 +241,24 @@ export class SpecialEventsService {
         return;
       }
     }
-    if (await this.holds(user, NARROW_KEEPERS[1].holders)) {
+    // The refusal names what THIS person keeps. Holding two narrow rights
+    // (the cleaning coordinator who is also the service overseer) he keeps
+    // two kinds, and either single sentence was half wrong (review of 29
+    // November 2026; Lionel 30 November: «самым сильным путём»).
+    const kept: string[] = [];
+    for (const { holders, kind } of NARROW_KEEPERS) {
+      if (await this.holds(user, holders)) kept.push(kind);
+    }
+    if (kept.length > 1) {
+      throw new ForbiddenException(
+        refusal(
+          'EVENT_KINDS_ONLY',
+          `Keeps these kinds of event only: ${kept.join(', ')}.`,
+          { kinds: kept },
+        ),
+      );
+    }
+    if (kept[0] === 'campaign') {
       throw new ForbiddenException(
         refusal(
           'EVENT_CAMPAIGN_ONLY',

@@ -419,6 +419,8 @@ export const REFUSAL_CODES = [
   'EVENT_GENERAL_CLEANING_ONLY',
   // The service overseer and his assistant keep the campaign only (Memorial R-40).
   'EVENT_CAMPAIGN_ONLY',
+  // Two narrow rights at once: the kinds he keeps, listed (`kinds`).
+  'EVENT_KINDS_ONLY',
   // «15 часов подсобным» on a campaign: an elder's decision.
   'EVENT_REDUCED_HOURS_ELDERS',
 ] as const;
