@@ -296,6 +296,8 @@ export class AuditLogService {
     actorUserId?: string | null;
     subjectId?: string | null;
     detail?: Record<string, any>;
+    /** The application's own step — see actorOf. */
+    system?: boolean;
   }): Promise<void> {
     await this.auditRepo.save(
       this.auditRepo.create({
@@ -303,7 +305,7 @@ export class AuditLogService {
         entityType: opts.entityType,
         entityId: opts.entityId,
         action: opts.action,
-        ...this.actorOf(opts.actorUserId),
+        ...this.actorOf(opts.actorUserId, opts.system),
         subjectId: opts.subjectId ?? null,
         beforeJson: null,
         afterJson: opts.detail ? JSON.stringify(opts.detail) : null,

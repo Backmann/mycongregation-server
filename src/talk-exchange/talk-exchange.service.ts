@@ -9,6 +9,7 @@ import {
 } from '../common/week-rules.service';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -690,6 +691,94 @@ export class TalkExchangeService {
       null,
       outgoingFacts(row),
     );
+  }
+
+  /**
+   * «Отменить» after a deletion (30 November 2026): the entry back, and
+   * everything its deletion took with it — the trip's absence, the guest's
+   * place in the weekend programme, the visit's opening song. The brother who
+   * was told not to prepare is told he goes (the words of a new trip); those
+   * told «поездка удалена» hear it stands again. Already standing: nothing.
+   */
+  async restore(
+    tenantId: string,
+    id: string,
+    user: AuthenticatedUser,
+  ): Promise<TalkExchangeResult> {
+    await this.assertCanWrite(user);
+    const row = await this.repo.findOne({
+      where: { id, congregationId: tenantId },
+      withDeleted: true,
+    });
+    if (!row) throw new NotFoundException('Talk exchange entry not found');
+    if (!row.deletedAt) return row;
+    // Only what was DELETED comes back (review, 30 November 2026). Entries
+    // are also put away by the application itself — a guest set aside by a
+    // circuit visit, the overseer's own entry when his visit goes, the old
+    // row of a moved week — and those leave no «удалено» in the journal.
+    // Bringing one back by hand would contradict what put it away.
+    const [last] = (await this.repo.manager.query(
+      `SELECT action, source FROM audit_logs
+        WHERE congregation_id = $1 AND entity_type = 'talk_exchange' AND entity_id = $2
+        ORDER BY created_at DESC LIMIT 1`,
+      [tenantId, id],
+    )) as { action: string; source: string }[];
+    if (row.setAsideBy || last?.action !== 'DELETE' || last.source !== 'user') {
+      throw new ConflictException(
+        refusal(
+          'TALK_NOT_RESTORABLE',
+          'This entry was put away by the application, not deleted; it cannot be brought back by hand.',
+        ),
+      );
+    }
+    // Another visit taken for that weekend since: refused in words, as a
+    // new entry would be.
+    await this.assertWeekFree(tenantId, row);
+    try {
+      await this.repo.restore({ id, congregationId: tenantId });
+    } catch (err) {
+      // The «one a week» index, when another visit was saved at that moment.
+      if (isWeekTaken(err)) throw weekTaken();
+      throw err;
+    }
+    row.deletedAt = null;
+    // The trip's absence comes back in applySideEffects below: the outgoing
+    // sync restores the very absence the entry links to.
+    if (row.direction === TalkExchangeDirection.INCOMING) {
+      row.meetingCancelled = await this.weekCancelled(
+        tenantId,
+        mondayOf(row.date),
+      );
+      await this.repo.update(
+        { id, congregationId: tenantId },
+        { meetingCancelled: row.meetingCancelled },
+      );
+    }
+    await this.auditLog.logEvent({
+      tenantId,
+      entityType: 'talk_exchange',
+      entityId: id,
+      action: 'RESTORE',
+      subjectId: row.publisherId ?? row.hospitalityPublisherId,
+      detail: snapshot(row),
+    });
+    const result = await this.applySideEffects(tenantId, row, false);
+    await this.openingSongToProgramme(tenantId, row, null, null);
+    await this.specialTalkNotifications.announceIfNew(row, null);
+    // «Снова в силе» — not the words of a new trip.
+    await this.outgoingTalkNotifications?.announceRestored(
+      tenantId,
+      row.id,
+      outgoingFacts(row),
+    );
+    if (
+      row.direction === TalkExchangeDirection.OUTGOING &&
+      row.publisherId &&
+      row.status !== TalkExchangeStatus.DID_NOT_HAPPEN
+    ) {
+      await this.attention?.tripRestored(tenantId, row, user.id);
+    }
+    return result;
   }
 
   /** Clear the weekend public-talk slot if it still reflects an invited speaker. */
@@ -2913,6 +3002,10 @@ export class TalkExchangeService {
 
   private async mirrorRemoved(tenantId: string, row: TalkExchange) {
     await this.auditLog.logEvent({
+      // The application's own step, following the programme the person
+      // edited (that edit is journalled under him). As the application's, it
+      // is not a deletion «Отменить» may undo (review, 30 November 2026).
+      system: true,
       tenantId,
       entityType: 'talk_exchange',
       entityId: row.id,

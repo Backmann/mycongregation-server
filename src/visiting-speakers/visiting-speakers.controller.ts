@@ -121,4 +121,14 @@ export class VisitingSpeakersController {
   ) {
     return this.service.remove(tenantId, id, user);
   }
+
+  /** «Отменить» after a deletion. */
+  @Post(':id/restore')
+  restore(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.restore(tenantId, id, user);
+  }
 }
