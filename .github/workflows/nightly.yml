@@ -83,3 +83,23 @@ jobs:
       # code of ssh is the check's own.
       - name: The machine
         run: ssh myserver </dev/null
+
+  # The unit tests as if today were another day — the turn of the service
+  # year, New Year's Eve, 29 February, the two nights the clocks change, a
+  # year ahead (30 November 2026). A test that names a coming date fails
+  # here months before it would fail on main. Nightly only, not after every
+  # deploy: six runs of the suite take a while.
+  dates:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Unit tests on the days calendars break
+        run: node scripts/test-on-dates.mjs
