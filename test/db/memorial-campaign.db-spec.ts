@@ -235,6 +235,81 @@ describe('the Memorial: the invitation campaign task', () => {
     ).toBe(403);
   });
 
+  it('a ministerial servant as assistant keeps campaigns, but not the 15-hour switch', async () => {
+    const card = await h.addPublisher({
+      firstName: 'Помощник',
+      lastName: 'Служебного',
+      appointment: 'ministerial_servant',
+      baptismDate: '2000-01-01',
+    });
+    const user = await h.addUser({
+      login: 'svchelp',
+      role: 'ministerial_servant',
+      publisherId: card,
+    });
+    const r = await h.as('admin').post('/responsibilities', {
+      type: 'service_overseer_assistant',
+      userId: user,
+    });
+    expect([200, 201]).toContain(r.status);
+    const ms = h.as('svchelp');
+    const body = {
+      type: 'campaign',
+      title: 'Кампания',
+      date: '2034-03-01',
+      endDate: '2034-03-21',
+    };
+    // He keeps the campaign…
+    const made = await ms.post('/special-events', {
+      ...body,
+      auxReducedHours: false,
+    });
+    expect(made.status).toBe(201);
+    const id = (made.body as { id: string }).id;
+    // …but does not open the month to 15 hours, on creating or changing.
+    const on = await ms.post('/special-events', {
+      ...body,
+      auxReducedHours: true,
+    });
+    expect([on.status, on.body.code]).toEqual([
+      403,
+      'EVENT_REDUCED_HOURS_ELDERS',
+    ]);
+    const flip = await ms.patch(`/special-events/${id}`, {
+      auxReducedHours: true,
+    });
+    expect([flip.status, flip.body.code]).toEqual([
+      403,
+      'EVENT_REDUCED_HOURS_ELDERS',
+    ]);
+    // An elder turns it on; the assistant's form, sending it back as it is,
+    // still saves — and may not turn it off.
+    expect(
+      (
+        await h
+          .as('svc')
+          .patch(`/special-events/${id}`, { auxReducedHours: true })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await ms.patch(`/special-events/${id}`, {
+          endDate: '2034-03-22',
+          auxReducedHours: true,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await ms.patch(`/special-events/${id}`, { auxReducedHours: false }))
+        .status,
+    ).toBe(403);
+    // Off again, for the cases after this one.
+    const off = await h
+      .as('admin')
+      .delete(`/responsibilities/service_overseer_assistant/${user}`);
+    expect([200, 204]).toContain(off.status);
+  });
+
   it('with no service overseer, the body coordinator gets it — not his assistant', async () => {
     const r = await h
       .as('admin')
