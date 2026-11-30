@@ -1049,15 +1049,29 @@ describe('public witnessing — the stand (real database)', () => {
         .find((d) => d.id === mon)!
         .wishes!.find((w) => w.publisherId === pid[who])!.afterDeadline;
 
+    // A wall-clock moment in Hamm, as an instant. The week is seventeen weeks
+    // ahead, so it lies in summer time for half the year: a fixed «22:30 UTC»
+    // was 23:30 in Hamm only in winter, and from 30 November 2026 (the week
+    // crossing into summer time) the test failed on main.
+    const inHamm = async (day: string, clock: string, plusDays = 0) =>
+      (
+        await h.sql<{ t: string }>(
+          `SELECT to_char(((($1::date + $3::int) + $2::time) AT TIME ZONE 'Europe/Berlin') AT TIME ZONE 'UTC',
+                          'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS t`,
+          [day, clock, plusDays],
+        )
+      )[0].t;
+
     it('the last day itself is in time, to its last minute in Hamm', async () => {
-      // 23:30 in Hamm on the last day (22:30 UTC).
-      await wishAt('anna', `${week}T22:30:00Z`);
+      await wishAt('anna', await inHamm(week, '23:30'));
       expect(await markOf('anna')).toBe(false);
     });
 
     it('the next day in Hamm is after it — even while UTC is still on the last day', async () => {
-      // 00:30 in Hamm on the day after (23:30 UTC of the last day).
-      await wishAt('dan', `${week}T23:30:00Z`);
+      // 00:30 in Hamm on the day after: in UTC still the last day.
+      const at = await inHamm(week, '00:30', 1);
+      expect(at.slice(0, 10)).toBe(week);
+      await wishAt('dan', at);
       expect(await markOf('dan')).toBe(true);
     });
 
