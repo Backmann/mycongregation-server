@@ -277,6 +277,31 @@ export class SpecialEventsService {
     );
   }
 
+  /**
+   * «15 ЧАСОВ ПОДСОБНЫМ» — an elder's decision (Lionel, 30 November 2026).
+   *
+   * The switch on a campaign opens a month to 15 hours for EVERY auxiliary
+   * pioneer. The service overseer's assistant keeps campaigns (R-40), and he
+   * may be a ministerial servant — who does not decide such things. He keeps
+   * the campaign; turning the switch on or off is for an elder or an
+   * administrator. Sending the value it already has changes nothing and
+   * passes, so an old form that sends every field still saves.
+   */
+  assertSetsReducedHours(
+    user: AuthenticatedUser,
+    was: boolean,
+    will: boolean,
+  ): void {
+    if (was === will) return;
+    if (user.role === UserRole.ADMIN || user.role === UserRole.ELDER) return;
+    throw new ForbiddenException(
+      refusal(
+        'EVENT_REDUCED_HOURS_ELDERS',
+        'Only an elder or an administrator turns 15 hours on or off.',
+      ),
+    );
+  }
+
   /** Keeps the events — the controller's own guard, asked here for reads. */
   async canManage(user: AuthenticatedUser): Promise<boolean> {
     if (user.role === UserRole.ADMIN) return true;
@@ -553,7 +578,10 @@ export class SpecialEventsService {
     dto: CreateSpecialEventDto,
     user?: AuthenticatedUser,
   ): Promise<SpecialEvent> {
-    if (user) await this.assertKeeps(user, undefined, dto.type ?? null);
+    if (user) {
+      await this.assertKeeps(user, undefined, dto.type ?? null);
+      this.assertSetsReducedHours(user, false, dto.auxReducedHours === true);
+    }
     this.assertDates(dto.date, dto.endDate);
     assertEventShape(dto, null);
     await this.assertMemorial(tenantId, dto);
@@ -646,6 +674,13 @@ export class SpecialEventsService {
         event.type ?? null,
         dto.type !== undefined ? dto.type : event.type,
       );
+      if (dto.auxReducedHours !== undefined) {
+        this.assertSetsReducedHours(
+          user,
+          !!event.auxReducedHours,
+          !!dto.auxReducedHours,
+        );
+      }
     }
     await assertAssignable(
       this.specialEventsRepo.manager,
