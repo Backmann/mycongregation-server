@@ -59,6 +59,41 @@ afterAll(() => {
 });
 
 describe('MePendingService', () => {
+  it('a task the app raised carries its kind and period, for its name (29 November 2026)', async () => {
+    const r = await build({
+      tasks: [
+        {
+          id: 't1',
+          title: 'memorial_campaign',
+          kind: 'memorial_campaign',
+          kindPeriod: '2027-03-22',
+          dueDate: '2026-09-22',
+        },
+        {
+          id: 't2',
+          title: 'Позвонить',
+          kind: null,
+          kindPeriod: null,
+          dueDate: '2026-09-21',
+        },
+      ],
+    } as never).pending('c1', USER);
+    // Sooner first.
+    expect(r.items.filter((i) => i.kind === 'task')).toEqual([
+      expect.objectContaining({
+        id: 't2',
+        title: 'Позвонить',
+        taskKind: null,
+        taskPeriod: null,
+      }),
+      expect.objectContaining({
+        id: 't1',
+        taskKind: 'memorial_campaign',
+        taskPeriod: '2027-03-22',
+      }),
+    ]);
+  });
+
   it('lists «не посещать» addresses up for review as one line: how many, the earliest day', async () => {
     const r = await build({
       review: { count: 3, first: '2026-09-18' },

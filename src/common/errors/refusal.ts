@@ -417,6 +417,10 @@ export const REFUSAL_CODES = [
   // ---- the general cleaning is an event (25 November 2026) ----
   'CLEANING_GENERAL_IS_EVENT',
   'EVENT_GENERAL_CLEANING_ONLY',
+  // The service overseer and his assistant keep the campaign only (Memorial R-40).
+  'EVENT_CAMPAIGN_ONLY',
+  // «15 часов подсобным» on a campaign: an elder's decision.
+  'EVENT_REDUCED_HOURS_ELDERS',
 ] as const;
 
 export type RefusalCode = (typeof REFUSAL_CODES)[number];

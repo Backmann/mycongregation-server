@@ -19,6 +19,7 @@ import { GroupVisitTasksService } from '../field-service-meetings/group-visit-ta
 import { InactiveHoldsService } from '../tasks/inactive-holds.service';
 import { AdminNotElderService } from '../tasks/admin-not-elder.service';
 import { MemorialDetailsService } from '../tasks/memorial-details.service';
+import { MemorialCampaignService } from '../tasks/memorial-campaign.service';
 import { FieldServiceAutomationService } from '../field-service-meetings/field-service-automation.service';
 import { EventNotificationsService } from '../special-events/event-notifications.service';
 import { AnnualSentService } from '../annual-report/annual-sent.service';
@@ -114,6 +115,9 @@ export class ScheduledJobsService {
     /** Before a convention: the chairman's item and the overseer's tasks. */
     @Optional()
     private readonly conventionRules?: ConventionRulesService,
+    /** «Кампания приглашения на Вечерю» (Memorial R-40). */
+    @Optional()
+    private readonly memorialCampaign?: MemorialCampaignService,
   ) {}
 
   /**
@@ -601,6 +605,14 @@ export class ScheduledJobsService {
       await this.memorialDetails.syncAll();
     } catch (e) {
       this.logger.error(`memorial details failed: ${String(e)}`);
+    }
+    // «Кампания приглашения на Вечерю» (Memorial R-40, 29 November 2026).
+    try {
+      await this.memorialCampaign?.syncAll();
+    } catch (e) {
+      this.logger.error(
+        `memorial campaign failed: ${(e as Error)?.constructor?.name}`,
+      );
     }
     // «Возможно, одна и та же карточка» (1 November 2026).
     try {
