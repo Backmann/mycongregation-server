@@ -235,6 +235,32 @@ describe('undoing a deletion: auxiliary pioneers and field service meetings (rea
       expect(back.body.code).toBe('AUX_PUBLISHER_GONE');
     });
 
+    it('comes back for one who left once and has come back', async () => {
+      const returned = await h.addPublisher({
+        firstName: 'Вернувшаяся',
+        lastName: 'Сестра',
+        appointment: 'publisher',
+        baptismDate: '2004-02-01',
+      });
+      // Departure history stays on the card after a return.
+      await h.sql(
+        `UPDATE publishers SET removed_at = now() - interval '300 days', restored_at = now() - interval '30 days' WHERE id = $1`,
+        [returned],
+      );
+      const made = await h.as('admin').post('/auxiliary-pioneers', {
+        publisherId: returned,
+        startMonth: month(4),
+        endMonth: month(4),
+      });
+      expect(made.status).toBe(201);
+      const id = (made.body as { id: string }).id;
+      await h.as('admin').delete(`/auxiliary-pioneers/${id}`);
+      const back = await h
+        .as('admin')
+        .post(`/auxiliary-pioneers/${id}/restore`);
+      expect(back.status).toBeLessThan(300);
+    });
+
     it('does not come back into a month closed since — not even for the administrator', async () => {
       const made = await h.as('admin').post('/auxiliary-pioneers', {
         publisherId: sister,

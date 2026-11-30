@@ -1171,7 +1171,9 @@ export class AuxiliaryPioneersService {
     const publisher = await this.publisherRepo.findOne({
       where: { id: row.publisherId, congregationId },
     });
-    if (!publisher || publisher.removedAt || !publisher.isActive) {
+    // A departed card is soft-deleted, so findOne does not see it;
+    // `removedAt` alone is history and stays on one who came back.
+    if (!publisher || !publisher.isActive) {
       throw new ConflictException(
         refusal(
           'AUX_PUBLISHER_GONE',
