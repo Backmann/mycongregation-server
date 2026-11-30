@@ -718,12 +718,12 @@ export class TalkExchangeService {
     // row of a moved week — and those leave no «удалено» in the journal.
     // Bringing one back by hand would contradict what put it away.
     const [last] = (await this.repo.manager.query(
-      `SELECT action FROM audit_logs
+      `SELECT action, source FROM audit_logs
         WHERE congregation_id = $1 AND entity_type = 'talk_exchange' AND entity_id = $2
         ORDER BY created_at DESC LIMIT 1`,
       [tenantId, id],
-    )) as { action: string }[];
-    if (row.setAsideBy || last?.action !== 'DELETE') {
+    )) as { action: string; source: string }[];
+    if (row.setAsideBy || last?.action !== 'DELETE' || last.source !== 'user') {
       throw new ConflictException(
         refusal(
           'TALK_NOT_RESTORABLE',
@@ -3002,6 +3002,10 @@ export class TalkExchangeService {
 
   private async mirrorRemoved(tenantId: string, row: TalkExchange) {
     await this.auditLog.logEvent({
+      // The application's own step, following the programme the person
+      // edited (that edit is journalled under him). As the application's, it
+      // is not a deletion «Отменить» may undo (review, 30 November 2026).
+      system: true,
       tenantId,
       entityType: 'talk_exchange',
       entityId: row.id,

@@ -168,6 +168,37 @@ describe('undoing a deletion in the talk exchange (real database)', () => {
     expect([back.status, back.body.code]).toEqual([409, 'TALK_NOT_RESTORABLE']);
   });
 
+  it('an entry the programme took away is the application’s step: no undo', async () => {
+    const week = monday(21);
+    const line = await h.as('admin').post('/assignments', {
+      weekStartDate: week,
+      eventType: 'weekend',
+      partKey: 'public_talk_speaker',
+    });
+    const slot = (line.body as { id: string }).id;
+    await h
+      .as('admin')
+      .patch(`/assignments/${slot}`, { speakerName: 'Гость Из Программы' });
+    const [{ id }] = await h.sql<{ id: string }>(
+      `SELECT id FROM talk_exchange WHERE speaker_name = 'Гость Из Программы'`,
+    );
+    // The name taken out of the programme: the mirror takes the entry away.
+    await h.as('admin').patch(`/assignments/${slot}`, { speakerName: null });
+    const [{ deleted, source }] = await h.sql<{
+      deleted: boolean;
+      source: string;
+    }>(
+      `SELECT te.deleted_at IS NOT NULL AS deleted,
+              (SELECT source FROM audit_logs WHERE entity_id = te.id AND action = 'DELETE'
+                ORDER BY created_at DESC LIMIT 1) AS source
+         FROM talk_exchange te WHERE te.id = $1`,
+      [id],
+    );
+    expect([deleted, source]).toEqual([true, 'system']);
+    const back = await h.as('admin').post(`/talk-exchange/${id}/restore`, {});
+    expect([back.status, back.body.code]).toEqual([409, 'TALK_NOT_RESTORABLE']);
+  });
+
   it('a guest comes back into the weekend programme', async () => {
     const week = monday(9);
     const date = addDays(week, 6);
