@@ -1053,28 +1053,32 @@ export class DutiesService {
         );
       }
       const used = new Set(sheet.map((c) => `${c.dutyType}:${c.slotIndex}`));
-      let nextCustom =
-        Math.max(
-          -1,
-          ...sheet
-            .filter((c) => c.dutyType === DutyType.CUSTOM)
-            .map((c) => c.slotIndex),
-          ...rows
-            .filter((r) => r.dutyType === DutyType.CUSTOM)
-            .map((r) => r.slotIndex),
-        ) + 1;
-      const values = order.map((r) => {
-        if (!used.has(`${r.dutyType}:${r.slotIndex}`)) return r;
-        if (r.dutyType === DutyType.CUSTOM) {
-          return { ...r, slotIndex: nextCustom++ };
-        }
+      const taken = order.some((r) => used.has(`${r.dutyType}:${r.slotIndex}`));
+      // A slot filled since is refused — a refilled sheet, a brother added
+      // to the same place — except for a place of its own deleted whole,
+      // whose number only kept rows apart: it comes back under fresh
+      // numbers, in its old order (review, 1 December 2026).
+      if (taken && !wholeCustomGone) {
         throw new ConflictException(
           refusal(
             'DUTY_SLOT_TAKEN',
             'That place has been filled since; nothing was brought back.',
           ),
         );
-      });
+      }
+      let values = order;
+      if (taken) {
+        let next =
+          Math.max(
+            -1,
+            ...sheet
+              .filter((c) => c.dutyType === DutyType.CUSTOM)
+              .map((c) => c.slotIndex),
+          ) + 1;
+        values = [...order]
+          .sort((a, b) => a.slotIndex - b.slotIndex)
+          .map((r) => ({ ...r, slotIndex: next++ }));
+      }
       await m.insert(
         Duty,
         values.map((r) => ({ ...r, congregationId })),

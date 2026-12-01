@@ -431,6 +431,26 @@ export class AuditLogService {
    * months ≈ 365 days). Enforces the storage-limitation period stated in the
    * privacy policy (GDPR Art. 5(1)(e)). Returns the number of rows removed.
    */
+  /**
+   * A deleted duty's snapshot serves «Отменить» for ten minutes; after a
+   * day it is let go (1 December 2026) — it holds who stood where and the
+   * place's note, and an entry for a whole place names nobody as its
+   * subject, so an erasure request would not find it. The entry itself,
+   * and its plain facts, stay for the journal's year.
+   */
+  async forgetDutySnapshots(): Promise<number> {
+    const result = await this.auditRepo
+      .createQueryBuilder()
+      .update()
+      .set({ beforeJson: null })
+      .where(
+        `entity_type = 'duty' AND action IN ('DELETE', 'RESTORE')
+         AND before_json IS NOT NULL AND created_at < now() - interval '1 day'`,
+      )
+      .execute();
+    return result.affected ?? 0;
+  }
+
   async cleanupOldAuditLogs(retentionDays = 365): Promise<number> {
     const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
     const result = await this.auditRepo.delete({ createdAt: LessThan(cutoff) });

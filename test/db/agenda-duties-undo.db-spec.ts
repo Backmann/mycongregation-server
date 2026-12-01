@@ -1,4 +1,5 @@
 import { Harness, startHarness } from './harness';
+import { AuditLogService } from '../../src/audit-log/audit-log.service';
 
 /**
  * «Отменить» after deleting a question from the elders' agenda or a duty
@@ -333,8 +334,69 @@ describe('undoing a deletion: elders agenda and meeting duties (real database)',
       expect((await custom('Касса')).status).toBe(201);
       const back = await h.as('admin').post(`/duties/${first}/restore`);
       expect(back.status).toBeLessThan(300);
-      const labels = (await sheet(week)).map((r) => r.id);
-      expect(labels).toContain(first);
+      const rows = await h.sql<{
+        id: string;
+        custom_label: string;
+        slot_index: number;
+        sort_order: number;
+      }>(
+        `SELECT id, custom_label, slot_index, sort_order FROM duties
+          WHERE week_start_date = $1 AND event_type = 'midweek' AND duty_type = 'custom'`,
+        [week],
+      );
+      const g = rows.find((r) => r.id === first)!;
+      const k = rows.find((r) => r.custom_label === 'Касса')!;
+      // At the end, under its own number: the new place is not split.
+      expect(g.sort_order).toBeGreaterThan(k.sort_order);
+      expect(g.slot_index).not.toBe(k.slot_index);
+    });
+
+    it('a row of a place whose slot a brother added since took is refused', async () => {
+      const week = monday(17);
+      await generate(week);
+      const add = async () =>
+        (
+          (
+            await h.as('admin').post('/duties/custom', {
+              weekStartDate: week,
+              eventType: 'midweek',
+              customLabel: 'Встреча гостей',
+            })
+          ).body as { duty: { id: string } }
+        ).duty.id;
+      await add();
+      const second = await add();
+      await h.as('admin').delete(`/duties/${second}`);
+      // «Ещё брат»: the freed number goes to the new row of the same place.
+      await add();
+      const now = await sheet(week);
+      const back = await h.as('admin').post(`/duties/${second}/restore`);
+      expect(back.status).toBe(409);
+      expect(back.body.code).toBe('DUTY_SLOT_TAKEN');
+      expect(await sheet(week)).toEqual(now);
+    });
+
+    it('a snapshot is let go after a day; the entry stays', async () => {
+      const week = monday(18);
+      await generate(week);
+      const row = (await sheet(week))[0];
+      await h.as('admin').delete(`/duties/${row.id}`);
+      await h.sql(
+        `UPDATE audit_logs SET created_at = created_at - interval '2 days'
+          WHERE entity_id = $1 AND action = 'DELETE'`,
+        [row.id],
+      );
+      await h.app.get(AuditLogService).forgetDutySnapshots();
+      const [entry] = await h.sql<{
+        before: string | null;
+        after: string | null;
+      }>(
+        `SELECT before_json AS before, after_json AS after FROM audit_logs
+          WHERE entity_id = $1 AND action = 'DELETE'`,
+        [row.id],
+      );
+      expect(entry.before).toBeNull();
+      expect(entry.after).not.toBeNull();
     });
 
     it('not into a sheet changed under it: one row of a place renamed since', async () => {
