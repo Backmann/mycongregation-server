@@ -298,6 +298,14 @@ export class AuditLogService {
     detail?: Record<string, any>;
     /** The application's own step — see actorOf. */
     system?: boolean;
+    /**
+     * What a deletion took away, kept so «Отменить» can put the very rows
+     * back (duties, 1 December 2026). Stored as the entry's «before»: the
+     * journal screen reads «before» only for changed fields, which a
+     * deletion has none of, so it is never shown as a line; erasing a
+     * person's data clears it with every other «before».
+     */
+    kept?: Record<string, any>;
   }): Promise<void> {
     await this.auditRepo.save(
       this.auditRepo.create({
@@ -307,7 +315,7 @@ export class AuditLogService {
         action: opts.action,
         ...this.actorOf(opts.actorUserId, opts.system),
         subjectId: opts.subjectId ?? null,
-        beforeJson: null,
+        beforeJson: opts.kept ? JSON.stringify(opts.kept) : null,
         afterJson: opts.detail ? JSON.stringify(opts.detail) : null,
         changedFields: [],
       }),

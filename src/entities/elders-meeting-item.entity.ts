@@ -7,6 +7,7 @@ import {
   ManyToOne,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
+  DeleteDateColumn,
 } from 'typeorm';
 import { EldersMeeting } from './elders-meeting.entity';
 import { Publisher } from './publisher.entity';
@@ -102,4 +103,8 @@ export class EldersMeetingItem {
 
   @UpdateDateColumn()
   updatedAt!: Date;
+
+  /** Kept for «Отменить» (1 December 2026); erased after 30 days. */
+  @DeleteDateColumn({ type: 'timestamptz' })
+  deletedAt!: Date | null;
 }

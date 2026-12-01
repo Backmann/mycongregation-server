@@ -221,6 +221,7 @@ export interface AccessSummary {
 const KEPT_FOR_UNDO: ReadonlySet<string> = new Set([
   'auxiliary_pioneers',
   'field_service_meetings',
+  'elders_meeting_items',
 ]);
 
 @Injectable()
