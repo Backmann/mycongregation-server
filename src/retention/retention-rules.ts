@@ -10,7 +10,6 @@ import { Assignment } from '../entities/assignment.entity';
 import { AssignmentNotice } from '../entities/assignment-notice.entity';
 import { AuxPioneerApplication } from '../entities/aux-pioneer-application.entity';
 import { AuxiliaryPioneer } from '../entities/auxiliary-pioneer.entity';
-import { EldersMeetingItem } from '../entities/elders-meeting-item.entity';
 import { CartWeek } from '../entities/cart-week.entity';
 import { CleaningAssignment } from '../entities/cleaning-assignment.entity';
 import { CoVisitItem } from '../entities/co-visit-item.entity';
@@ -186,8 +185,6 @@ const ERASED_NOW: ReadonlySet<string> = new Set([
   // points at either row, so there was nothing old to look at first.
   'auxiliary-pioneers',
   'field-service-meetings',
-  // The same, from 1 December 2026: a question of the elders' agenda.
-  'agenda-items',
   'special-events',
   'talk-exchange',
   'visiting-speakers',
@@ -526,7 +523,6 @@ export const RETENTION_RULES: RetentionRule[] = [
       [Assignment, 'assignments'],
       [Absence, 'absences'],
       [AuxiliaryPioneer, 'auxiliary-pioneers'],
-      [EldersMeetingItem, 'agenda-items'],
       [CoVisitItem, 'co-visit-items'],
       [ExternalCongregation, 'external-congregations'],
       [FieldServiceMeeting, 'field-service-meetings'],

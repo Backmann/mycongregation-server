@@ -36,7 +36,7 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { UserRole } from '../common/enums/user-role.enum';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { TaskAddresseesService } from './task-addressees.service';
-import { AgendaItemsService } from './agenda-items.service';
+import { EldersMeetingRightsService } from './elders-meeting-rights.service';
 import { TASK_AREAS, type TaskArea } from './task-areas';
 import { CongregationClock } from '../common/congregation-clock.service';
 import { refusal } from '../common/errors/refusal';
@@ -60,56 +60,8 @@ export class UpsertMeetingDto {
   /** A hall from the list, OR a line of one's own — meetings are often at home. */
   @IsOptional() @IsUUID() hallId?: string | null;
   @IsOptional() @IsString() @MaxLength(300) placeText?: string | null;
-  @IsOptional() @IsUUID() minuteTakerPublisherId?: string | null;
   @IsOptional() @IsUUID() openingPrayerPublisherId?: string | null;
   @IsOptional() @IsUUID() closingPrayerPublisherId?: string | null;
-}
-
-export class UpsertItemDto {
-  @IsOptional() @IsString() @MaxLength(300) title?: string;
-  @IsOptional() @IsIn(AREAS) area?: TaskArea;
-  @IsOptional() @IsString() @MaxLength(300) sourceText?: string | null;
-  @IsOptional() @IsString() @MaxLength(500) sourceUrl?: string | null;
-  @IsOptional() @IsUUID() presenterPublisherId?: string | null;
-  @IsOptional() @IsInt() @Min(1) @Max(240) minutes?: number;
-  @IsOptional()
-  @IsIn(['reviewed', 'carried', 'task'])
-  outcome?: 'reviewed' | 'carried' | 'task' | null;
-  @IsOptional() @IsString() @MaxLength(4000) outcomeNote?: string | null;
-  @IsOptional() @IsUUID() taskId?: string | null;
-}
-
-/**
- * Turning an agenda item into a task.
- *
- * A class, not a type written inline in the signature — and the difference is
- * not style. ValidationPipe reads DECORATORS at runtime; a type annotation
- * leaves nothing behind to read, so a body typed that way was passed through
- * untouched: unknown fields kept, strings where arrays belong, no bounds. It
- * was the only route of thirteen here without a guard on its body.
- */
-export class MakeTaskDto {
-  @IsOptional()
-  @IsArray()
-  @IsUUID('4', { each: true })
-  assigneePublisherIds?: string[];
-
-  @IsOptional()
-  @IsIn(ASSIGNEE_KINDS)
-  assigneeKind?: AssigneeKind;
-
-  @IsOptional() @IsISO8601() dueDate?: string | null;
-  @IsOptional() @IsString() @MaxLength(8000) details?: string | null;
-}
-
-/** Which way an item moves in the agenda. */
-export class MoveItemDto {
-  @IsIn(['up', 'down']) direction!: 'up' | 'down';
-}
-
-/** Where an unfinished item goes — a named meeting, or the next one. */
-export class CarryOverDto {
-  @IsOptional() @IsUUID() toMeetingId?: string | null;
 }
 
 export class UpsertTaskDto {
@@ -153,7 +105,7 @@ export class TasksController {
   constructor(
     private readonly service: TasksService,
     private readonly addressees: TaskAddresseesService,
-    private readonly items: AgendaItemsService,
+    private readonly rights: EldersMeetingRightsService,
     private readonly clock: CongregationClock,
     private readonly inactiveHolds: InactiveHoldsService,
     private readonly adminNotElder: AdminNotElderService,
@@ -174,20 +126,14 @@ export class TasksController {
     @Body() dto: UpsertMeetingDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    // Naming the evening is building the agenda, and asks what changing
-    // one asks: the coordinator, his assistant, or an administrator. It
-    // was open to every elder, and adoptWaiting below made that costly —
-    // a meeting takes up every carried-over question the moment it exists.
+    // Naming the evening asks what changing one asks: the coordinator, his
+    // assistant, or an administrator.
     await this.mustBuild(user);
-    const meeting = await this.service.createMeeting(
+    return this.service.createMeeting(
       tenantId,
       { ...dto, date: dto.date as string },
       user?.id ?? null,
     );
-    // A new meeting takes up whatever was carried over and had nowhere to go:
-    // a question left from May must not wait until somebody notices it.
-    await this.items.adoptWaiting(tenantId, meeting.id);
-    return meeting;
   }
 
   /**
@@ -219,93 +165,23 @@ export class TasksController {
   }
 
   private async mustBuild(user: AuthenticatedUser): Promise<void> {
-    if (!(await this.items.mayBuild(user))) {
+    if (!(await this.rights.mayArrange(user))) {
       throw new ForbiddenException(refusal('AGENDA_FORBIDDEN', 'Not allowed'));
     }
   }
 
-  // ---- Agenda items -----------------------------------------------------
-
-  @Get('meetings/:id/items')
-  listItems(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.items.list(user, id);
-  }
-
-  /** Whether THIS person may build the agenda or record what was decided. */
+  /** Whether THIS person may arrange the meeting. */
   @Get('meetings/:id/rights')
-  async itemRights(
-    @Param('id') id: string,
-    @TenantId() tenantId: string,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
-    const meeting = await this.service.getMeeting(tenantId, id);
-    return {
-      mayBuild: await this.items.mayBuild(user),
-      mayRecord: meeting ? await this.items.mayRecord(user, meeting) : false,
-    };
-  }
-
-  @Post('meetings/:id/items')
-  createItem(
-    @Param('id') id: string,
-    @Body() dto: UpsertItemDto,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
-    return this.items.create(user, id, { ...dto, title: dto.title as string });
-  }
-
-  @Patch('items/:itemId')
-  updateItem(
-    @Param('itemId') itemId: string,
-    @Body() dto: UpsertItemDto,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
-    return this.items.update(user, itemId, dto);
-  }
-
-  /** «Стал задачей» — the outcome that leaves the meeting with work in hand. */
-  @Post('items/:itemId/make-task')
-  makeTask(
-    @Param('itemId') itemId: string,
-    @Body() dto: MakeTaskDto,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
-    return this.items.makeTask(user, itemId, dto);
-  }
-
-  @Post('items/:itemId/move')
-  moveItem(
-    @Param('itemId') itemId: string,
-    @Body() dto: MoveItemDto,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
-    return this.items.move(user, itemId, dto.direction);
-  }
-
-  /** «Отменить» after a delete: the same item comes back (1 December 2026). */
-  @Post('items/:itemId/restore')
-  restoreItem(
-    @Param('itemId', ParseUUIDPipe) itemId: string,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
-    return this.items.restore(user, itemId);
-  }
-
-  @Delete('items/:itemId')
-  removeItem(
-    @Param('itemId') itemId: string,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
-    return this.items.remove(user, itemId);
+  async meetingRights(@CurrentUser() user: AuthenticatedUser) {
+    return { mayBuild: await this.rights.mayArrange(user) };
   }
 
   /**
    * Approve it, and let the body know.
    *
-   * The one act that turns a draft into an agenda: from here every elder sees
-   * the items, and word goes out with the day, the hour and the place — and
-   * NOT with the items themselves, by the same rule that governs every push
-   * here. Approving twice sends word once.
+   * The one act that makes a planned meeting known: word goes out to every
+   * elder with the day, the hour and the place. Approving twice sends word
+   * once.
    */
   @Post('meetings/:id/approve')
   async approve(
@@ -315,18 +191,6 @@ export class TasksController {
   ) {
     await this.mustBuild(user);
     return this.service.approveMeeting(tenantId, id, user);
-  }
-
-  /** Close it: what has no outcome travels to the next meeting. */
-  @Post('meetings/:id/close')
-  async close(
-    @Param('id') id: string,
-    @TenantId() tenantId: string,
-    @Body() dto: CarryOverDto,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
-    await this.mustBuild(user);
-    return this.items.carryOver(tenantId, id, dto?.toMeetingId ?? null);
   }
 
   // ---- The agenda -------------------------------------------------------

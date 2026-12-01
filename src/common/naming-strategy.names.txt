@@ -373,23 +373,6 @@ column elder_tasks.kind_period
 column elder_tasks.status
 column elder_tasks.title
 column elder_tasks.updated_at
-column elders_meeting_items.area
-column elders_meeting_items.congregation_id
-column elders_meeting_items.created_at
-column elders_meeting_items.created_by_id
-column elders_meeting_items.deleted_at
-column elders_meeting_items.id
-column elders_meeting_items.meeting_id
-column elders_meeting_items.minutes
-column elders_meeting_items.outcome
-column elders_meeting_items.outcome_note
-column elders_meeting_items.position
-column elders_meeting_items.presenter_publisher_id
-column elders_meeting_items.source_text
-column elders_meeting_items.source_url
-column elders_meeting_items.task_id
-column elders_meeting_items.title
-column elders_meeting_items.updated_at
 column elders_meetings.approved_at
 column elders_meetings.approved_by_id
 column elders_meetings.closing_prayer_publisher_id
@@ -399,7 +382,6 @@ column elders_meetings.created_by_id
 column elders_meetings.date
 column elders_meetings.hall_id
 column elders_meetings.id
-column elders_meetings.minute_taker_publisher_id
 column elders_meetings.note
 column elders_meetings.opening_prayer_publisher_id
 column elders_meetings.place_text
@@ -1227,8 +1209,6 @@ fk elder_task_assignees.FK_4a9d21636a153860eb0f803afda (publisher_id)
 fk elder_task_assignees.FK_930c35e56a69e50aec4ab6705c7 (task_id)
 fk elder_tasks.FK_12e359ae1da3c8c37d51e6fa473 (congregation_id)
 fk elder_tasks.FK_bea92ddd549a8e94d5cbf400c1e (elders_meeting_id)
-fk elders_meeting_items.FK_5bcaaaca84aadde053b5351e86f (presenter_publisher_id)
-fk elders_meeting_items.FK_840a1eace9a9d286099ba386c96 (meeting_id)
 fk elders_meetings.FK_c8b16e3eddb6a3fd75329cac7dc (congregation_id)
 fk external_congregations.FK_08b93b497e2c2b04ca4281e60f8 (congregation_id)
 fk field_service_meetings.FK_38ae9c086e956dd12f8b10649aa (service_group_id)
@@ -1329,7 +1309,6 @@ index elder_task_assignees.IDX_4a9d21636a153860eb0f803afd (publisher_id)
 index elder_task_assignees.IDX_930c35e56a69e50aec4ab6705c (task_id)
 index elder_tasks.IDX_e1cc01a3a887dd52d8fa0a40b3 (congregation_id,status)
 index elder_tasks.IDX_edbd460b996ec139ec24343dfe (congregation_id,elders_meeting_id)
-index elders_meeting_items.IDX_0a68d830734ce33fb72f4b7ff2 (congregation_id,meeting_id,position)
 index elders_meetings.IDX_60fdb8c6d45b4ffa7d65b9d8a5 (congregation_id,date)
 index external_congregations.IDX_08b93b497e2c2b04ca4281e60f (congregation_id)
 index external_congregations.IDX_1d09f0bf3bbebe501a54da9b01 (congregation_id,name)
@@ -1464,7 +1443,6 @@ pk duty_places.PK_6b0cba5206822d30cb67d3584f7
 pk elder_task_assignees.PK_70c436355f25103ee79bf95a908
 pk elder_task_calendar_log.PK_4ee18184b55158024ac60a94d22
 pk elder_tasks.PK_5b4277b430de6cf7afdcbbea6f7
-pk elders_meeting_items.PK_d70a352c9d5cdc38744671285ac
 pk elders_meetings.PK_7228e21bd3a63be11485e417e87
 pk external_congregations.PK_19c3f625afa6ec95cc79002e3b1
 pk field_service_meetings.PK_60ae72cd7cef33fd99238fb9ffa
@@ -1571,7 +1549,6 @@ table duty_places
 table elder_task_assignees
 table elder_task_calendar_log
 table elder_tasks
-table elders_meeting_items
 table elders_meetings
 table external_congregations
 table field_service_meetings

@@ -12,8 +12,7 @@ import { ElderTaskCalendarLog } from '../entities/elder-task-calendar-log.entity
 import { CalendarTasksService } from './calendar-tasks.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { TaskRemindersService } from './task-reminders.service';
-import { EldersMeetingItem } from '../entities/elders-meeting-item.entity';
-import { AgendaItemsService } from './agenda-items.service';
+import { EldersMeetingRightsService } from './elders-meeting-rights.service';
 import { AuditLogModule } from '../audit-log/audit-log.module';
 import { CongregationClockModule } from '../common/congregation-clock.module';
 
@@ -48,7 +47,6 @@ import { TalkExchange } from '../entities/talk-exchange.entity';
       Responsibility,
       Congregation,
       ElderTaskCalendarLog,
-      EldersMeetingItem,
       Assignment,
       Duty,
       CartAssignment,
@@ -66,7 +64,7 @@ import { TalkExchange } from '../entities/talk-exchange.entity';
     TaskAddresseesService,
     CalendarTasksService,
     TaskRemindersService,
-    AgendaItemsService,
+    EldersMeetingRightsService,
     InactiveHoldsService,
     AdminNotElderService,
     PossibleDuplicateService,
@@ -83,7 +81,7 @@ import { TalkExchange } from '../entities/talk-exchange.entity';
     TaskAddresseesService,
     CalendarTasksService,
     TaskRemindersService,
-    AgendaItemsService,
+    EldersMeetingRightsService,
   ],
 })
 export class TasksModule {}
