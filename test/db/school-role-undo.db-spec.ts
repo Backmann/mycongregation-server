@@ -190,6 +190,53 @@ describe('a pioneer school role taken back (real database)', () => {
     ]);
   });
 
+  it('his removal from the list keeps him on a past day, as removal itself does', async () => {
+    const pastId = (
+      await h.as('admin').post('/pioneer-school', {
+        title: 'Прошлая школа',
+        startDate: '2025-04-07',
+        endDate: '2025-04-13',
+      })
+    ).body.id as string;
+    await h.as('admin').get(`/pioneer-school/${pastId}`);
+    const day = (
+      await h.sql<{ id: string }>(
+        `SELECT id FROM pioneer_school_days WHERE school_id = $1 AND date = '2025-04-09'`,
+        [pastId],
+      )
+    )[0].id;
+    const other = await h.addPublisher({
+      firstName: 'Карл',
+      lastName: 'Вест',
+      baptismDate: '2010-01-01',
+    });
+    const was = (
+      await h.as('admin').post('/pioneer-school/helpers', {
+        firstName: 'Карл',
+        lastName: 'Вест',
+        publisherId: other,
+      })
+    ).body.id as string;
+    const made = await h.as('admin').post(`/pioneer-school/${pastId}/duties`, {
+      dayId: day,
+      customLabel: 'Звук',
+      helperId: was,
+    });
+    expect([200, 201]).toContain(made.status);
+    const id = made.body.id as string;
+    await h.as('admin').delete(`/pioneer-school/${pastId}/duties/${id}`);
+    expect(
+      (await h.as('admin').delete(`/pioneer-school/helpers/${was}`)).status,
+    ).toBe(200);
+    const back = await h
+      .as('admin')
+      .post(`/pioneer-school/${pastId}/duties/${id}/restore`);
+    expect(back.status).toBeLessThan(300);
+    expect(await role(id)).toEqual([
+      expect.objectContaining({ label: 'Звук', helper: was }),
+    ]);
+  });
+
   it('a snapshot is let go after a day; the entry stays', async () => {
     const id = await add('Уборка');
     await h.as('admin').delete(`/pioneer-school/${schoolId}/duties/${id}`);

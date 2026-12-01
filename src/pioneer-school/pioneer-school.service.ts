@@ -948,12 +948,21 @@ export class PioneerSchoolService {
         ),
       );
     }
-    const helper = role.helperId
+    // His removal from the helpers' list since takes him off days from today
+    // on and leaves past ones (removeHelper): the role comes back by the same
+    // rule — on a past day with his name, ahead of today empty.
+    const found = role.helperId
       ? await this.helpersRepo.findOne({
           where: { id: role.helperId, congregationId: tenantId },
+          withDeleted: true,
         })
       : null;
-    if (helper?.publisherId) {
+    const helper =
+      found &&
+      (!found.deletedAt || day.date.slice(0, 10) < (await this.today(tenantId)))
+        ? found
+        : null;
+    if (helper && !helper.deletedAt && helper.publisherId) {
       await assertAssignable(this.helpersRepo.manager, tenantId, [
         helper.publisherId,
       ]);
