@@ -48,6 +48,8 @@ import { ProgrammeFreezeService } from '../assignments/programme-freeze.service'
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { LocalNeedsService } from '../local-needs/local-needs.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { MeetingMoveNotificationsService } from '../meeting-moves/meeting-move-notifications.service';
+import { notHeldMessage } from './not-held-messages';
 import { TalkExchangeService } from '../talk-exchange/talk-exchange.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 
@@ -57,6 +59,12 @@ const PUBLIC_TALK = 'public_talk_speaker';
 const AHEAD_DAYS = 365;
 
 export type NotHeldReason = 'congress' | 'memorial' | 'replaced';
+
+/**
+ * The kind of the notice to whoever lost a part or a duty to a meeting not
+ * held: an assignment notice (category «assignments»), as «у вас часть» is.
+ */
+export const NOT_HELD_TOLD_KIND = 'schedule';
 
 export interface NotHeldPart {
   id: string;
@@ -203,6 +211,7 @@ export class NotHeldService {
     private readonly localNeeds: LocalNeedsService,
     private readonly audit: AuditLogService,
     private readonly notifications: NotificationsService,
+    private readonly assigned: MeetingMoveNotificationsService,
   ) {}
 
   // ── Rights ────────────────────────────────────────────────────────────
@@ -521,6 +530,19 @@ export class NotHeldService {
         refusal('NOT_HELD_PAST', 'This meeting is already past'),
       );
 
+    // Who had what there, read before it goes: published parts (a draft was
+    // never told to anybody) and duties — only what this press takes off.
+    const toTell = (
+      await this.assigned.assignedAt(congregationId, week, kind, false)
+    )
+      .map((p) => ({
+        ...p,
+        items: p.items.filter((i) =>
+          i.type === 'duty' ? input.duties : input.parts,
+        ),
+      }))
+      .filter((p) => p.userId && p.items.length > 0);
+
     // One transaction, the rows locked: two people pressing at once, or one
     // pressing twice, take off once — the second finds nothing left and is
     // told so, instead of a record «0 taken off» that would offer «Вернуть 0».
@@ -626,6 +648,15 @@ export class NotHeldService {
     if (talk) {
       await this.talkExchange.syncProgramToJournal(congregationId, week, {});
     }
+    await this.tellTakenOff(
+      congregationId,
+      row.id,
+      week,
+      kind,
+      rules,
+      reason,
+      toTell,
+    );
     await this.audit.logFact({
       tenantId: congregationId,
       entityType: 'not_held_clearance',
@@ -645,6 +676,55 @@ export class NotHeldService {
       parts: cleared.length,
       duties: keptDuties.length,
     };
+  }
+
+  /**
+   * Each one whose part or duty was taken off hears it, once, in his own
+   * language (1 December 2026, events review): the event's own notice is not
+   * enough — it can be switched off, and it does not say «yours». Sent as an
+   * assignment notice, the kind people keep on. Never throws: the parts are
+   * off whatever happens to the message.
+   */
+  private async tellTakenOff(
+    congregationId: string,
+    clearanceId: string,
+    week: string,
+    kind: MeetingKind,
+    rules: WeekRules,
+    reason: NotHeldReason,
+    people: { userId: string | null; items: Parameters<typeof labelOf>[0][] }[],
+  ): Promise<void> {
+    const date = rules.dateOf(kind);
+    for (const p of people) {
+      if (!p.userId) continue;
+      try {
+        await this.notifications.notify({
+          tenantId: congregationId,
+          userIds: [p.userId],
+          text: (lang) =>
+            notHeldMessage(
+              {
+                kind,
+                date,
+                reason,
+                items: p.items.map((i) => labelOf(i, lang)),
+              },
+              lang,
+            ),
+          kind: NOT_HELD_TOLD_KIND,
+          key: `not-held:${clearanceId}:${p.userId}`,
+          data: {
+            type: 'schedule_changed',
+            eventType: kind,
+            weekStartDate: week,
+          },
+        });
+      } catch (err) {
+        this.logger.warn(
+          `not held ${week} ${kind}: not told: ${(err as Error).message}`,
+        );
+      }
+    }
   }
 
   // ── Giving them back ──────────────────────────────────────────────────

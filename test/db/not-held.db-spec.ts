@@ -353,6 +353,93 @@ describe('assignments on meetings that are not held (real database)', () => {
     expect(audit?.action).toBe('DELETE');
   });
 
+  // 1 December 2026, events review: «quietly» left a brother who had switched
+  // off the notices of events with his part simply gone. Each one whose part
+  // or duty is taken off is now told — as an assignment notice, once.
+  const toldOff = async (userId: string) =>
+    h.sql<{
+      key: string;
+      title: string;
+      body: string;
+      data: { type: string; eventType: string };
+    }>(
+      `SELECT dedupe_key AS key, title, body, data FROM notification_outbox
+        WHERE user_id = $1 AND dedupe_key LIKE 'not-held:%'
+        ORDER BY created_at`,
+      [userId],
+    );
+  const dropToldOff = () =>
+    h.sql(`DELETE FROM notification_outbox WHERE dedupe_key LIKE 'not-held:%'`);
+
+  it('whoever loses a part or a duty is told, in his words, once — what and why', async () => {
+    await dropToldOff();
+    await congress();
+    await part(CONGRESS, 'weekend', 'watchtower_reader', anna);
+    await duty(CONGRESS, 'weekend', 'attendant', anna);
+    await part(CONGRESS, 'midweek', 'bible_reading', anna);
+    const r = await clear('admin', CONGRESS, 'weekend');
+    expect(r.status).toBe(200);
+    const told = await toldOff(annaUser);
+    expect(told).toHaveLength(1);
+    expect(told[0].key).toBe(`not-held:${r.body.clearanceId}:${annaUser}`);
+    expect(told[0].title).toBe('Ваше назначение снято');
+    expect(told[0].body).toContain('Выходная встреча');
+    expect(told[0].body).toContain('не проводится — на этой неделе конгресс');
+    expect(told[0].body).toContain('Снято:');
+    expect(told[0].body).not.toContain('Чтение Библии');
+    expect(told[0].data).toMatchObject({
+      type: 'schedule_changed',
+      eventType: 'weekend',
+    });
+    // Another press finds nothing left and tells nobody again.
+    expect((await clear('admin', CONGRESS, 'weekend')).status).toBe(409);
+    expect(await toldOff(annaUser)).toHaveLength(1);
+    await dropToldOff();
+  });
+
+  it('switched off «events» does not keep it from him; a draft part is not told', async () => {
+    await dropToldOff();
+    await h.sql(
+      `INSERT INTO notification_preferences (user_id, category, enabled) VALUES ($1, 'events', false)
+       ON CONFLICT DO NOTHING`,
+      [annaUser],
+    );
+    try {
+      await congress();
+      await part(CONGRESS, 'midweek', 'bible_reading', anna, {
+        status: 'draft',
+      });
+      await duty(CONGRESS, 'midweek', 'attendant', anna);
+      const r = await clear('admin', CONGRESS, 'midweek');
+      expect(r.status).toBe(200);
+      const told = await toldOff(annaUser);
+      expect(told).toHaveLength(1);
+      expect(told[0].body).toContain('Будняя встреча');
+      expect(told[0].body).not.toContain('Чтение Библии');
+    } finally {
+      await h.sql(`DELETE FROM notification_preferences WHERE user_id = $1`, [
+        annaUser,
+      ]);
+      await dropToldOff();
+    }
+  });
+
+  it('only what this press takes off: duties alone name no part', async () => {
+    await dropToldOff();
+    await congress();
+    await part(CONGRESS, 'weekend', 'watchtower_reader', anna);
+    await duty(CONGRESS, 'weekend', 'attendant', anna);
+    const r = await clear('admin', CONGRESS, 'weekend', {
+      parts: false,
+      duties: true,
+    });
+    expect(r.status).toBe(200);
+    const [told] = await toldOff(annaUser);
+    expect(told).toBeDefined();
+    expect(told.body).not.toContain('Сторожевой');
+    await dropToldOff();
+  });
+
   it('a held meeting is refused; so is a past one', async () => {
     await part(VISIT, 'midweek', 'bible_reading', anna);
     const held = await clear('admin', VISIT, 'midweek');

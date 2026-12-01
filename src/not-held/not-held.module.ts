@@ -16,6 +16,7 @@ import { AuditLogModule } from '../audit-log/audit-log.module';
 import { CongregationClockModule } from '../common/congregation-clock.module';
 import { WeekRulesModule } from '../common/week-rules.module';
 import { LocalNeedsModule } from '../local-needs/local-needs.module';
+import { MeetingMovesModule } from '../meeting-moves/meeting-moves.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { TalkExchangeModule } from '../talk-exchange/talk-exchange.module';
 import { NotHeldController } from './not-held.controller';
@@ -41,6 +42,7 @@ import { NotHeldService } from './not-held.service';
     CongregationClockModule,
     WeekRulesModule,
     LocalNeedsModule,
+    MeetingMovesModule,
     NotificationsModule,
     TalkExchangeModule,
   ],

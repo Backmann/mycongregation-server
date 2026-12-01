@@ -37,6 +37,7 @@ import { Duty } from '../entities/duty.entity';
   ],
   controllers: [MeetingMovesController],
   providers: [MeetingMovesService, MeetingMoveNotificationsService],
-  exports: [MeetingMovesService],
+  // The notices read who has what at a meeting (not-held, 1 December 2026).
+  exports: [MeetingMovesService, MeetingMoveNotificationsService],
 })
 export class MeetingMovesModule {}
