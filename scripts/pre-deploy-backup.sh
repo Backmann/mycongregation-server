@@ -62,13 +62,20 @@ dump() {
   fi
 }
 
-# The end marker is the last lines of the dump: comments, no data.
+# The end marker is the last lines of the dump: comments, no data. They
+# are kept by a stage OF the pipeline, which has finished when the pipeline
+# has — not by `tee >(tail …)`: a bare `wait` does not reliably wait for a
+# process substitution, and on a busy machine the marker file was read
+# still empty, calling a whole dump «cut short» (CI, 30 November 2026).
 dump \
-  | tee >(tail -n 5 > "$tail_file") \
+  | awk -v out="$tail_file" '
+      { print; last[NR % 5] = $0 }
+      END {
+        for (i = NR - 4; i <= NR; i++) if (i > 0) print last[i % 5] > out
+        close(out)
+      }' \
   | gzip \
   | gpg --batch --yes --quiet --trust-model always --recipient "$KEY" --encrypt --output "$tmp"
-# Let the tee'd subshell finish writing before the marker is read.
-wait
 
 if ! grep -q 'PostgreSQL database dump complete' "$tail_file"; then
   echo "PRE-DEPLOY BACKUP FAILED: the dump has no end marker — it was cut short."
