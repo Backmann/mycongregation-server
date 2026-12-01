@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   rmSync,
   writeFileSync,
@@ -90,6 +91,40 @@ describe('pre-deploy-backup.sh', () => {
     expect(kept()).toEqual([
       'mycongregation-20261129T140000Z-f00dcaf.sql.gz.gpg',
     ]);
+  });
+
+  it('a slow machine does not lose the end marker (30 November 2026)', () => {
+    // The end marker was read by `tail` in a process substitution, and a
+    // bare `wait` does not reliably wait for one: on a busy CI runner the
+    // marker file was still empty, and a whole dump was called «cut short».
+    // A `tail` that takes its time makes that race certain.
+    const slow = join(dir, 'slow-bin');
+    mkdirSync(slow);
+    const real = spawnSync('bash', ['-c', 'command -v tail'], {
+      encoding: 'utf8',
+    }).stdout.trim();
+    writeFileSync(
+      join(slow, 'tail'),
+      `#!/bin/bash\nsleep 0.5\nexec ${real} "$@"\n`,
+      { mode: 0o755 },
+    );
+    for (let i = 0; i < 3; i++) {
+      const r = run({ PATH: `${slow}:${process.env.PATH}` });
+      expect(r.stdout).toContain('PRE-DEPLOY BACKUP: OK');
+      expect(r.status).toBe(0);
+    }
+  });
+
+  it('no server script reads a process substitution back (they are not waited for)', () => {
+    const dirOf = join(__dirname, '..', '..', 'scripts');
+    const offenders = readdirSync(dirOf)
+      .filter((f) => f.endsWith('.sh'))
+      .filter((f) =>
+        readFileSync(join(dirOf, f), 'utf8')
+          .split('\n')
+          .some((l) => !l.trimStart().startsWith('#') && />\(/.test(l)),
+      );
+    expect(offenders).toEqual([]);
   });
 
   it('keeps 30 days of copies', () => {
