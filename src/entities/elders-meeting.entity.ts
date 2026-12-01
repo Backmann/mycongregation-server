@@ -68,16 +68,9 @@ export class EldersMeeting {
   @Column({ type: 'uuid', nullable: true })
   closingPrayerPublisherId!: string | null;
 
-  /** Who keeps the record — the secretary unless somebody else is named. */
-  @Column({ type: 'uuid', nullable: true })
-  minuteTakerPublisherId!: string | null;
-
   /**
-   * Until this is set, the agenda is the coordinator's alone.
-   *
-   * Questions reach him by letter and he decides what goes on; an unfinished
-   * agenda read by five people is five conversations about something not yet
-   * decided. Approving it opens the items to the body and sends word.
+   * Until this is set, the meeting is the coordinator's plan alone; approving
+   * it makes it known to the body and sends word (day, hour, place).
    */
   @Column({ type: 'timestamptz', nullable: true })
   approvedAt!: Date | null;

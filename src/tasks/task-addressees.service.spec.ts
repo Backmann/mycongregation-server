@@ -189,7 +189,6 @@ describe('TasksService.myTasks', () => {
       { membersOfKind: async () => [{ id: 'p-me' }] } as never,
       { announceAssignment: async () => undefined } as never,
       {} as never,
-      {} as never,
       clockStub(),
     );
 

@@ -67,7 +67,7 @@ const STR: Record<
 > = {
   ru: {
     assigned: 'Вам поручена задача',
-    agendaReady: 'Повестка готова',
+    agendaReady: 'Назначена встреча совета старейшин',
     meetingTomorrow: 'Завтра встреча совета старейшин',
     tomorrow: 'Задача на завтра',
     soon: 'Задача сегодня',
@@ -76,7 +76,7 @@ const STR: Record<
   },
   en: {
     assigned: 'A task has been given to you',
-    agendaReady: 'The agenda is ready',
+    agendaReady: 'An elders meeting has been set',
     meetingTomorrow: 'The elders meet tomorrow',
     tomorrow: 'A task is due tomorrow',
     soon: 'A task is due today',
@@ -85,7 +85,7 @@ const STR: Record<
   },
   de: {
     assigned: 'Ihnen wurde eine Aufgabe übertragen',
-    agendaReady: 'Die Tagesordnung ist fertig',
+    agendaReady: 'Eine Ältestenzusammenkunft ist angesetzt',
     meetingTomorrow: 'Morgen ist die Ältestenzusammenkunft',
     tomorrow: 'Eine Aufgabe ist morgen fällig',
     soon: 'Eine Aufgabe ist heute fällig',
@@ -99,7 +99,6 @@ const AREAS: Record<SupportedLanguage, Record<string, string>> = {
   ru: {
     ministry: 'Служение',
     teaching: 'Обучение',
-    care: 'Забота',
     organisation: 'Организация',
     announcements: 'Объявления',
     accounts: 'Счета',
@@ -108,7 +107,6 @@ const AREAS: Record<SupportedLanguage, Record<string, string>> = {
   en: {
     ministry: 'Ministry',
     teaching: 'Teaching',
-    care: 'Care',
     organisation: 'Organisation',
     announcements: 'Announcements',
     accounts: 'Accounts',
@@ -117,7 +115,6 @@ const AREAS: Record<SupportedLanguage, Record<string, string>> = {
   de: {
     ministry: 'Dienst',
     teaching: 'Schulung',
-    care: 'Fürsorge',
     organisation: 'Organisation',
     announcements: 'Bekanntmachungen',
     accounts: 'Konten',
@@ -166,11 +163,9 @@ export class TaskRemindersService {
   }
 
   /**
-   * The agenda is settled — every elder is told when and where, and no more.
-   *
-   * The items themselves never travel: this notification lands on a locked
-   * screen, and the questions a body of elders discusses are the last thing
-   * that belongs there. Whoever wants them opens the app.
+   * The meeting is set — every elder is told when and where, and no more:
+   * this notification lands on a locked screen. (Since 1 December 2026 the
+   * application keeps no questions for the meeting at all.)
    */
   async announceAgendaApproved(meeting: {
     id: string;

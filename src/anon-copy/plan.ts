@@ -392,17 +392,10 @@ export const PLAN: Record<string, TablePlan> = {
   elder_task_calendar_log: copy('congregation_id kind period created_at'),
   elders_meetings: table(
     copy(`id congregation_id date start_time created_by_id created_at
-      updated_at hall_id minute_taker_publisher_id approved_at
+      updated_at hall_id approved_at
       approved_by_id opening_prayer_publisher_id
       closing_prayer_publisher_id`),
     remove('note place_text'),
-  ),
-  elders_meeting_items: table(
-    copy(`id congregation_id meeting_id position presenter_publisher_id
-      minutes outcome task_id created_by_id created_at updated_at area
-      deleted_at`),
-    { title: 'label:Пункт', source_url: 'url' },
-    remove('source_text outcome_note'),
   ),
   local_needs_topics: table(
     copy(`id congregation_id speaker_publisher_id used_week created_by_id

@@ -15,11 +15,7 @@ import {
   ResetPasswordDto,
 } from '../auth/dto/reset-password.dto';
 import { ForgotPasswordDto } from '../auth/dto/forgot-password.dto';
-import {
-  MakeTaskDto,
-  MoveItemDto,
-  CarryOverDto,
-} from '../tasks/tasks.controller';
+import { UpsertMeetingDto } from '../tasks/tasks.controller';
 
 /**
  * The shapes the app actually sends, checked against the shapes the server
@@ -200,39 +196,11 @@ describe('request shapes the app sends', () => {
     });
   });
 
-  describe('the agenda of the elders\u2019 meeting', () => {
-    it('takes an item turned into a task', async () => {
-      expect(
-        await check(MakeTaskDto, {
-          assigneePublisherIds: ['0f2b4c62-1f7d-4a1e-9d33-2b9b3c5d7e11'],
-          assigneeKind: 'people',
-          dueDate: '2026-09-01',
-          details: 'обсудить с секретарём',
-        }),
-      ).toHaveLength(0);
-    });
-
-    it('refuses an assignee kind nobody has ever heard of', async () => {
-      const errors = await check(MakeTaskDto, { assigneeKind: 'everybody' });
-      expect(fieldsRefused(errors)).toContain('assigneeKind');
-    });
-
-    it('takes an item moved and an item carried over', async () => {
-      expect(await check(MoveItemDto, { direction: 'up' })).toHaveLength(0);
-      expect(
-        await check(CarryOverDto, {
-          toMeetingId: '0f2b4c62-1f7d-4a1e-9d33-2b9b3c5d7e11',
-        }),
-      ).toHaveLength(0);
-      expect(await check(CarryOverDto, {})).toHaveLength(0);
-    });
-  });
-
   it('refuses a field nobody declared — the failure this file exists for', async () => {
     // Not a warning, not a dropped field: the request is refused whole, and
     // the screen looks broken rather than wrong.
-    const errors = await check(MoveItemDto, {
-      direction: 'up',
+    const errors = await check(UpsertMeetingDto, {
+      date: '2026-09-01',
       somethingNew: true,
     });
     expect(fieldsRefused(errors)).toContain('somethingNew');

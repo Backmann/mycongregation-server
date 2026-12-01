@@ -4,7 +4,6 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { ElderTask } from '../entities/elder-task.entity';
 import { EldersMeeting } from '../entities/elders-meeting.entity';
-import { EldersMeetingItem } from '../entities/elders-meeting-item.entity';
 import { Publisher } from '../entities/publisher.entity';
 import { TaskAddresseesService } from './task-addressees.service';
 import { TaskRemindersService } from './task-reminders.service';
@@ -70,7 +69,6 @@ export interface MeetingInput {
   note?: string | null;
   hallId?: string | null;
   placeText?: string | null;
-  minuteTakerPublisherId?: string | null;
   openingPrayerPublisherId?: string | null;
   closingPrayerPublisherId?: string | null;
 }
@@ -138,8 +136,6 @@ export class TasksService {
     private readonly addressees: TaskAddresseesService,
     private readonly reminders: TaskRemindersService,
     private readonly auditLog: AuditLogService,
-    @InjectRepository(EldersMeetingItem)
-    private readonly meetingItems: Repository<EldersMeetingItem>,
     private readonly clock: CongregationClock,
   ) {}
 
@@ -166,7 +162,6 @@ export class TasksService {
     userId: string | null,
   ): Promise<EldersMeeting> {
     await assertAssignable(this.meetings.manager, congregationId, [
-      dto.minuteTakerPublisherId,
       dto.openingPrayerPublisherId,
       dto.closingPrayerPublisherId,
     ]);
@@ -175,19 +170,15 @@ export class TasksService {
       date: dto.date,
       startTime: dto.startTime ?? null,
       note: dto.note ?? null,
-      // These four went missing once already: the form offered them, the
+      // These went missing once already: the form offered them, the
       // request carried them, and the service quietly dropped every one —
       // a field written nowhere looks exactly like a field written wrongly.
       hallId: dto.hallId ?? null,
       placeText: dto.placeText ?? null,
-      minuteTakerPublisherId: dto.minuteTakerPublisherId ?? null,
       openingPrayerPublisherId: dto.openingPrayerPublisherId ?? null,
       closingPrayerPublisherId: dto.closingPrayerPublisherId ?? null,
       createdById: userId,
     });
-    // Adopting whatever has been waiting is done by the CONTROLLER: the items
-    // service already depends on this one, and reaching back would close a
-    // circle between them.
     return this.meetings.save(entity);
   }
 
@@ -199,11 +190,11 @@ export class TasksService {
   }
 
   /**
-   * Turn a draft into an agenda, and tell the body.
+   * Make the planned meeting known, and tell the body.
    *
-   * The word carries the day, the hour and the place — and NOT the items, by
-   * the same rule that governs every push in this app: it shows on a locked
-   * screen the family can see. Approving twice sends word once; the key sees
+   * The word carries the day, the hour and the place, by the same rule that
+   * governs every push in this app: it shows on a locked screen the family
+   * can see. Approving twice sends word once; the key sees
    * to that, so a coordinator who taps again out of doubt does not summon
    * everybody a second time.
    */
@@ -240,25 +231,14 @@ export class TasksService {
     await assertAssignable(
       this.meetings.manager,
       congregationId,
-      [
-        dto.minuteTakerPublisherId,
-        dto.openingPrayerPublisherId,
-        dto.closingPrayerPublisherId,
-      ],
-      [
-        entity.minuteTakerPublisherId,
-        entity.openingPrayerPublisherId,
-        entity.closingPrayerPublisherId,
-      ],
+      [dto.openingPrayerPublisherId, dto.closingPrayerPublisherId],
+      [entity.openingPrayerPublisherId, entity.closingPrayerPublisherId],
     );
     if (dto.date !== undefined) entity.date = dto.date;
     if (dto.startTime !== undefined) entity.startTime = dto.startTime ?? null;
     if (dto.note !== undefined) entity.note = dto.note ?? null;
     if (dto.hallId !== undefined) entity.hallId = dto.hallId ?? null;
     if (dto.placeText !== undefined) entity.placeText = dto.placeText ?? null;
-    if (dto.minuteTakerPublisherId !== undefined) {
-      entity.minuteTakerPublisherId = dto.minuteTakerPublisherId ?? null;
-    }
     if (dto.openingPrayerPublisherId !== undefined) {
       entity.openingPrayerPublisherId = dto.openingPrayerPublisherId ?? null;
     }
@@ -269,41 +249,23 @@ export class TasksService {
   }
 
   /**
-   * Removes a meeting — and says what went with it.
+   * Removes a meeting — an appointment, since the agenda left the
+   * application (1 December 2026).
    *
    * Tasks pointing at it are not deleted: the link is cleared by the
    * database, and cancelling an evening must not destroy the work. The
-   * AGENDA ITEMS are deleted with it (the database cascades), and for a
-   * meeting already held those items are its record: what was considered,
-   * what was carried over, the note beside each decision.
-   *
-   * That happened without a trace — no journal entry, and a confirmation
-   * that spoke of the tasks alone (5 October 2026). The removal is journalled
-   * now: the meeting's date, how many items it had and how many of them
-   * carried an outcome, and who removed it. Never the words of an item — the
-   * journal is read by every administrator and the agenda by the body, as
-   * with the items themselves (AgendaItemsService.note).
-   *
-   * The counts go back to the caller, so the screen can say what was done.
+   * removal is journalled with the meeting's date and who removed it.
    */
   async removeMeeting(
     congregationId: string,
     id: string,
     userId?: string | null,
-  ): Promise<{ date: string; agendaItems: number; agendaOutcomes: number }> {
+  ): Promise<{ date: string }> {
     const entity = await this.meetings.findOne({
       where: { id, congregationId },
     });
     if (!entity) throw new NotFoundException('Meeting not found');
-    const items = await this.meetingItems.find({
-      where: { congregationId, meetingId: id },
-      select: { id: true, outcome: true },
-    });
-    const facts = {
-      date: entity.date,
-      agendaItems: items.length,
-      agendaOutcomes: items.filter((i) => !!i.outcome).length,
-    };
+    const facts = { date: entity.date };
     await this.meetings.remove(entity);
     try {
       await this.auditLog.logEvent({

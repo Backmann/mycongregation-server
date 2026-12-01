@@ -2,11 +2,11 @@ import { Harness, startHarness } from './harness';
 import { AuditLogService } from '../../src/audit-log/audit-log.service';
 
 /**
- * «Отменить» after deleting a question from the elders' agenda or a duty
- * (1 December 2026). The agenda item is kept when deleted; a duty is put
- * back from the snapshot its deletion kept in the journal.
+ * «Отменить» after deleting a duty (1 December 2026): the very rows are put
+ * back from the snapshot the deletion kept in the journal. (The elders'
+ * agenda, undone here at first, left the application the same day.)
  */
-describe('undoing a deletion: elders agenda and meeting duties (real database)', () => {
+describe('undoing a deletion: meeting duties (real database)', () => {
   let h: Harness;
   let cong = '';
   let brother = '';
@@ -52,148 +52,6 @@ describe('undoing a deletion: elders agenda and meeting duties (real database)',
   });
   afterAll(async () => {
     await h?.close();
-  });
-
-  describe('a question of the agenda', () => {
-    let meeting = '';
-    const items = async () =>
-      (await h.as('admin').get(`/tasks/meetings/${meeting}/items`)).body as {
-        id: string;
-        title: string;
-      }[];
-
-    beforeAll(async () => {
-      const m = await h
-        .as('admin')
-        .post('/tasks/meetings', { date: '2083-05-12' });
-      expect(m.status).toBe(201);
-      meeting = (m.body as { id: string }).id;
-    });
-
-    it('comes back whole, in its place, and the journal says so', async () => {
-      const ids: string[] = [];
-      for (const title of ['Первый', 'Второй', 'Третий']) {
-        const r = await h.as('admin').post(`/tasks/meetings/${meeting}/items`, {
-          title,
-          sourceText: `подробности: ${title}`,
-          presenterPublisherId: brother,
-          minutes: 15,
-        });
-        expect(r.status).toBe(201);
-        ids.push((r.body as { id: string }).id);
-      }
-      const second = ids[1];
-      await h.as('admin').delete(`/tasks/items/${second}`);
-      expect((await items()).map((i) => i.title)).toEqual(['Первый', 'Третий']);
-      // Kept, not erased.
-      expect(
-        await h.sql(
-          `SELECT 1 FROM elders_meeting_items WHERE id = $1 AND deleted_at IS NOT NULL`,
-          [second],
-        ),
-      ).toHaveLength(1);
-
-      const back = await h.as('admin').post(`/tasks/items/${second}/restore`);
-      expect(back.status).toBeLessThan(300);
-      expect(back.body).toMatchObject({
-        id: second,
-        title: 'Второй',
-        sourceText: 'подробности: Второй',
-        presenterPublisherId: brother,
-        minutes: 15,
-      });
-      expect((await items()).map((i) => i.title)).toEqual([
-        'Первый',
-        'Второй',
-        'Третий',
-      ]);
-      expect(await journal(second)).toEqual(['CREATE', 'DELETE', 'RESTORE']);
-      // Twice is once.
-      await h.as('admin').post(`/tasks/items/${second}/restore`);
-      expect(await journal(second)).toEqual(['CREATE', 'DELETE', 'RESTORE']);
-    });
-
-    it('only who may build the agenda may bring one back', async () => {
-      const r = await h
-        .as('admin')
-        .post(`/tasks/meetings/${meeting}/items`, { title: 'Чужой' });
-      const id = (r.body as { id: string }).id;
-      await h.as('admin').delete(`/tasks/items/${id}`);
-      // An elder — past the role guard — who does not build the agenda.
-      const elderCard = await h.addPublisher({
-        firstName: 'Старейшина',
-        lastName: 'Рядовой',
-        appointment: 'elder',
-        baptismDate: '1985-01-01',
-      });
-      await h.addUser({
-        login: 'plain.elder',
-        role: 'elder',
-        publisherId: elderCard,
-      });
-      const refused = await h
-        .as('plain.elder')
-        .post(`/tasks/items/${id}/restore`);
-      expect(refused.status).toBe(403);
-      expect(refused.body.code).toBe('AGENDA_FORBIDDEN');
-    });
-
-    it('a presenter who may no longer take part is let go, the question kept', async () => {
-      const gone = await h.addPublisher({
-        firstName: 'Ушедший',
-        lastName: 'Докладчик',
-        appointment: 'elder',
-        baptismDate: '1990-01-01',
-      });
-      const r = await h.as('admin').post(`/tasks/meetings/${meeting}/items`, {
-        title: 'С докладчиком',
-        presenterPublisherId: gone,
-      });
-      const id = (r.body as { id: string }).id;
-      await h.as('admin').delete(`/tasks/items/${id}`);
-      await h.sql(`UPDATE publishers SET status = 'inactive' WHERE id = $1`, [
-        gone,
-      ]);
-      const back = await h.as('admin').post(`/tasks/items/${id}/restore`);
-      expect(back.status).toBeLessThan(300);
-      expect(back.body).toMatchObject({
-        title: 'С докладчиком',
-        presenterPublisherId: null,
-      });
-    });
-
-    it('a deleted question does not move on when the meeting is closed', async () => {
-      const a = (
-        (await h.as('admin').post('/tasks/meetings', { date: '2083-07-14' }))
-          .body as { id: string }
-      ).id;
-      const b = (
-        (await h.as('admin').post('/tasks/meetings', { date: '2083-08-11' }))
-          .body as { id: string }
-      ).id;
-      const add = async (title: string) =>
-        (
-          (await h.as('admin').post(`/tasks/meetings/${a}/items`, { title }))
-            .body as { id: string }
-        ).id;
-      const kept = await add('Несделанный');
-      const gone = await add('Удалённый');
-      await h.as('admin').delete(`/tasks/items/${gone}`);
-      const closed = await h
-        .as('admin')
-        .post(`/tasks/meetings/${a}/close`, { toMeetingId: b });
-      expect(closed.status).toBeLessThan(300);
-      const where = async (id: string) =>
-        (
-          await h.sql<{ meeting_id: string }>(
-            `SELECT meeting_id FROM elders_meeting_items WHERE id = $1`,
-            [id],
-          )
-        )[0].meeting_id;
-      // The control moved; the deleted one stayed where it was deleted.
-      expect(await where(kept)).toBe(b);
-      expect(await where(gone)).toBe(a);
-    });
   });
 
   describe('a duty', () => {
