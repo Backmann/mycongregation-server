@@ -444,7 +444,8 @@ export class AuditLogService {
       .update()
       .set({ beforeJson: null })
       .where(
-        `entity_type = 'duty' AND action IN ('DELETE', 'RESTORE')
+        `entity_type IN ('duty', 'pioneer_school_duty')
+         AND action IN ('DELETE', 'RESTORE')
          AND before_json IS NOT NULL AND created_at < now() - interval '1 day'`,
       )
       .execute();
