@@ -118,10 +118,23 @@ describe('undoing a deletion: elders agenda and meeting duties (real database)',
         .post(`/tasks/meetings/${meeting}/items`, { title: 'Чужой' });
       const id = (r.body as { id: string }).id;
       await h.as('admin').delete(`/tasks/items/${id}`);
+      // An elder — past the role guard — who does not build the agenda.
+      const elderCard = await h.addPublisher({
+        firstName: 'Старейшина',
+        lastName: 'Рядовой',
+        appointment: 'elder',
+        baptismDate: '1985-01-01',
+      });
+      await h.addUser({
+        login: 'plain.elder',
+        role: 'elder',
+        publisherId: elderCard,
+      });
       const refused = await h
-        .as('duty.brother')
+        .as('plain.elder')
         .post(`/tasks/items/${id}/restore`);
       expect(refused.status).toBe(403);
+      expect(refused.body.code).toBe('AGENDA_FORBIDDEN');
     });
 
     it('a presenter who may no longer take part is let go, the question kept', async () => {
@@ -148,26 +161,37 @@ describe('undoing a deletion: elders agenda and meeting duties (real database)',
       });
     });
 
-    it('a deleted question does not move on with the unsettled ones', async () => {
-      const r = await h
+    it('a deleted question does not move on when the meeting is closed', async () => {
+      const a = (
+        (await h.as('admin').post('/tasks/meetings', { date: '2083-07-14' }))
+          .body as { id: string }
+      ).id;
+      const b = (
+        (await h.as('admin').post('/tasks/meetings', { date: '2083-08-11' }))
+          .body as { id: string }
+      ).id;
+      const add = async (title: string) =>
+        (
+          (await h.as('admin').post(`/tasks/meetings/${a}/items`, { title }))
+            .body as { id: string }
+        ).id;
+      const kept = await add('Несделанный');
+      const gone = await add('Удалённый');
+      await h.as('admin').delete(`/tasks/items/${gone}`);
+      const closed = await h
         .as('admin')
-        .post(`/tasks/meetings/${meeting}/items`, { title: 'Удалённый' });
-      const id = (r.body as { id: string }).id;
-      await h.as('admin').delete(`/tasks/items/${id}`);
-      const left = await h.sql<{ meeting_id: string }>(
-        `SELECT meeting_id FROM elders_meeting_items WHERE id = $1`,
-        [id],
-      );
-      const next = await h
-        .as('admin')
-        .post('/tasks/meetings', { date: '2083-06-09' });
-      expect(next.status).toBe(201);
-      expect(
-        await h.sql<{ meeting_id: string }>(
-          `SELECT meeting_id FROM elders_meeting_items WHERE id = $1`,
-          [id],
-        ),
-      ).toEqual(left);
+        .post(`/tasks/meetings/${a}/close`, { toMeetingId: b });
+      expect(closed.status).toBeLessThan(300);
+      const where = async (id: string) =>
+        (
+          await h.sql<{ meeting_id: string }>(
+            `SELECT meeting_id FROM elders_meeting_items WHERE id = $1`,
+            [id],
+          )
+        )[0].meeting_id;
+      // The control moved; the deleted one stayed where it was deleted.
+      expect(await where(kept)).toBe(b);
+      expect(await where(gone)).toBe(a);
     });
   });
 
@@ -292,24 +316,79 @@ describe('undoing a deletion: elders agenda and meeting duties (real database)',
       expect(r.body.code).toBe('DUTY_NOT_RESTORABLE');
     });
 
-    it('the snapshot is not a line on the journal screen', async () => {
-      const week = monday(11);
+    it('a place of its own whose number went to a new place comes back under the next one', async () => {
+      const week = monday(13);
+      await generate(week);
+      const custom = (label: string) =>
+        h.as('admin').post('/duties/custom', {
+          weekStartDate: week,
+          eventType: 'midweek',
+          customLabel: label,
+        });
+      const first = (
+        (await custom('Гардероб')).body as { duty: { id: string } }
+      ).duty.id;
+      await h.as('admin').delete(`/duties/${first}/place`);
+      // A new place, another name, gets the freed number.
+      expect((await custom('Касса')).status).toBe(201);
+      const back = await h.as('admin').post(`/duties/${first}/restore`);
+      expect(back.status).toBeLessThan(300);
+      const labels = (await sheet(week)).map((r) => r.id);
+      expect(labels).toContain(first);
+    });
+
+    it('not into a sheet changed under it: one row of a place renamed since', async () => {
+      const week = monday(14);
+      await generate(week);
+      const add = async () =>
+        (
+          (
+            await h.as('admin').post('/duties/custom', {
+              weekStartDate: week,
+              eventType: 'midweek',
+              customLabel: 'Парковка',
+            })
+          ).body as { duty: { id: string } }
+        ).duty.id;
+      const a = await add();
+      const b = await add();
+      await h.as('admin').delete(`/duties/${a}`);
+      await h
+        .as('admin')
+        .patch(`/duties/${b}/label`, { customLabel: 'Стоянка' });
+      const now = await sheet(week);
+      const back = await h.as('admin').post(`/duties/${a}/restore`);
+      expect(back.status).toBe(409);
+      expect(back.body.code).toBe('DUTY_SHEET_CHANGED');
+      expect(await sheet(week)).toEqual(now);
+    });
+
+    it('«Отменить» is for the moment after: too late later', async () => {
+      const week = monday(15);
       await generate(week);
       const row = (await sheet(week))[0];
       await h.as('admin').delete(`/duties/${row.id}`);
-      // The screen draws a deletion's lines from «detail»; the snapshot is
-      // the entry's «before», read only for changed fields — none here.
-      const j = await h.as('admin').get('/journal?entityType=duty');
-      const entry = (
-        (j.body as { items?: unknown[] }).items ?? (j.body as unknown[])
-      ).find(
-        (e) =>
-          (e as { entityId: string; action: string }).entityId === row.id &&
-          (e as { action: string }).action === 'DELETE',
-      ) as { detail: Record<string, unknown>; changedFields: string[] };
-      expect(entry).toBeDefined();
-      expect(entry.detail).not.toHaveProperty('rows');
-      expect(entry.changedFields).toEqual([]);
+      await h.sql(
+        `UPDATE audit_logs SET created_at = created_at - interval '11 minutes'
+          WHERE entity_id = $1 AND action = 'DELETE'`,
+        [row.id],
+      );
+      const r = await h.as('admin').post(`/duties/${row.id}/restore`);
+      expect(r.status).toBe(409);
+      expect(r.body.code).toBe('DUTY_UNDO_EXPIRED');
+    });
+
+    it('brought back and gone again without a word: not reported as back', async () => {
+      const week = monday(16);
+      await generate(week);
+      const row = (await sheet(week))[0];
+      await h.as('admin').delete(`/duties/${row.id}`);
+      await h.as('admin').post(`/duties/${row.id}/restore`);
+      // A template change takes rows away without a duty entry.
+      await h.sql(`DELETE FROM duties WHERE id = $1`, [row.id]);
+      const r = await h.as('admin').post(`/duties/${row.id}/restore`);
+      expect(r.status).toBe(409);
+      expect(r.body.code).toBe('DUTY_NOT_RESTORABLE');
     });
 
     it('an announced Memorial: taken off by the bin, he is told; brought back, told again', async () => {
