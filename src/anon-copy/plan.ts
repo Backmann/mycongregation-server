@@ -71,8 +71,23 @@ function table(...parts: Record<string, Rule>[]): Record<string, Rule> {
 const copy = (columns: string) => as('copy', columns);
 const remove = (columns: string) => as('null', columns);
 
-/** Catalogues shared by everybody: no person's text in them. */
-export const CATALOGUES = new Set(['songs', 'public_talks']);
+/**
+ * Catalogues shared by everybody: no person's text in them. The map tables
+ * are public data — OpenStreetMap and the official addresses of the land —
+ * and a street or a place may well carry a word that is also somebody's
+ * name: read as names, they made the live copy refuse itself on 28 November
+ * 2026 (streets 383, places 83, address ids 39, house ids 22, street names 19).
+ * Anything typed by a person about a building stays outside this list.
+ */
+export const CATALOGUES = new Set([
+  'songs',
+  'public_talks',
+  'map_houses',
+  'map_places',
+  'map_addresses',
+  'map_streets',
+  'map_roads',
+]);
 
 export const PLAN: Record<string, TablePlan> = {
   // ── not copied at all ────────────────────────────────────────────────
@@ -87,6 +102,17 @@ export const PLAN: Record<string, TablePlan> = {
   agenda_seen: 'skip',
   /** Failures met in the app: technical, thirty days, of no use to a copy. */
   client_errors: 'skip',
+  /** The server's 5xx by route and class: technical, thirty days. */
+  server_errors_daily: 'skip',
+  /**
+   * What a migration kept so that its down can put things back (1937: event
+   * titles before; 1943: the general-cleaning rows moved into events). Only
+   * a rollback reads them; a copy has no use for them. Missing here, they
+   * stopped the copy on production — found by the database test
+   * test/db/anon-plan.db-spec.ts (28 November 2026).
+   */
+  special_events_title_1937: 'skip',
+  cleaning_general_1943: 'skip',
   not_held_clearances: 'skip',
   not_held_alerts: 'skip',
   /** Addresses of real devices. */
@@ -243,7 +269,7 @@ export const PLAN: Record<string, TablePlan> = {
       conductor_publisher_id created_at updated_at is_general
       service_group_id service_overseer_visit service_overseer_publisher_id
       service_overseer_assistant_id published_at cancelled_at moved_from_date
-      territory_id`),
+      territory_id deleted_at`),
     { address: 'label:Адрес', source_url: 'url' },
     // Free text, like the theme: a notice or the reason a meeting was called
     // off may name a brother's flat.
@@ -366,16 +392,10 @@ export const PLAN: Record<string, TablePlan> = {
   elder_task_calendar_log: copy('congregation_id kind period created_at'),
   elders_meetings: table(
     copy(`id congregation_id date start_time created_by_id created_at
-      updated_at hall_id minute_taker_publisher_id approved_at
+      updated_at hall_id approved_at
       approved_by_id opening_prayer_publisher_id
       closing_prayer_publisher_id`),
     remove('note place_text'),
-  ),
-  elders_meeting_items: table(
-    copy(`id congregation_id meeting_id position presenter_publisher_id
-      minutes outcome task_id created_by_id created_at updated_at area`),
-    { title: 'label:Пункт', source_url: 'url' },
-    remove('source_text outcome_note'),
   ),
   local_needs_topics: table(
     copy(`id congregation_id speaker_publisher_id used_week created_by_id
@@ -534,7 +554,7 @@ export const PLAN: Record<string, TablePlan> = {
   ),
   auxiliary_pioneers: table(
     copy(`id congregation_id publisher_id start_month end_month
-      until_cancelled created_by created_at updated_at reduced_months`),
+      until_cancelled created_by created_at updated_at deleted_at reduced_months`),
     remove('note'),
   ),
   absences: table(

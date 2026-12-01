@@ -8,7 +8,7 @@ import { Harness, startHarness } from './harness';
 describe('meeting moves: the edges (real database)', () => {
   let h: Harness;
   let tenantId: string;
-  const WEEK = '2027-04-05'; // midweek Wed 7th, weekend Sun 11th
+  const WEEK = '2083-04-05'; // midweek Wed 7th, weekend Sun 11th
 
   beforeAll(async () => {
     h = await startHarness();
@@ -44,7 +44,7 @@ describe('meeting moves: the edges (real database)', () => {
 
   const moveToThursday = async () => {
     const r = await h.as('admin').put(`/meeting-moves/${WEEK}/midweek`, {
-      date: '2027-04-08',
+      date: '2083-04-08',
       time: '18:30',
     });
     expect(r.status).toBe(200);
@@ -60,17 +60,17 @@ describe('meeting moves: the edges (real database)', () => {
 
   it('an event «with changes» on the moved meeting’s new or old day is refused; elsewhere it is not', async () => {
     await moveToThursday();
-    const onNew = await changedEvent('2027-04-08');
+    const onNew = await changedEvent('2083-04-08');
     expect([onNew.status, onNew.body.code]).toEqual([
       409,
       'EVENT_MEETING_MOVED',
     ]);
-    const onOld = await changedEvent('2027-04-07');
+    const onOld = await changedEvent('2083-04-07');
     expect([onOld.status, onOld.body.code]).toEqual([
       409,
       'EVENT_MEETING_MOVED',
     ]);
-    const elsewhere = await changedEvent('2027-04-09');
+    const elsewhere = await changedEvent('2083-04-09');
     expect(elsewhere.status).toBe(201);
   });
 
@@ -79,7 +79,7 @@ describe('meeting moves: the edges (real database)', () => {
     const r = await h.as('admin').post('/special-events', {
       title: 'Уборка территории',
       type: 'other',
-      date: '2027-04-08',
+      date: '2083-04-08',
     });
     expect(r.status).toBe(201);
   });
@@ -92,7 +92,7 @@ describe('meeting moves: the edges (real database)', () => {
     );
     await h.sql(
       `INSERT INTO special_events (congregation_id, title, type, date, end_date, co_midweek_dow)
-       VALUES ($1, 'Визит', 'circuit_overseer_visit', $2, '2027-04-11', 2)`,
+       VALUES ($1, 'Визит', 'circuit_overseer_visit', $2, '2083-04-11', 2)`,
       [tenantId, WEEK],
     );
     const back = await h.as('admin').delete(`/meeting-moves/${WEEK}/midweek`);

@@ -15,9 +15,17 @@ describe('the S-61 folder (real database)', () => {
   const users: Record<string, string> = {};
   const cards: Record<string, string> = {};
 
+  // A coming visit, far enough ahead, beginning on a TUESDAY — the folder is
+  // due on the Tuesday of the visit's week, so the visit's first day is its
+  // due day. «23 February of next year» was a Tuesday only in 2027: from
+  // 1 January 2027 the test would have failed (faked-date run, 30.11.2026).
   const year = new Date().getUTCFullYear() + 1;
-  const start = `${year}-02-23`; // a coming visit, far enough ahead
-  const end = `${year}-02-28`;
+  const feb = new Date(Date.UTC(year, 1, 20, 12));
+  while (feb.getUTCDay() !== 2) feb.setUTCDate(feb.getUTCDate() + 1);
+  const start = feb.toISOString().slice(0, 10);
+  const until = new Date(feb);
+  until.setUTCDate(until.getUTCDate() + 5);
+  const end = until.toISOString().slice(0, 10);
 
   beforeAll(async () => {
     h = await startHarness();
@@ -94,7 +102,8 @@ describe('the S-61 folder (real database)', () => {
       5, 5, 6,
     ]);
     expect(full.body.dueOn).toBe(start);
-    expect(full.body.s62.dueOn).toBe(`${year}-01-23`);
+    // A calendar month before the folder's due day.
+    expect(full.body.s62.dueOn).toBe(`${year}-01-${start.slice(8)}`);
     expect(full.body.page2.total).toBe(15);
     const s21 = full.body.items.find((i: { key: string }) => i.key === '2.1');
     // Группа 1 and the people without a group.

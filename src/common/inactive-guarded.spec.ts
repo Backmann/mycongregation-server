@@ -24,7 +24,6 @@ const GUARDED: Record<string, number> = {
   'talk-exchange/talk-exchange.service.ts': 3, // create, update, replace
   'local-needs/local-needs.service.ts': 2, // create, update
   'tasks/tasks.service.ts': 4, // meeting ×2, task ×2
-  'tasks/agenda-items.service.ts': 2, // create, update
   'service-groups/service-groups.service.ts': 1, // a new leader
   'responsibilities/responsibilities.service.ts': 1,
 };

@@ -20,7 +20,7 @@ describe('retention rules', () => {
     };
     expect(keep('assignments')).toEqual({ months: 12 });
     expect(keep('attendance')).toEqual({ months: 36 });
-    expect(keep('absences')).toEqual({ months: 1 });
+    expect(keep('absences')).toEqual({ months: 3 });
     expect(keep('deleted:service-reports')).toEqual({ days: 30 });
   });
 

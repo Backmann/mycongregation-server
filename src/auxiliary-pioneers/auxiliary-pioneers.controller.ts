@@ -180,4 +180,14 @@ export class AuxiliaryPioneersController {
   ) {
     return this.service.remove(congregationId, user, id);
   }
+
+  /** «Отменить» after a delete: the same period comes back. */
+  @Post(':id/restore')
+  restore(
+    @TenantId() congregationId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.restore(congregationId, user, id);
+  }
 }

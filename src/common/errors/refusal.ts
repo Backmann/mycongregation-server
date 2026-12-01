@@ -252,6 +252,20 @@ export const REFUSAL_CODES = [
   // ---- talks, local needs, the elders' agenda ----
   'TALK_SLOT_NOBODY',
   'TALK_WEEK_TAKEN',
+  // Put away by the application (a visit, a move), not deleted: no undo.
+  'TALK_NOT_RESTORABLE',
+  // «Отменить» after a delete (30 November 2026): what the application took
+  // away itself does not come back; a begun period only for those who may
+  // delete one.
+  'AUX_NOT_RESTORABLE',
+  'AUX_RESTORE_STARTED',
+  'AUX_PUBLISHER_GONE',
+  'FS_NOT_RESTORABLE',
+  'DUTY_NOT_RESTORABLE',
+  'DUTY_SLOT_TAKEN',
+  'DUTY_SHEET_CHANGED',
+  'DUTY_UNDO_EXPIRED',
+  'SCHOOL_ROLE_NOT_RESTORABLE',
   'TALK_SWAP_VISIT_WEEK',
   'TALK_MOVE_VISIT_WEEK',
   'TALKS_SET_ASIDE_FORBIDDEN',
@@ -417,6 +431,12 @@ export const REFUSAL_CODES = [
   // ---- the general cleaning is an event (25 November 2026) ----
   'CLEANING_GENERAL_IS_EVENT',
   'EVENT_GENERAL_CLEANING_ONLY',
+  // The service overseer and his assistant keep the campaign only (Memorial R-40).
+  'EVENT_CAMPAIGN_ONLY',
+  // Two narrow rights at once: the kinds he keeps, listed (`kinds`).
+  'EVENT_KINDS_ONLY',
+  // «15 часов подсобным» on a campaign: an elder's decision.
+  'EVENT_REDUCED_HOURS_ELDERS',
 ] as const;
 
 export type RefusalCode = (typeof REFUSAL_CODES)[number];

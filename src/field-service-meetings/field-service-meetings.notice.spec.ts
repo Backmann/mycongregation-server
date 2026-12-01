@@ -48,6 +48,7 @@ function build(rows: Row[] = []) {
       return r ? { ...r } : null;
     }),
     delete: jest.fn(async () => ({ affected: 1 })),
+    softDelete: jest.fn(async () => ({ affected: 1 })),
     update: jest.fn(async () => ({ affected: 1 })),
     createQueryBuilder: jest.fn(() => qb),
   };

@@ -70,6 +70,20 @@ else
   fail "offsite copy: no «offsite mycongregation: OK» in the log for ${MAX_AGE_HOURS}h"
 fi
 
+# 2b. Pruning the box (R-20, 29 November 2026): backup-db.sh says
+#    «offsite prune <project>: OK removed N» when old copies went, and
+#    «… LIST FAILED», «… LIST EMPTY», «… RM FAILED», «… PROOF FAILED» or
+#    «… LEFT n of m» when the box could not be read, held none of the
+#    project's copies, would not remove, could not be read back, or kept
+#    what it was told to remove. A box that
+#    is never pruned keeps deleted data beyond the 30 days promised.
+pruned=$(printf '%s\n' "$log" | grep -E '^offsite prune [a-z0-9]+: (LIST FAILED|LIST EMPTY|RM FAILED|PROOF FAILED|LEFT )' | sed 's/:.*//; s/^offsite prune //' | sort -u | tr '\n' ' ' || true)
+if [ -n "$pruned" ]; then
+  fail "offsite prune: did not go through (${pruned% }) in ${MAX_AGE_HOURS}h"
+else
+  ok "offsite prune: nothing failed in ${MAX_AGE_HOURS}h"
+fi
+
 # 3. Disk. The build cache filled it once (11 August) and nearly again (5 November).
 used=$(sh -c "$DF_CMD" </dev/null 2>/dev/null | awk 'NR == 2 { gsub("%", "", $5); print $5 }')
 if ! [[ "$used" =~ ^[0-9]+$ ]]; then

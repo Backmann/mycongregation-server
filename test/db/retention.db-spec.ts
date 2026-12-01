@@ -48,7 +48,7 @@ describe('retention preview (real database)', () => {
     // ago (past for the deleted-rows rule too).
     await h.sql(
       `INSERT INTO absences (congregation_id, publisher_id, start_date, end_date, deleted_at)
-       VALUES ($1, $2, current_date - 70, current_date - 61, NULL),
+       VALUES ($1, $2, current_date - 130, current_date - 100, NULL),
               ($1, $2, current_date - 5, current_date - 1, NULL),
               ($1, $2, current_date - 5, current_date - 1, now() - interval '40 days')`,
       [tenantId, pub],

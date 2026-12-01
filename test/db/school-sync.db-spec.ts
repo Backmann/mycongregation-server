@@ -11,10 +11,10 @@ describe('pioneer school absences follow the meetings (real database)', () => {
   let schoolId: string;
   let helperId: string;
   let publisherId: string;
-  // Monday 5 to Sunday 11 April 2027; our midweek meeting is on Wednesday.
-  const WED = '2027-04-07';
-  const TUE = '2027-04-06';
-  const SUN = '2027-04-11';
+  // Monday 5 to Sunday 11 April 2083; our midweek meeting is on Wednesday.
+  const WED = '2083-04-07';
+  const TUE = '2083-04-06';
+  const SUN = '2083-04-11';
 
   beforeAll(async () => {
     h = await startHarness();
@@ -42,8 +42,8 @@ describe('pioneer school absences follow the meetings (real database)', () => {
     helperId = helper.body.id;
     const school = await h.as('admin').post('/pioneer-school', {
       title: 'Школа',
-      startDate: '2027-04-05',
-      endDate: '2027-04-11',
+      startDate: '2083-04-05',
+      endDate: '2083-04-11',
     });
     expect([200, 201]).toContain(school.status);
     schoolId = school.body.id;
@@ -127,7 +127,7 @@ describe('pioneer school absences follow the meetings (real database)', () => {
     );
     const r = await h
       .as('admin')
-      .patch(`/absences/${a.id}`, { endDate: '2027-04-08' });
+      .patch(`/absences/${a.id}`, { endDate: '2083-04-08' });
     expect(r.status).toBe(400);
     expect(r.body.code).toBe('ABSENCE_FROM_SCHOOL');
   });

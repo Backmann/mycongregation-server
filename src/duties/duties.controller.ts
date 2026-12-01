@@ -199,6 +199,20 @@ export class DutiesController {
     return this.service.movePlace(congregationId, id, dto.direction);
   }
 
+  /** «Отменить» after the bin or «remove place»: the very rows come back. */
+  @Post(':id/restore')
+  @UseGuards(ResponsibilityGuard)
+  @RequireResponsibility(
+    ResponsibilityType.DUTIES_COORDINATOR,
+    ResponsibilityType.BODY_COORDINATOR,
+  )
+  restore(
+    @TenantId() congregationId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.restore(congregationId, id);
+  }
+
   /** Remove a place with everybody standing at it — the bin takes off one. */
   @Delete(':id/place')
   @HttpCode(HttpStatus.NO_CONTENT)

@@ -179,13 +179,13 @@ describe('the visit week from the last visit (real database)', () => {
     const gone = (
       await h.sql<{ id: string }>(
         `INSERT INTO special_events (congregation_id, title, type, date, end_date, deleted_at)
-         VALUES ($1, 'Визит', 'circuit_overseer_visit', '2027-01-05', '2027-01-10', now()) RETURNING id`,
+         VALUES ($1, 'Визит', 'circuit_overseer_visit', '2083-01-05', '2083-01-10', now()) RETURNING id`,
         [tenant],
       )
     )[0].id;
     await h.sql(
       `INSERT INTO co_visit_items (congregation_id, special_event_id, kind, item_date, start_time, sort_order)
-       VALUES ($1, $2, 'elders', '2027-01-06', '19:00', 0)`,
+       VALUES ($1, $2, 'elders', '2083-01-06', '19:00', 0)`,
       [tenant, gone],
     );
     const pre = await h

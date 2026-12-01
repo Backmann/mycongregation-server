@@ -738,4 +738,32 @@ export class VisitingSpeakersService {
     });
     await this.repo.softDelete(row.id);
   }
+
+  /**
+   * «Отменить» after a deletion (30 November 2026). The card only: what the
+   * journal and the programme hold of the brother was never taken away.
+   */
+  async restore(
+    tenantId: string,
+    id: string,
+    user: AuthenticatedUser,
+  ): Promise<VisitingSpeaker> {
+    await this.assertCanWrite(user);
+    const row = await this.repo.findOne({
+      where: { id, congregationId: tenantId },
+      withDeleted: true,
+    });
+    if (!row) throw new NotFoundException('Visiting speaker not found');
+    if (row.deletedAt) {
+      await this.repo.restore({ id, congregationId: tenantId });
+      await this.auditLog.logEvent({
+        tenantId,
+        entityType: 'visiting_speaker',
+        entityId: row.id,
+        action: 'RESTORE',
+        detail: { firstName: row.firstName, lastName: row.lastName },
+      });
+    }
+    return this.findOne(tenantId, id);
+  }
 }

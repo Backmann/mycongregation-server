@@ -74,6 +74,9 @@ describe('PioneerSchoolService', () => {
       meetingAttendance,
       meetingDuties,
       audit,
+      // The school of these specs is still to come (its days are in the week
+      // of 23 November 2026): a past day is left alone.
+      { todayFor: async () => '2026-11-20' } as never,
     );
   };
 
@@ -287,6 +290,45 @@ describe('PioneerSchoolService', () => {
           pioneerSchoolDutyId: 'r1',
         }),
       );
+    });
+
+    it('leaves a day already gone alone: neither writes nor takes back (R-20)', async () => {
+      // Opening a past school wrote its absences again, and the retention
+      // rule erased them again the next night.
+      withDuty('h1');
+      helpers.find = jest.fn(async () => [
+        { id: 'h1', publisherId: 'pub-1', congregationId: 'cong-1' },
+      ]);
+      meetingAttendance.pendingForWeek = jest.fn(async () => [
+        { date: '2026-11-25', eventType: EventType.MIDWEEK },
+      ]);
+      // An absence a past day had, now not wanted by the rule: it stays.
+      absences.find = jest.fn(async () => [
+        {
+          id: 'old',
+          publisherId: 'pub-other',
+          startDate: '2026-11-25',
+          pioneerSchoolDutyId: 'r1',
+        },
+      ]);
+      service = new PioneerSchoolService(
+        schools,
+        days,
+        duties,
+        helpers,
+        absences,
+        meetingAttendance,
+        meetingDuties,
+        audit,
+        { todayFor: async () => '2026-11-26' } as never,
+      );
+
+      await assignAv();
+
+      expect(absences.save).not.toHaveBeenCalledWith(
+        expect.objectContaining({ pioneerSchoolDutyId: 'r1' }),
+      );
+      expect(absences.delete).not.toHaveBeenCalled();
     });
 
     it('says nothing when that week holds no midweek meeting', async () => {

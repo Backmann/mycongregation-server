@@ -40,8 +40,8 @@ describe('pioneer school absences (real database)', () => {
     // A week in the future: Monday to Saturday, Wednesday is a meeting night.
     const school = await h.as('admin').post('/pioneer-school', {
       title: 'Школа',
-      startDate: '2027-03-01',
-      endDate: '2027-03-06',
+      startDate: '2083-03-01',
+      endDate: '2083-03-06',
     });
     expect([200, 201]).toContain(school.status);
     schoolId = school.body.id;
@@ -54,7 +54,7 @@ describe('pioneer school absences (real database)', () => {
     return h.sql(
       `SELECT d.id FROM pioneer_school_duties d
          JOIN pioneer_school_days y ON y.id = d.day_id
-        WHERE y.school_id = $1 AND y.date = '2027-03-03'
+        WHERE y.school_id = $1 AND y.date = '2083-03-03'
         ORDER BY d.duty_type, d.slot_index`,
       [schoolId],
     );

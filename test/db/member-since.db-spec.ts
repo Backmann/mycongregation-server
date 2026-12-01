@@ -42,10 +42,16 @@ describe('«в нашем собрании с» (real database)', () => {
   });
 
   it('a month given is kept as its first day; counting starts there', async () => {
-    const r = await make({ memberSince: '2026-09-17' });
+    // Two months back, counted from today: a fixed September 2026 would
+    // have read «inactive» from spring 2027 on (faked-date run, 30.11.2026).
+    const d = new Date();
+    d.setUTCDate(1);
+    d.setUTCMonth(d.getUTCMonth() - 2);
+    const month = d.toISOString().slice(0, 7);
+    const r = await make({ memberSince: `${month}-17` });
     expect(r.status).toBe(201);
     const got = await row(r.body.id);
-    expect(got.member_since).toBe('2026-09-01');
+    expect(got.member_since).toBe(`${month}-01`);
     expect(got.status).not.toBe('inactive');
   });
 
