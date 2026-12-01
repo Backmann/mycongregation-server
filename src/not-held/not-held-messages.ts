@@ -20,6 +20,9 @@ export interface Message {
 
 type Strings = {
   title: string;
+  titleMany: string;
+  backTitle: string;
+  back: string;
   meeting: Record<MeetingKind, string>;
   on: (day: string) => string;
   notHeld: string;
@@ -30,6 +33,9 @@ type Strings = {
 const STR: Record<SupportedLanguage, Strings> = {
   ru: {
     title: 'Ваше назначение снято',
+    titleMany: 'Ваши назначения сняты',
+    backTitle: 'Назначение снова в программе',
+    back: 'снятие отменено — ваше назначение снова в программе.',
     meeting: { midweek: 'Будняя встреча', weekend: 'Выходная встреча' },
     on: (d) => ` (${d})`,
     notHeld: 'не проводится',
@@ -42,6 +48,9 @@ const STR: Record<SupportedLanguage, Strings> = {
   },
   en: {
     title: 'Your assignment is off',
+    titleMany: 'Your assignments are off',
+    backTitle: 'Assignment back in the programme',
+    back: 'taking it off was undone — your assignment is back in the programme.',
     meeting: { midweek: 'The midweek meeting', weekend: 'The weekend meeting' },
     on: (d) => ` on ${d}`,
     notHeld: 'is not held',
@@ -54,9 +63,12 @@ const STR: Record<SupportedLanguage, Strings> = {
   },
   de: {
     title: 'Ihre Aufgabe entfällt',
+    titleMany: 'Ihre Aufgaben entfallen',
+    backTitle: 'Aufgabe wieder im Programm',
+    back: 'das Streichen wurde rückgängig gemacht — Ihre Aufgabe steht wieder im Programm.',
     meeting: {
       midweek: 'Die Zusammenkunft unter der Woche',
-      weekend: 'Die Zusammenkunft am Wochenende',
+      weekend: 'Die Wochenendzusammenkunft',
     },
     on: (d) => ` am ${d}`,
     notHeld: 'findet nicht statt',
@@ -82,9 +94,22 @@ export function notHeldMessage(
   const day = input.date ? s.on(dayOf(input.date, lang)) : '';
   const what = input.items.join(', ');
   return {
-    title: s.title,
+    title: input.items.length > 1 ? s.titleMany : s.title,
     body: `${s.meeting[input.kind]}${day} ${s.notHeld} — ${s.reason[input.reason]}.${
       what ? ` ${s.off(what)}` : ''
     }`,
+  };
+}
+
+/** «Вернуть» after it: the same meeting, and that it is his again. */
+export function givenBackMessage(
+  input: { kind: MeetingKind; date: string | null },
+  lang: SupportedLanguage,
+): Message {
+  const s = STR[lang];
+  const day = input.date ? s.on(dayOf(input.date, lang)) : '';
+  return {
+    title: s.backTitle,
+    body: `${s.meeting[input.kind]}${day}: ${s.back}`,
   };
 }

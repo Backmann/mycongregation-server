@@ -382,7 +382,7 @@ describe('assignments on meetings that are not held (real database)', () => {
     const told = await toldOff(annaUser);
     expect(told).toHaveLength(1);
     expect(told[0].key).toBe(`not-held:${r.body.clearanceId}:${annaUser}`);
-    expect(told[0].title).toBe('Ваше назначение снято');
+    expect(told[0].title).toBe('Ваши назначения сняты');
     expect(told[0].body).toContain('Выходная встреча');
     expect(told[0].body).toContain('не проводится — на этой неделе конгресс');
     expect(told[0].body).toContain('Снято:');
@@ -422,6 +422,50 @@ describe('assignments on meetings that are not held (real database)', () => {
       ]);
       await dropToldOff();
     }
+  });
+
+  it('«Вернуть» before it reached a phone: the notice is withdrawn and nothing else is said', async () => {
+    await dropToldOff();
+    await congress();
+    await duty(CONGRESS, 'weekend', 'attendant', anna);
+    const r = await clear('admin', CONGRESS, 'weekend');
+    expect(r.status).toBe(200);
+    expect(await toldOff(annaUser)).toHaveLength(1);
+    const back = await h
+      .as('admin')
+      .post(`/not-held/restore/${r.body.clearanceId}`);
+    expect(back.status).toBeLessThan(300);
+    expect(await toldOff(annaUser)).toEqual([]);
+    const said = await h.sql(
+      `SELECT 1 FROM notification_outbox WHERE user_id = $1 AND dedupe_key LIKE 'not-held-back:%'`,
+      [annaUser],
+    );
+    expect(said).toEqual([]);
+  });
+
+  it('«Вернуть» after he read it: he hears it is his again, once', async () => {
+    await dropToldOff();
+    await congress();
+    await duty(CONGRESS, 'weekend', 'attendant', anna);
+    const r = await clear('admin', CONGRESS, 'weekend');
+    await h.sql(
+      `UPDATE notification_outbox SET status = 'sent', sent_at = now() WHERE dedupe_key LIKE 'not-held:%'`,
+    );
+    const back = await h
+      .as('admin')
+      .post(`/not-held/restore/${r.body.clearanceId}`);
+    expect(back.status).toBeLessThan(300);
+    const said = await h.sql<{ title: string; body: string }>(
+      `SELECT title, body FROM notification_outbox WHERE user_id = $1 AND dedupe_key = $2`,
+      [annaUser, `not-held-back:${r.body.clearanceId}:${annaUser}`],
+    );
+    expect(said).toHaveLength(1);
+    expect(said[0].title).toBe('Назначение снова в программе');
+    expect(said[0].body).toContain('Выходная встреча');
+    await h.sql(
+      `DELETE FROM notification_outbox WHERE dedupe_key LIKE 'not-held-back:%'`,
+    );
+    await dropToldOff();
   });
 
   it('only what this press takes off: duties alone name no part', async () => {

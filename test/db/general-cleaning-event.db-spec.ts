@@ -192,6 +192,20 @@ describe('the general cleaning as an event (real database)', () => {
     await h.as('admin').delete(`/special-events/${made.body.id}`);
   });
 
+  it('an old row stored as the word «other» is still edited when past (its own form sends the word back)', async () => {
+    const [{ id }] = await h.sql<{ id: string }>(
+      `INSERT INTO special_events (congregation_id, title, type, date)
+       VALUES ($1, 'Событие', 'other', '2025-03-01') RETURNING id`,
+      [tenant],
+    );
+    const r = await h
+      .as('admin')
+      .patch(`/special-events/${id}`, { type: 'other', note: 'Поправка' });
+    expect(r.status).toBe(200);
+    expect(r.body.type).toBeNull();
+    await h.sql(`DELETE FROM special_events WHERE id = $1`, [id]);
+  });
+
   it('a general cleaning never calls off or changes a meeting', async () => {
     const r = await h.as(login('cleaner')).post('/special-events', {
       ...event('general_cleaning', '2033-05-14'),

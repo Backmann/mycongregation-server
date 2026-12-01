@@ -48,8 +48,7 @@ import { ProgrammeFreezeService } from '../assignments/programme-freeze.service'
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { LocalNeedsService } from '../local-needs/local-needs.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { MeetingMoveNotificationsService } from '../meeting-moves/meeting-move-notifications.service';
-import { notHeldMessage } from './not-held-messages';
+import { givenBackMessage, notHeldMessage } from './not-held-messages';
 import { TalkExchangeService } from '../talk-exchange/talk-exchange.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 
@@ -65,6 +64,9 @@ export type NotHeldReason = 'congress' | 'memorial' | 'replaced';
  * held: an assignment notice (category «assignments»), as «у вас часть» is.
  */
 export const NOT_HELD_TOLD_KIND = 'schedule';
+
+/** One thing a person had at the meeting, as the digest words it. */
+type TakenOffItem = Parameters<typeof labelOf>[0];
 
 export interface NotHeldPart {
   id: string;
@@ -174,9 +176,10 @@ const WORDS: Record<
  * clean, a guest speaker booked for that Sunday is never told, and the
  * screen that keeps the week hides the meeting, so they could not even be
  * seen. This service finds them by the week rules (the same ones the
- * reminders, «Мои назначения» and the calendar use), takes them off quietly,
+ * reminders, «Мои назначения» and the calendar use), takes them off,
  * gives them back if the event moves, and tells the person who keeps the
- * programme once.
+ * programme once. Each person whose part or duty goes is told it in one
+ * notice of his own (1 December 2026, events review).
  */
 @Injectable()
 export class NotHeldService {
@@ -211,7 +214,6 @@ export class NotHeldService {
     private readonly localNeeds: LocalNeedsService,
     private readonly audit: AuditLogService,
     private readonly notifications: NotificationsService,
-    private readonly assigned: MeetingMoveNotificationsService,
   ) {}
 
   // ── Rights ────────────────────────────────────────────────────────────
@@ -481,9 +483,9 @@ export class NotHeldService {
    * Takes off what stands on one meeting that is not held: its parts become
    * «cancelled» (the programme's own state for a part not given — it tells
    * the talk coordinator about a guest and comes back with the meeting), its
-   * duties are removed and kept in the clearance. Quietly: the marks of what
-   * people were told are dropped with them, so no evening note says «отменено»
-   * about a meeting they already know is not held.
+   * duties are removed and kept in the clearance. The marks of what people
+   * were told are dropped with them, so no evening note says «отменено» as
+   * well: each person hears it once, from tellTakenOff.
    */
   async clear(
     congregationId: string,
@@ -530,26 +532,17 @@ export class NotHeldService {
         refusal('NOT_HELD_PAST', 'This meeting is already past'),
       );
 
-    // Who had what there, read before it goes: published parts (a draft was
-    // never told to anybody) and duties — only what this press takes off.
-    const toTell = (
-      await this.assigned.assignedAt(congregationId, week, kind, false)
-    )
-      .map((p) => ({
-        ...p,
-        items: p.items.filter((i) =>
-          i.type === 'duty' ? input.duties : input.parts,
-        ),
-      }))
-      .filter((p) => p.userId && p.items.length > 0);
-
     // One transaction, the rows locked: two people pressing at once, or one
     // pressing twice, take off once — the second finds nothing left and is
     // told so, instead of a record «0 taken off» that would offer «Вернуть 0».
     // A failure half way leaves nothing half done.
-    const { row, cleared, keptDuties, talk, partIds } =
+    const { row, cleared, keptDuties, talk, partIds, told } =
       await this.clearances.manager.transaction(async (em) => {
         const cleared: ClearedPart[] = [];
+        // Who loses what — from the very rows taken off, locked: a published
+        // part (a draft was never told to anybody), its assistant too, and a
+        // duty that names somebody (1 December 2026, events review).
+        const told: { publisherId: string; item: TakenOffItem }[] = [];
         let talk = false;
         let partIds: string[] = [];
         if (input.parts) {
@@ -569,6 +562,23 @@ export class NotHeldService {
           for (const a of rows) {
             cleared.push({ id: a.id, status: a.status });
             if (a.partKey === PUBLIC_TALK) talk = true;
+            if (a.status !== AssignmentStatus.PUBLISHED) continue;
+            const base = {
+              type: 'part' as const,
+              labelKey: a.partKey,
+              labelTitle: a.partTitle,
+              slot: null,
+            };
+            if (a.publisherId)
+              told.push({
+                publisherId: a.publisherId,
+                item: { ...base, assistant: false },
+              });
+            if (a.assistantPublisherId)
+              told.push({
+                publisherId: a.assistantPublisherId,
+                item: { ...base, assistant: true },
+              });
           }
           partIds = rows.map((a) => a.id);
           if (rows.length) {
@@ -596,7 +606,24 @@ export class NotHeldService {
             },
             lock: { mode: 'pessimistic_write' },
           });
+          const mics = rows.filter(
+            (d) => String(d.dutyType) === 'microphone',
+          ).length;
           for (const d of rows) {
+            if (d.publisherId) {
+              const type = String(d.dutyType);
+              told.push({
+                publisherId: d.publisherId,
+                item: {
+                  type: 'duty',
+                  labelKey: type,
+                  labelTitle: d.customLabel,
+                  assistant: false,
+                  slot:
+                    type === 'microphone' && mics > 1 ? d.slotIndex + 1 : null,
+                },
+              });
+            }
             keptDuties.push({
               dutyType: String(d.dutyType),
               slotIndex: d.slotIndex,
@@ -637,7 +664,7 @@ export class NotHeldService {
           weekStartDate: week,
           eventType: kind,
         });
-        return { row, cleared, keptDuties, talk, partIds };
+        return { row, cleared, keptDuties, talk, partIds, told };
       });
     // After the commit: what other sections keep of their own.
     for (const id of partIds) {
@@ -655,7 +682,7 @@ export class NotHeldService {
       kind,
       rules,
       reason,
-      toTell,
+      told,
     );
     await this.audit.logFact({
       tenantId: congregationId,
@@ -692,38 +719,102 @@ export class NotHeldService {
     kind: MeetingKind,
     rules: WeekRules,
     reason: NotHeldReason,
-    people: { userId: string | null; items: Parameters<typeof labelOf>[0][] }[],
+    told: { publisherId: string; item: TakenOffItem }[],
   ): Promise<void> {
-    const date = rules.dateOf(kind);
-    for (const p of people) {
-      if (!p.userId) continue;
-      try {
+    try {
+      if (told.length === 0) return;
+      const cards = await this.publishers.find({
+        where: {
+          congregationId,
+          id: In([...new Set(told.map((t) => t.publisherId))]),
+        },
+        select: { id: true, userId: true },
+      });
+      const userOf = new Map(cards.map((c) => [c.id, c.userId]));
+      const byUser = new Map<string, TakenOffItem[]>();
+      for (const t of told) {
+        const userId = userOf.get(t.publisherId);
+        if (!userId) continue;
+        byUser.set(userId, [...(byUser.get(userId) ?? []), t.item]);
+      }
+      const date = rules.dateOf(kind);
+      for (const [userId, items] of byUser) {
         await this.notifications.notify({
           tenantId: congregationId,
-          userIds: [p.userId],
+          userIds: [userId],
           text: (lang) =>
             notHeldMessage(
               {
                 kind,
                 date,
                 reason,
-                items: p.items.map((i) => labelOf(i, lang)),
+                items: items.map((i) => labelOf(i, lang)),
               },
               lang,
             ),
           kind: NOT_HELD_TOLD_KIND,
-          key: `not-held:${clearanceId}:${p.userId}`,
+          key: `not-held:${clearanceId}:${userId}`,
           data: {
             type: 'schedule_changed',
             eventType: kind,
             weekStartDate: week,
           },
         });
-      } catch (err) {
-        this.logger.warn(
-          `not held ${week} ${kind}: not told: ${(err as Error).message}`,
-        );
       }
+    } catch (err) {
+      this.logger.warn(
+        `not held ${week} ${kind}: not told: ${(err as Error).message}`,
+      );
+    }
+  }
+
+  /**
+   * «Вернуть» after a clearance (1 December 2026, events review): a notice
+   * of what was taken off that never reached a phone (waiting for the
+   * morning, no device, failed) is withdrawn, and whoever did get it hears
+   * that it is back — the duties come back with no notice of their own, and an undo
+   * while the meeting is still off has none at all. Never throws.
+   */
+  private async tellGivenBack(
+    congregationId: string,
+    clearanceId: string,
+    week: string,
+    kind: MeetingKind,
+    rules: WeekRules,
+  ): Promise<void> {
+    try {
+      const em = this.clearances.manager;
+      const prefix = `not-held:${clearanceId}:`;
+      await em.query(
+        `DELETE FROM notification_outbox
+          WHERE congregation_id = $1 AND dedupe_key LIKE $2 AND status <> 'sent'`,
+        [congregationId, `${prefix}%`],
+      );
+      const read: { user_id: string }[] = await em.query(
+        `SELECT DISTINCT user_id FROM notification_outbox
+          WHERE congregation_id = $1 AND dedupe_key LIKE $2 AND status = 'sent'`,
+        [congregationId, `${prefix}%`],
+      );
+      if (read.length === 0) return;
+      const date = rules.dateOf(kind);
+      for (const { user_id: userId } of read) {
+        await this.notifications.notify({
+          tenantId: congregationId,
+          userIds: [userId],
+          text: (lang) => givenBackMessage({ kind, date }, lang),
+          kind: NOT_HELD_TOLD_KIND,
+          key: `not-held-back:${clearanceId}:${userId}`,
+          data: {
+            type: 'schedule_changed',
+            eventType: kind,
+            weekStartDate: week,
+          },
+        });
+      }
+    } catch (err) {
+      this.logger.warn(
+        `not held ${week} ${kind}: given back, not told: ${(err as Error).message}`,
+      );
     }
   }
 
@@ -794,7 +885,15 @@ export class NotHeldService {
       .execute();
     if (!claim.affected) throw already();
     try {
-      return await this.giveBack(congregationId, user, row, heldAgain, lang);
+      const done = await this.giveBack(
+        congregationId,
+        user,
+        row,
+        heldAgain,
+        lang,
+      );
+      await this.tellGivenBack(congregationId, row.id, week, kind, rules);
+      return done;
     } catch (e) {
       // Nothing is lost: the record can be given back again.
       await this.clearances.update(

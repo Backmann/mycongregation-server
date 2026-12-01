@@ -667,6 +667,10 @@ export class SpecialEventsService {
     if (event.deletedAt) {
       throw new NotFoundException('Special event not found');
     }
+    // A row stored as the word before this: read as what it means, so its
+    // own form sent back unchanged is not a change of kind (a past event
+    // would refuse it, EVENT_PAST_LOCKED).
+    oneOther(event);
     if (user) {
       await this.assertKeeps(
         user,

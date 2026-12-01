@@ -1,4 +1,4 @@
-import { notHeldMessage } from './not-held-messages';
+import { givenBackMessage, notHeldMessage } from './not-held-messages';
 
 describe('the notice to whoever lost a part to a meeting not held', () => {
   const input = {
@@ -11,7 +11,7 @@ describe('the notice to whoever lost a part to a meeting not held', () => {
   it('says the meeting, its day, why, and what was his — in each language', () => {
     expect(notHeldMessage(input, 'de')).toEqual({
       title: 'Ihre Aufgabe entfällt',
-      body: 'Die Zusammenkunft am Wochenende am Sonntag, 28. März findet nicht statt — in dieser Woche ist ein Kongress. Entfällt: Ordner im Saal.',
+      body: 'Die Wochenendzusammenkunft am Sonntag, 28. März findet nicht statt — in dieser Woche ist ein Kongress. Entfällt: Ordner im Saal.',
     });
     expect(
       notHeldMessage({ ...input, items: ['Hall attendant'] }, 'en').body,
@@ -41,5 +41,20 @@ describe('the notice to whoever lost a part to a meeting not held', () => {
         'ru',
       ).body,
     ).toBe('Выходная встреча не проводится — её заменяет особое событие.');
+  });
+
+  it('several items: the title says so; «Вернуть»: the same meeting, back', () => {
+    expect(notHeldMessage({ ...input, items: ['A', 'B'] }, 'ru').title).toBe(
+      'Ваши назначения сняты',
+    );
+    expect(
+      givenBackMessage({ kind: 'midweek', date: '2027-03-24' }, 'ru'),
+    ).toEqual({
+      title: 'Назначение снова в программе',
+      body: 'Будняя встреча (среда, 24 марта): снятие отменено — ваше назначение снова в программе.',
+    });
+    expect(givenBackMessage({ kind: 'weekend', date: null }, 'de').body).toBe(
+      'Die Wochenendzusammenkunft: das Streichen wurde rückgängig gemacht — Ihre Aufgabe steht wieder im Programm.',
+    );
   });
 });
