@@ -94,7 +94,7 @@ describe('our speakers: the repertoire the coordinator keeps (real database)', (
     expect(after).toEqual(before);
   });
 
-  it('an empty list empties it; numbers outside the catalogue range are refused', async () => {
+  it('an empty list empties it; numbers outside the catalogue range (1..999) are refused', async () => {
     expect(
       (
         await h
@@ -103,12 +103,40 @@ describe('our speakers: the repertoire the coordinator keeps (real database)', (
       ).status,
     ).toBe(200);
     expect(await stored()).toEqual([]);
-    for (const bad of [[0], [301], [1.5], ['12']]) {
+    for (const bad of [[0], [1000], [1.5], ['12']]) {
       const r = await h
         .as('admin')
         .put(`/our-speakers/${brother}/talks`, { talkNumbers: bad });
       expect(r.status).toBe(400);
     }
+  });
+
+  it('a talk numbered above 300 is kept, as the catalogue allows up to 999', async () => {
+    const r = await h
+      .as('admin')
+      .put(`/our-speakers/${brother}/talks`, { talkNumbers: [12, 512] });
+    expect(r.status).toBe(200);
+    expect(await stored()).toEqual([12, 512]);
+  });
+
+  it('a save from a list that changed meanwhile is refused, not laid over it', async () => {
+    await h
+      .as('admin')
+      .put(`/our-speakers/${brother}/talks`, { talkNumbers: [12, 48] });
+    // Another phone removed №48 a moment ago.
+    await h.as('talks.coordinator').put(`/our-speakers/${brother}/talks`, {
+      talkNumbers: [12],
+      previous: [48, 12],
+    });
+    expect(await stored()).toEqual([12]);
+    // This phone still started from [12, 48] and adds №103.
+    const late = await h.as('admin').put(`/our-speakers/${brother}/talks`, {
+      talkNumbers: [12, 48, 103],
+      previous: [12, 48],
+    });
+    expect(late.status).toBe(409);
+    expect(late.body.code).toBe('REPERTOIRE_CHANGED');
+    expect(await stored()).toEqual([12]);
   });
 
   it('nobody else keeps it: an elder without the responsibility, a publisher', async () => {

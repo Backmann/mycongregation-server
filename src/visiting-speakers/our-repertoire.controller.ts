@@ -22,6 +22,12 @@ export class OurRepertoireController {
     @Body() dto: SetOurRepertoireDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.service.set(tenantId, publisherId, dto.talkNumbers, user);
+    return this.service.set(
+      tenantId,
+      publisherId,
+      dto.talkNumbers,
+      user,
+      dto.previous,
+    );
   }
 }

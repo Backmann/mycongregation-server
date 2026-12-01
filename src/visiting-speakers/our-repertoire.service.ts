@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -43,6 +44,7 @@ export class OurRepertoireService {
     publisherId: string,
     talkNumbers: number[],
     user: AuthenticatedUser,
+    previous?: number[],
   ): Promise<{ publisherId: string; talkNumbers: number[] }> {
     await this.assertKeeps(user);
     const card = await this.publishers.findOne({
@@ -52,6 +54,17 @@ export class OurRepertoireService {
     // One list, in order, each talk once — however the numbers came.
     const next = [...new Set(talkNumbers)].sort((a, b) => a - b);
     const before = [...(card.publicTalkNumbers ?? [])].sort((a, b) => a - b);
+    const sorted = (xs: number[]) =>
+      [...new Set(xs)].sort((a, b) => a - b).join(',');
+    if (previous && sorted(previous) !== before.join(',')) {
+      throw new ConflictException(
+        refusal(
+          'REPERTOIRE_CHANGED',
+          'The repertoire was changed meanwhile; look at it again',
+          { talkNumbers: before },
+        ),
+      );
+    }
     if (before.join(',') !== next.join(',')) {
       await this.publishers.update(
         { id: card.id, congregationId: tenantId },
