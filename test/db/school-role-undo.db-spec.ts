@@ -116,6 +116,92 @@ describe('a pioneer school role taken back (real database)', () => {
     expect(await role(id)).toHaveLength(1);
   });
 
+  it('a tap that stopped halfway is finished by the next: absence and entry', async () => {
+    const id = await add('Микрофон класса', helperId);
+    const [row] = await h.sql<{ day: string; slot: number }>(
+      `SELECT day_id AS day, slot_index AS slot FROM pioneer_school_duties WHERE id = $1`,
+      [id],
+    );
+    await h.as('admin').delete(`/pioneer-school/${schoolId}/duties/${id}`);
+    // The row is back but its absence and «RESTORE» never came.
+    await h.sql(
+      `INSERT INTO pioneer_school_duties
+         (id, congregation_id, day_id, duty_type, slot_index, custom_label, helper_id)
+       SELECT $1, congregation_id, id, 'custom', $3, 'Микрофон класса', $4
+         FROM pioneer_school_days WHERE id = $2`,
+      [id, row.day, row.slot, helperId],
+    );
+    // Its own: the first role of the day carries his one absence (sync rule),
+    // so the first test's role is taken off for this one.
+    await h.sql(`DELETE FROM pioneer_school_duties WHERE custom_label = 'Чай'`);
+    expect(await awayOn()).toEqual([]);
+    const back = await h
+      .as('admin')
+      .post(`/pioneer-school/${schoolId}/duties/${id}/restore`);
+    expect(back.status).toBeLessThan(300);
+    expect(await awayOn()).toEqual([WED]);
+    const journal = await h.sql<{ action: string }>(
+      `SELECT action FROM audit_logs WHERE entity_type = 'pioneer_school_duty'
+          AND entity_id = $1 ORDER BY created_at`,
+      [id],
+    );
+    expect(journal.map((j) => j.action)).toEqual(['DELETE', 'RESTORE']);
+    await h.as('admin').delete(`/pioneer-school/${schoolId}/duties/${id}`);
+  });
+
+  it('back and changed since: a late second tap is no refusal', async () => {
+    const id = await add('Табличка');
+    await h.as('admin').delete(`/pioneer-school/${schoolId}/duties/${id}`);
+    await h
+      .as('admin')
+      .post(`/pioneer-school/${schoolId}/duties/${id}/restore`);
+    await h
+      .as('admin')
+      .patch(`/pioneer-school/${schoolId}/duties/${id}`, { helperId });
+    const again = await h
+      .as('admin')
+      .post(`/pioneer-school/${schoolId}/duties/${id}/restore`);
+    expect(again.status).toBeLessThan(300);
+    expect((await role(id))[0].helper).toBe(helperId);
+    await h.as('admin').delete(`/pioneer-school/${schoolId}/duties/${id}`);
+  });
+
+  it('not through another school: the role belongs to its own', async () => {
+    const id = await add('Вход');
+    const otherSchool = (
+      await h.as('admin').post('/pioneer-school', {
+        title: 'Другая',
+        startDate: '2084-04-03',
+        endDate: '2084-04-09',
+      })
+    ).body.id as string;
+    const r = await h
+      .as('admin')
+      .post(`/pioneer-school/${otherSchool}/duties/${id}/restore`);
+    expect(r.status).toBe(404);
+    await h.as('admin').delete(`/pioneer-school/${schoolId}/duties/${id}`);
+  });
+
+  it('a helper whose card went inactive does not keep the role from coming back', async () => {
+    const id = await add('Стулья', helperId);
+    await h.as('admin').delete(`/pioneer-school/${schoolId}/duties/${id}`);
+    await h.sql(`UPDATE publishers SET status = 'inactive' WHERE id = $1`, [
+      publisherId,
+    ]);
+    try {
+      const back = await h
+        .as('admin')
+        .post(`/pioneer-school/${schoolId}/duties/${id}/restore`);
+      expect(back.status).toBeLessThan(300);
+      expect((await role(id))[0].helper).toBe(helperId);
+    } finally {
+      await h.sql(`UPDATE publishers SET status = NULL WHERE id = $1`, [
+        publisherId,
+      ]);
+      await h.as('admin').delete(`/pioneer-school/${schoolId}/duties/${id}`);
+    }
+  });
+
   it('its number given to a new role since: back under the next one', async () => {
     const id = await add('Касса');
     const slot = (await role(id))[0].slot;

@@ -855,7 +855,6 @@ export class PioneerSchoolService {
       );
     }
     const day = await this.daysRepo.findOne({ where: { id: duty.dayId } });
-    await this.dutiesRepo.delete(duty.id);
     // It went without a word until 1 December 2026 — the one removal in the
     // application that left no trace. Now journalled, with the role whole as
     // the entry's «before» (encrypted, never drawn as a line; let go after a
@@ -879,6 +878,11 @@ export class PioneerSchoolService {
         },
       },
     });
+    // The entry first: a removal that failed after it leaves an entry for a
+    // role still there, which a restore simply completes; the other order
+    // could lose the role with nothing to bring it back from (review,
+    // 1 December 2026).
+    await this.dutiesRepo.delete(duty.id);
     // Its absence went with it (the database cascades); the rest stand.
   }
 
@@ -923,7 +927,19 @@ export class PioneerSchoolService {
     const already = await this.dutiesRepo.findOne({
       where: { id: dutyId, congregationId: tenantId },
     });
-    if (already && last?.action === 'RESTORE') return already;
+    if (already) {
+      const ofThisSchool = await this.daysRepo.findOne({
+        where: { id: already.dayId, schoolId },
+      });
+      if (!ofThisSchool) throw new NotFoundException('Duty not found');
+      // Back already. Put back by a tap whose absence or journal step failed
+      // (the last entry still the removal): finish those now, so the second
+      // tap completes the first instead of returning a half-done role.
+      if (last?.action === 'DELETE') {
+        await this.finishRestore(tenantId, schoolId, ofThisSchool, already);
+      }
+      return already;
+    }
     if (
       !role ||
       last?.action !== 'DELETE' ||
@@ -962,46 +978,73 @@ export class PioneerSchoolService {
       (!found.deletedAt || day.date.slice(0, 10) < (await this.today(tenantId)))
         ? found
         : null;
-    if (helper && !helper.deletedAt && helper.publisherId) {
-      await assertAssignable(this.helpersRepo.manager, tenantId, [
-        helper.publisherId,
-      ]);
-    }
-    const custom = await this.dutiesRepo.find({
-      where: { dayId: day.id, dutyType: DutyType.CUSTOM },
-    });
-    const slotIndex = custom.some((r) => r.slotIndex === role.slotIndex)
-      ? Math.max(...custom.map((r) => r.slotIndex)) + 1
-      : role.slotIndex;
-    let saved: PioneerSchoolDuty;
-    try {
-      await this.dutiesRepo.insert({
-        id: role.id,
-        congregationId: tenantId,
-        dayId: day.id,
-        dutyType: DutyType.CUSTOM,
-        slotIndex,
-        customLabel: role.customLabel,
-        helperId: helper ? helper.id : null,
+    // No «may he be assigned» test: it is the same person on the same role,
+    // as an unchanged helper on assignDuty — and a card gone inactive since
+    // must not keep the role itself from coming back (review, 1 December).
+    // Two tries: a new role added to the same day at the same moment can take
+    // the number this one picked; the second try picks again after it.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const custom = await this.dutiesRepo.find({
+        where: { dayId: day.id, dutyType: DutyType.CUSTOM },
       });
-      saved = (await this.dutiesRepo.findOne({ where: { id: role.id } }))!;
-    } catch (e) {
-      // Two taps at once: the other one put it back.
-      if ((e as { code?: string }).code !== '23505') throw e;
-      const back = await this.dutiesRepo.findOne({ where: { id: role.id } });
-      if (!back) throw e;
-      return back;
+      const slotIndex = custom.some((r) => r.slotIndex === role.slotIndex)
+        ? Math.max(...custom.map((r) => r.slotIndex)) + 1
+        : role.slotIndex;
+      try {
+        await this.dutiesRepo.insert({
+          id: role.id,
+          congregationId: tenantId,
+          dayId: day.id,
+          dutyType: DutyType.CUSTOM,
+          slotIndex,
+          customLabel: role.customLabel,
+          helperId: helper ? helper.id : null,
+        });
+      } catch (e) {
+        if ((e as { code?: string }).code !== '23505') throw e;
+        // Two taps at once: the other one put it back and finishes it.
+        const back = await this.dutiesRepo.findOne({ where: { id: role.id } });
+        if (back) return back;
+        continue;
+      }
+      const saved = (await this.dutiesRepo.findOne({
+        where: { id: role.id },
+      }))!;
+      await this.finishRestore(tenantId, schoolId, day, saved);
+      return saved;
     }
+    throw new ConflictException(
+      refusal(
+        'SCHOOL_ROLE_NOT_RESTORABLE',
+        'This role can no longer be brought back; add it again.',
+      ),
+    );
+  }
+
+  /** His absence at our meetings again, and the entry saying it came back. */
+  private async finishRestore(
+    tenantId: string,
+    schoolId: string,
+    day: PioneerSchoolDay,
+    role: PioneerSchoolDuty,
+  ): Promise<void> {
     await this.syncAbsencesForSchool(tenantId, schoolId);
     await this.auditLog.logEvent({
       tenantId,
       entityType: 'pioneer_school_duty',
       entityId: role.id,
       action: 'RESTORE',
-      detail: { date: day.date.slice(0, 10), label: role.customLabel },
-      kept: { role },
+      detail: { date: day.date.slice(0, 10), label: role.customLabel ?? null },
+      kept: {
+        role: {
+          id: role.id,
+          dayId: role.dayId,
+          slotIndex: role.slotIndex,
+          customLabel: role.customLabel ?? null,
+          helperId: role.helperId ?? null,
+        },
+      },
     });
-    return saved;
   }
 
   // --------------------------------------------------------------- helpers
