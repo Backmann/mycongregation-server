@@ -575,6 +575,7 @@ export class SpecialEventsService {
     dto: CreateSpecialEventDto,
     user?: AuthenticatedUser,
   ): Promise<SpecialEvent> {
+    oneOther(dto);
     if (user) {
       await this.assertKeeps(user, undefined, dto.type ?? null);
       this.assertSetsReducedHours(user, false, dto.auxReducedHours === true);
@@ -661,10 +662,15 @@ export class SpecialEventsService {
     dto: UpdateSpecialEventDto,
     user?: AuthenticatedUser,
   ): Promise<SpecialEvent> {
+    oneOther(dto);
     const event = await this.findOne(tenantId, id);
     if (event.deletedAt) {
       throw new NotFoundException('Special event not found');
     }
+    // A row stored as the word before this: read as what it means, so its
+    // own form sent back unchanged is not a change of kind (a past event
+    // would refuse it, EVENT_PAST_LOCKED).
+    oneOther(event);
     if (user) {
       await this.assertKeeps(
         user,
@@ -983,4 +989,14 @@ export class SpecialEventsService {
     await this.absencesFollow(applied.id);
     return this.present(applied, true);
   }
+}
+
+/**
+ * «Другое» is ONE thing (1 December 2026, events review): the app saves it as
+ * no kind at all, and the API also took the word 'other' and stored it — two
+ * spellings of one answer, and every reader would have to know both. The
+ * word is turned into no kind before anything reads it.
+ */
+function oneOther(dto: { type?: string | null }): void {
+  if (dto.type === 'other') dto.type = null;
 }

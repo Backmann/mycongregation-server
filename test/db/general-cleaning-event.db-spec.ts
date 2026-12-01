@@ -161,6 +161,51 @@ describe('the general cleaning as an event (real database)', () => {
     ).toBe(201);
   });
 
+  it('«Другое» is one thing: the word «other» is kept as no kind, and becomes a general cleaning later', async () => {
+    // 1 December 2026, events review: the app saved «Другое» as no kind and
+    // the API as the word — and an old «Уборка перед Вечерей» was «Другое».
+    const made = await h
+      .as('admin')
+      .post('/special-events', event('other', '2033-05-21'));
+    expect(made.status).toBe(201);
+    expect(made.body.type).toBeNull();
+    const kept = await h.sql<{ type: string | null }>(
+      `SELECT type FROM special_events WHERE id = $1`,
+      [made.body.id],
+    );
+    expect(kept[0].type).toBeNull();
+    const asCleaning = await h
+      .as('admin')
+      .patch(`/special-events/${made.body.id}`, { type: 'general_cleaning' });
+    expect(asCleaning.status).toBe(200);
+    expect(asCleaning.body.type).toBe('general_cleaning');
+    // …and now its keeper can keep it.
+    const byCleaner = await h
+      .as(login('cleaner'))
+      .patch(`/special-events/${made.body.id}`, { time: '10:00' });
+    expect(byCleaner.status).toBe(200);
+    const back = await h
+      .as('admin')
+      .patch(`/special-events/${made.body.id}`, { type: 'other' });
+    expect(back.status).toBe(200);
+    expect(back.body.type).toBeNull();
+    await h.as('admin').delete(`/special-events/${made.body.id}`);
+  });
+
+  it('an old row stored as the word «other» is still edited when past (its own form sends the word back)', async () => {
+    const [{ id }] = await h.sql<{ id: string }>(
+      `INSERT INTO special_events (congregation_id, title, type, date)
+       VALUES ($1, 'Событие', 'other', '2025-03-01') RETURNING id`,
+      [tenant],
+    );
+    const r = await h
+      .as('admin')
+      .patch(`/special-events/${id}`, { type: 'other', note: 'Поправка' });
+    expect(r.status).toBe(200);
+    expect(r.body.type).toBeNull();
+    await h.sql(`DELETE FROM special_events WHERE id = $1`, [id]);
+  });
+
   it('a general cleaning never calls off or changes a meeting', async () => {
     const r = await h.as(login('cleaner')).post('/special-events', {
       ...event('general_cleaning', '2033-05-14'),
