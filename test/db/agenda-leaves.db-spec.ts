@@ -43,6 +43,15 @@ describe('the elders agenda is gone; the meeting and the tasks stay (real databa
     expect(rights.body).toEqual({ mayBuild: true });
   });
 
+  it('a phone not yet updated, still sending a minute-taker, can save its meeting', async () => {
+    const r = await h.as('admin').post('/tasks/meetings', {
+      date: '2083-07-14',
+      minuteTakerPublisherId: '0f2b4c62-1f7d-4a1e-9d33-2b9b3c5d7e11',
+    });
+    expect(r.status).toBe(201);
+    expect(r.body).not.toHaveProperty('minuteTakerPublisherId');
+  });
+
   it('nothing answers for questions any more', async () => {
     const m = await h
       .as('admin')

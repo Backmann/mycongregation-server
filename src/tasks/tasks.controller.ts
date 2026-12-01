@@ -37,7 +37,7 @@ import { UserRole } from '../common/enums/user-role.enum';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { TaskAddresseesService } from './task-addressees.service';
 import { EldersMeetingRightsService } from './elders-meeting-rights.service';
-import { TASK_AREAS, type TaskArea } from './task-areas';
+import { TASK_AREAS } from './task-areas';
 import { CongregationClock } from '../common/congregation-clock.service';
 import { refusal } from '../common/errors/refusal';
 
@@ -60,6 +60,12 @@ export class UpsertMeetingDto {
   /** A hall from the list, OR a line of one's own — meetings are often at home. */
   @IsOptional() @IsUUID() hallId?: string | null;
   @IsOptional() @IsString() @MaxLength(300) placeText?: string | null;
+  /**
+   * Accepted and IGNORED for one release (1 December 2026): the minute-taker
+   * left with the agenda, but a phone not yet updated still sends it, and the
+   * strict pipe would refuse the whole save. Remove once the app is out.
+   */
+  @IsOptional() @IsUUID() minuteTakerPublisherId?: string | null;
   @IsOptional() @IsUUID() openingPrayerPublisherId?: string | null;
   @IsOptional() @IsUUID() closingPrayerPublisherId?: string | null;
 }
@@ -137,7 +143,7 @@ export class TasksController {
   }
 
   /**
-   * Changing and deleting a meeting belong to whoever builds the agenda.
+   * Changing and deleting a meeting belong to whoever arranges it.
    *
    * They were open to every elder — an oversight, and the kind that only shows
    * itself the day somebody deletes an evening he did not arrange. The guard

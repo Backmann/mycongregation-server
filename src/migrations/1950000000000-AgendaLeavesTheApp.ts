@@ -76,8 +76,24 @@ export class AgendaLeavesTheApp1950000000000 implements MigrationInterface {
         "created_at" timestamptz NOT NULL DEFAULT now(),
         "updated_at" timestamptz NOT NULL DEFAULT now(),
         "area" varchar(20) NOT NULL DEFAULT 'other',
-        "deleted_at" timestamptz NULL
+        "deleted_at" timestamptz NULL,
+        CONSTRAINT "chk_meeting_items_outcome"
+          CHECK ("outcome" IS NULL OR "outcome" IN ('reviewed','carried','task')),
+        CONSTRAINT "chk_meeting_items_area"
+          CHECK ("area" IN (
+            'ministry','teaching','care','organisation',
+            'announcements','accounts','other'
+          ))
       )
+    `);
+    await queryRunner.query(`
+      CREATE INDEX IF NOT EXISTS "idx_meeting_items_meeting"
+        ON "elders_meeting_items" ("congregation_id", "meeting_id", "position")
+    `);
+    await queryRunner.query(`
+      CREATE INDEX IF NOT EXISTS "idx_meeting_items_waiting"
+        ON "elders_meeting_items" ("congregation_id")
+        WHERE "meeting_id" IS NULL
     `);
   }
 }

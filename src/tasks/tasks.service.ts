@@ -190,11 +190,11 @@ export class TasksService {
   }
 
   /**
-   * Turn a draft into an agenda, and tell the body.
+   * Make the planned meeting known, and tell the body.
    *
-   * The word carries the day, the hour and the place — and NOT the items, by
-   * the same rule that governs every push in this app: it shows on a locked
-   * screen the family can see. Approving twice sends word once; the key sees
+   * The word carries the day, the hour and the place, by the same rule that
+   * governs every push in this app: it shows on a locked screen the family
+   * can see. Approving twice sends word once; the key sees
    * to that, so a coordinator who taps again out of doubt does not summon
    * everybody a second time.
    */
