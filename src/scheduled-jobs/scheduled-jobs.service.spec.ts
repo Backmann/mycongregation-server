@@ -25,7 +25,10 @@ describe('ScheduledJobsService', () => {
   let users: { forgetDeadSessions: jest.Mock };
   let publishersService: { recomputeEveryCongregation: jest.Mock };
   let pushNotificationsService: jest.Mocked<PushNotificationsService>;
-  let auditLogService: { cleanupOldAuditLogs: jest.Mock };
+  let auditLogService: {
+    cleanupOldAuditLogs: jest.Mock;
+    forgetDutySnapshots: jest.Mock;
+  };
   let conductRuns: { deleteExpired: jest.Mock };
   let conductLive: { deleteExpired: jest.Mock };
 
@@ -48,6 +51,7 @@ describe('ScheduledJobsService', () => {
     } as unknown as jest.Mocked<PushNotificationsService>;
     auditLogService = {
       cleanupOldAuditLogs: jest.fn().mockResolvedValue(0),
+      forgetDutySnapshots: jest.fn().mockResolvedValue(0),
     };
     const notificationsService = {
       deliverDue: jest.fn().mockResolvedValue({ sent: 0 }),
@@ -153,6 +157,8 @@ describe('ScheduledJobsService', () => {
     auditLogService.cleanupOldAuditLogs.mockResolvedValue(3);
     await service.handleAuditLogCleanup();
     expect(auditLogService.cleanupOldAuditLogs).toHaveBeenCalledTimes(1);
+    // A deleted duty's snapshot is let go with it (1 December 2026).
+    expect(auditLogService.forgetDutySnapshots).toHaveBeenCalledTimes(1);
   });
 
   it('handleAuditLogCleanup swallows errors so the cron host stays alive', async () => {

@@ -337,7 +337,55 @@ export class AgendaItemsService {
       where: { id, congregationId: user.congregationId },
     });
     if (item) await this.note('delete', item, null, []);
-    await this.items.delete({ id, congregationId: user.congregationId });
+    // Kept, not erased (1 December 2026): «Отменить» brings back the very
+    // item, words and all; the nightly retention erases it after 30 days.
+    await this.items.softDelete({ id, congregationId: user.congregationId });
+  }
+
+  /**
+   * «Отменить» after a delete (1 December 2026): the same item, in its old
+   * place, with its words, minutes, outcome and task. Who may delete one may
+   * bring it back. A presenter who may no longer take part is let go — the
+   * question is what matters, and the coordinator names another.
+   */
+  async restore(
+    user: AuthenticatedUser,
+    id: string,
+  ): Promise<EldersMeetingItem> {
+    if (!(await this.mayBuild(user)))
+      throw new ForbiddenException(refusal('AGENDA_FORBIDDEN', 'Not allowed'));
+    const item = await this.items.findOne({
+      where: { id, congregationId: user.congregationId },
+      withDeleted: true,
+    });
+    if (!item) throw new NotFoundException('Item not found');
+    if (!item.deletedAt) return item;
+    const done = await this.items
+      .createQueryBuilder()
+      .update()
+      .set({ deletedAt: null })
+      .where('id = :id AND congregation_id = :c AND deleted_at IS NOT NULL', {
+        id,
+        c: user.congregationId,
+      })
+      .execute();
+    const back = (await this.items.findOne({
+      where: { id, congregationId: user.congregationId },
+    }))!;
+    // Two taps at once: the other one brought it back and said so.
+    if (!done.affected) return back;
+    if (back.presenterPublisherId) {
+      try {
+        await assertAssignable(this.items.manager, user.congregationId, [
+          back.presenterPublisherId,
+        ]);
+      } catch {
+        back.presenterPublisherId = null;
+        await this.items.update(back.id, { presenterPublisherId: null });
+      }
+    }
+    await this.note('restore', back, null, []);
+    return back;
   }
 
   /**
@@ -352,7 +400,7 @@ export class AgendaItemsService {
    * may look.
    */
   private async note(
-    action: 'create' | 'update' | 'delete',
+    action: 'create' | 'update' | 'delete' | 'restore',
     item: EldersMeetingItem,
     before: Record<string, unknown> | null,
     fields: string[],
@@ -373,12 +421,12 @@ export class AgendaItemsService {
           subjectId: item.presenterPublisherId,
           after,
         });
-      } else if (action === 'delete') {
+      } else if (action === 'delete' || action === 'restore') {
         await this.auditLog.logEvent({
           tenantId: item.congregationId,
           entityType: 'agenda_item',
           entityId: item.id,
-          action: 'DELETE',
+          action: action === 'delete' ? 'DELETE' : 'RESTORE',
           subjectId: item.presenterPublisherId,
           detail: after,
         });

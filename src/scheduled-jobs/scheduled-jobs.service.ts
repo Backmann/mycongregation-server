@@ -861,6 +861,7 @@ export class ScheduledJobsService {
     const start = Date.now();
     try {
       const deleted = await this.auditLogService.cleanupOldAuditLogs();
+      await this.auditLogService.forgetDutySnapshots();
       const tookMs = Date.now() - start;
       this.logger.log(
         `[AuditLogCleanup] done — deleted=${deleted} tookMs=${tookMs}`,

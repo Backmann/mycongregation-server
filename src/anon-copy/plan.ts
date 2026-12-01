@@ -399,7 +399,8 @@ export const PLAN: Record<string, TablePlan> = {
   ),
   elders_meeting_items: table(
     copy(`id congregation_id meeting_id position presenter_publisher_id
-      minutes outcome task_id created_by_id created_at updated_at area`),
+      minutes outcome task_id created_by_id created_at updated_at area
+      deleted_at`),
     { title: 'label:Пункт', source_url: 'url' },
     remove('source_text outcome_note'),
   ),

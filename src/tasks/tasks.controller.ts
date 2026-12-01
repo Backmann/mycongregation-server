@@ -282,6 +282,15 @@ export class TasksController {
     return this.items.move(user, itemId, dto.direction);
   }
 
+  /** «Отменить» after a delete: the same item comes back (1 December 2026). */
+  @Post('items/:itemId/restore')
+  restoreItem(
+    @Param('itemId', ParseUUIDPipe) itemId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.items.restore(user, itemId);
+  }
+
   @Delete('items/:itemId')
   removeItem(
     @Param('itemId') itemId: string,

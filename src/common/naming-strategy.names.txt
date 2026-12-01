@@ -377,6 +377,7 @@ column elders_meeting_items.area
 column elders_meeting_items.congregation_id
 column elders_meeting_items.created_at
 column elders_meeting_items.created_by_id
+column elders_meeting_items.deleted_at
 column elders_meeting_items.id
 column elders_meeting_items.meeting_id
 column elders_meeting_items.minutes
