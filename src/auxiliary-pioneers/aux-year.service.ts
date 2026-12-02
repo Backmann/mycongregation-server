@@ -289,6 +289,20 @@ export class AuxYearService {
     };
   }
 
+  /** The signed-in user's own card view; empty when he has no card here. */
+  async cardOfUser(
+    congregationId: string,
+    userId: string,
+  ): Promise<AuxCardView> {
+    const publisher = await this.publishers.findOne({
+      where: { congregationId, userId },
+      select: { id: true },
+    });
+    if (!publisher)
+      return { totalMonths: 0, since: null, pending: null, years: [] };
+    return this.card(congregationId, publisher.id);
+  }
+
   /**
    * One publisher, every year he served — for his card. An open period is
    * shown up to the current month and no further: what lies ahead of it is
