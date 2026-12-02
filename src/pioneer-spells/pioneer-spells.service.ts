@@ -518,10 +518,65 @@ export class PioneerSpellsService {
   }): Promise<PioneerSpell> {
     const all = await this.forPublisher(opts.congregationId, opts.publisherId);
     const spell = this.closedSpell(all, opts.spellId);
-    await this.repo.delete({
+    // Kept, not erased (undo stage 1, 2 December 2026): its months came
+    // from paper and cannot be retyped from memory. Retention erases a
+    // deleted spell after 30 days.
+    await this.repo.softDelete({
       id: spell.id,
       congregationId: opts.congregationId,
     });
+    return spell;
+  }
+
+  /**
+   * «Отменить» after removing a past spell: the same row comes back, by the
+   * rule a new past spell is written by — no month shared with a spell
+   * written or synced since. Null when it is back already (twice is once).
+   */
+  async restorePast(opts: {
+    congregationId: string;
+    publisherId: string;
+    spellId: string;
+    todayIso: string;
+  }): Promise<PioneerSpell | null> {
+    const spell = await this.repo.findOne({
+      where: {
+        id: opts.spellId,
+        congregationId: opts.congregationId,
+        publisherId: opts.publisherId,
+      },
+      withDeleted: true,
+    });
+    if (!spell) {
+      throw new NotFoundException(
+        refusal('PIONEER_SPELL_NOT_FOUND', 'No such spell on this card.'),
+      );
+    }
+    if (!spell.deletedAt) return null;
+    const others = await this.forPublisher(
+      opts.congregationId,
+      opts.publisherId,
+    );
+    this.assertPast(
+      {
+        kind: spell.pioneerType as PastSpellInput['kind'],
+        start: String(spell.startMonth).slice(0, 7),
+        end: String(spell.endMonth).slice(0, 7),
+      },
+      others,
+      opts.todayIso,
+    );
+    const done = await this.repo
+      .createQueryBuilder()
+      .update()
+      .set({ deletedAt: null })
+      .where('id = :id AND congregation_id = :c AND deleted_at IS NOT NULL', {
+        id: spell.id,
+        c: opts.congregationId,
+      })
+      .execute();
+    if (!done.affected) return null;
+    spell.deletedAt = null;
     return spell;
   }
 

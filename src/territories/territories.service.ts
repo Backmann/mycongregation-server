@@ -815,7 +815,7 @@ export class TerritoriesService {
     const tenantId = user.congregationId;
     const calls = await this.dataSource.query<{ t: string; n: string }[]>(
       `SELECT territory_id AS t, count(*) AS n FROM territory_no_calls
-        WHERE congregation_id = $1 GROUP BY territory_id`,
+        WHERE congregation_id = $1 AND deleted_at IS NULL GROUP BY territory_id`,
       [tenantId],
     );
     const noCalls = Object.fromEntries(calls.map((c) => [c.t, Number(c.n)]));

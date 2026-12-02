@@ -401,7 +401,7 @@ export class CoVisitFolderService {
           ),
           await this.stamp(
             rowsStamp(
-              `pioneer_spells t WHERE t.publisher_id IN (${members})`,
+              `pioneer_spells t WHERE t.publisher_id IN (${members}) AND t.deleted_at IS NULL`,
               ts,
             ),
             params.slice(0, n - 1),
@@ -798,7 +798,7 @@ export class CoVisitFolderService {
     }> = await this.marks.query(
       `SELECT p.id, p.first_name, p.last_name, p.removal_reason::text AS removal_reason,
                 EXISTS (SELECT 1 FROM pioneer_spells s WHERE s.publisher_id = p.id
-                         AND s.pioneer_type = 'regular'
+                         AND s.deleted_at IS NULL AND s.pioneer_type = 'regular'
                          AND (s.end_month IS NULL OR s.end_month >= date_trunc('month', p.removed_at)::date)) AS pioneer
            FROM publishers p
           WHERE p.congregation_id = $1 AND p.removed_at IS NOT NULL
@@ -811,7 +811,7 @@ export class CoVisitFolderService {
         `SELECT p.first_name, p.last_name
          FROM pioneer_spells s JOIN publishers p ON p.id = s.publisher_id
         WHERE s.congregation_id = $1 AND s.pioneer_type = 'regular'
-          AND s.end_month IS NOT NULL AND s.end_month >= date_trunc('month', $2::date)::date
+          AND s.deleted_at IS NULL AND s.end_month IS NOT NULL AND s.end_month >= date_trunc('month', $2::date)::date
           AND p.removed_at IS NULL
         ORDER BY p.last_name, p.first_name`,
         [tenantId, from],

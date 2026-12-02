@@ -13,6 +13,9 @@ import { AuxiliaryPioneer } from '../entities/auxiliary-pioneer.entity';
 import { CartWeek } from '../entities/cart-week.entity';
 import { CleaningAssignment } from '../entities/cleaning-assignment.entity';
 import { CoVisitItem } from '../entities/co-visit-item.entity';
+import { ElderTask } from '../entities/elder-task.entity';
+import { PioneerSpell } from '../entities/pioneer-spell.entity';
+import { TerritoryNoCall } from '../entities/territory-no-call.entity';
 import { Duty } from '../entities/duty.entity';
 import { ExternalCongregation } from '../entities/external-congregation.entity';
 import { FieldServiceMeeting } from '../entities/field-service-meeting.entity';
@@ -185,6 +188,11 @@ const ERASED_NOW: ReadonlySet<string> = new Set([
   // points at either row, so there was nothing old to look at first.
   'auxiliary-pioneers',
   'field-service-meetings',
+  // Kept when deleted only since 2 December 2026, for «Отменить»; nothing
+  // points at any of them (a task's brothers go with it).
+  'elder-tasks',
+  'pioneer-spells',
+  'territory-no-calls',
   'special-events',
   'talk-exchange',
   'visiting-speakers',
@@ -204,6 +212,22 @@ const ids = async (
   ((await ds.query(sql, [congregationId])) as { id: string }[]).map(
     (r) => r.id,
   );
+
+/**
+ * Deleted kinds whose undo is short and whose content is personal: kept no
+ * longer than the undo needs (review of undo stage 1, 2 December 2026). A
+ * «do not call» address comes back for ten minutes only; before stage 1 a
+ * delete erased it at once, as the review of addresses expects.
+ */
+const SHORT_KEEP: Readonly<
+  Record<string, Pick<SoftDeletedRule, 'keep' | 'basis'>>
+> = {
+  'territory-no-calls': {
+    keep: { days: 1 },
+    basis:
+      'Снятый адрес «не посещать» не хранят; день — только ради «Отменить» (10 минут)',
+  },
+};
 
 const STILL_NEEDED: Readonly<
   Record<string, Pick<SoftDeletedRule, 'keepWhile' | 'heldIds' | 'kept'>>
@@ -524,6 +548,7 @@ export const RETENTION_RULES: RetentionRule[] = [
       [Absence, 'absences'],
       [AuxiliaryPioneer, 'auxiliary-pioneers'],
       [CoVisitItem, 'co-visit-items'],
+      [ElderTask, 'elder-tasks'],
       [ExternalCongregation, 'external-congregations'],
       [FieldServiceMeeting, 'field-service-meetings'],
       [LocalNeedsTopic, 'local-needs-topics'],
@@ -531,10 +556,12 @@ export const RETENTION_RULES: RetentionRule[] = [
       [PioneerMeeting, 'pioneer-meetings'],
       [PioneerSchool, 'pioneer-schools'],
       [PioneerSchoolHelper, 'pioneer-school-helpers'],
+      [PioneerSpell, 'pioneer-spells'],
       [ServiceGroup, 'service-groups'],
       [ServiceReport, 'service-reports'],
       [SpecialEvent, 'special-events'],
       [TalkExchange, 'talk-exchange'],
+      [TerritoryNoCall, 'territory-no-calls'],
       [VisitingSpeaker, 'visiting-speakers'],
     ] as const
   ).map(
@@ -542,9 +569,11 @@ export const RETENTION_RULES: RetentionRule[] = [
       kind: 'soft-deleted',
       key: `deleted:${key}`,
       what: 'Удалённые записи',
-      basis: 'Решение 31.10.2026 — окончательно стирать через 30 дней',
+      basis:
+        SHORT_KEEP[key]?.basis ??
+        'Решение 31.10.2026 — окончательно стирать через 30 дней',
       entity,
-      keep: { days: 30 },
+      keep: SHORT_KEEP[key]?.keep ?? { days: 30 },
       ...(STILL_NEEDED[key] ?? {}),
       ...(ERASED_NOW.has(key) ? { on: true as const } : {}),
     }),

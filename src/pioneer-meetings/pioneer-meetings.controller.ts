@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -64,5 +65,16 @@ export class PioneerMeetingsController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.service.remove(tenantId, user, id);
+  }
+
+  /** «Отменить» after a delete: the same meeting stands again. */
+  @Post(':id/restore')
+  @HttpCode(200)
+  restore(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.restore(tenantId, user, id);
   }
 }

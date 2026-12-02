@@ -67,4 +67,15 @@ export class ExternalCongregationsController {
   ) {
     return this.service.remove(tenantId, id, user);
   }
+
+  /** «Отменить» after a delete: the same congregation comes back. */
+  @Post(':id/restore')
+  @HttpCode(HttpStatus.OK)
+  restore(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.restore(tenantId, id, user);
+  }
 }

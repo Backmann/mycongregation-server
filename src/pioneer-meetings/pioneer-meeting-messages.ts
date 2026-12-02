@@ -8,6 +8,8 @@ export type MeetingNews =
   | 'created'
   | 'changed'
   | 'cancelled'
+  /** A cancelled meeting brought back by «Отменить»: it stands again. */
+  | 'restored'
   | 'tomorrow'
   /** A week ahead, to the conducting elder alone: time to prepare. */
   | 'reminderWeek'
@@ -59,6 +61,7 @@ const T: Record<
     conductCreated: string;
     changed: string;
     cancelled: string;
+    restored: string;
     tomorrow: string;
     week: string;
     freed: string;
@@ -76,6 +79,7 @@ const T: Record<
     conductCreated: 'По плану S-211. Список приглашённых — в приложении.',
     changed: 'Встреча перенесена.',
     cancelled: 'Встреча отменена.',
+    restored: 'Встреча всё-таки состоится.',
     tomorrow: 'Завтра.',
     week: 'Через неделю — время подготовиться по плану S-211.',
     freed: 'Вы больше не проводите эту встречу.',
@@ -93,6 +97,7 @@ const T: Record<
       'Nach der Gliederung S-211. Die Eingeladenen stehen in der App.',
     changed: 'Das Treffen wurde verlegt.',
     cancelled: 'Das Treffen fällt aus.',
+    restored: 'Das Treffen findet doch statt.',
     tomorrow: 'Morgen.',
     week: 'In einer Woche — Zeit, sich nach S-211 vorzubereiten.',
     freed: 'Sie leiten dieses Treffen nicht mehr.',
@@ -109,6 +114,7 @@ const T: Record<
     conductCreated: 'On the outline S-211. Who is invited is in the app.',
     changed: 'The meeting has been moved.',
     cancelled: 'The meeting is canceled.',
+    restored: 'The meeting is on after all.',
     tomorrow: 'Tomorrow.',
     week: 'In a week — time to prepare on the outline S-211.',
     freed: 'You no longer conduct this meeting.',
@@ -142,6 +148,11 @@ export function meetingText(
       };
     case 'cancelled':
       return { title: s.title, body: `${s.cancelled} ${at}.` };
+    case 'restored':
+      return {
+        title: asConductor ? s.conductTitle : s.title,
+        body: `${s.restored} ${at}.${asConductor ? partner : by}`,
+      };
     case 'tomorrow':
       return {
         title: asConductor ? s.conductTitle : s.title,

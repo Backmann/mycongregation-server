@@ -544,6 +544,16 @@ export class TerritoriesController {
     return this.noCalls.remove(user, id);
   }
 
+  /** «Отменить» after a delete: the same address comes back. */
+  @Post('no-calls/:id/restore')
+  @HttpCode(200)
+  restoreNoCall(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.noCalls.restore(user, id);
+  }
+
   /** The card corrected by hand (12 November 2026). */
   @Patch(':id')
   editCard(
