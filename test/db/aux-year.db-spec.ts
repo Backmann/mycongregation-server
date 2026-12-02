@@ -172,6 +172,23 @@ describe('auxiliary service by years (real database)', () => {
     ).toBe(403);
   });
 
+  it('her own years: the same as her card, for herself only (2 December 2026)', async () => {
+    const card = await h
+      .as('over')
+      .get(`/auxiliary-pioneers/publisher/${cards.anna}`);
+    const own = await h.as('anna').get('/auxiliary-pioneers/year/mine');
+    expect(own.status).toBe(200);
+    // Entered by the secretary, never applied for online — and still hers.
+    expect(own.body).toEqual(card.body);
+    expect(own.body.totalMonths).toBe(2);
+    // Another reader gets his own, not hers: the route takes no id at all.
+    const lena = await h.as('lena').get('/auxiliary-pioneers/year/mine');
+    expect(lena.status).toBe(200);
+    expect(
+      lena.body.years.flatMap((y: { cells: unknown[] }) => y.cells),
+    ).not.toEqual(own.body.years.flatMap((y: { cells: unknown[] }) => y.cells));
+  });
+
   it('she ends her own «until cancelled»; the month must make sense', async () => {
     const tooEarly = await h
       .as('lena')

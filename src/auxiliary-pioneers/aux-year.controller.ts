@@ -82,6 +82,21 @@ export class AuxYearController {
     return this.service.range(congregationId, from!, to!);
   }
 
+  /**
+   * His OWN years of auxiliary service — for «Моё подсобное служение»
+   * (2 December 2026). Every pioneer of the past year was entered by the
+   * secretary from paper, and his own page showed none of it: only the
+   * month he served in now. The same view as his card, for himself only —
+   * no publisher id is taken, so nobody can read another man's years here.
+   */
+  @Get('year/mine')
+  mine(
+    @TenantId() congregationId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.cardOfUser(congregationId, user.id);
+  }
+
   /** One publisher's years of auxiliary service — for his card. */
   @Get('publisher/:publisherId')
   card(
