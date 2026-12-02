@@ -435,12 +435,10 @@ export class CoVisitFolderService {
         );
       } else if (key === '3.1' || key === '3.5') {
         s = await this.stamp(
-          rowsStamp(`territory_assignments t WHERE t.congregation_id = $1`, [
-            ...ts,
-            'link_hash',
-            'link_created_at',
-            'paper_wanted_at',
-          ]),
+          rowsStamp(
+            `territory_assignments t WHERE t.congregation_id = $1 AND t.deleted_at IS NULL`,
+            [...ts, 'link_hash', 'link_created_at', 'paper_wanted_at'],
+          ),
           [tenantId],
         );
         // The list of long-unworked territories moves with the calendar too.

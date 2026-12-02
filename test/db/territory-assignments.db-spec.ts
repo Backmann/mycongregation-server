@@ -1,6 +1,7 @@
 import { todayIn } from '../../src/common/congregation-clock';
 import { DataSource } from 'typeorm';
 import { Harness, startHarness } from './harness';
+import { RetentionService } from '../../src/retention/retention.service';
 import { AuditLog } from '../../src/entities/audit-log.entity';
 import { TerritoryRemindersService } from '../../src/territories/territory-reminders.service';
 import { InactiveHoldsService } from '../../src/tasks/inactive-holds.service';
@@ -1333,6 +1334,168 @@ describe('territory assignments (real database)', () => {
         (await h.as('secretary').delete(`/territories/no-calls/${due.body.id}`))
           .status,
       ).toBe(200);
+    });
+  });
+
+  describe('«Отменить» after removing a line (2 December 2026)', () => {
+    const lineKept = async (id: string) =>
+      (
+        await h.sql(
+          `SELECT 1 FROM territory_assignments WHERE id = $1 AND deleted_at IS NOT NULL`,
+          [id],
+        )
+      ).length === 1;
+    const actions = async (id: string) =>
+      (
+        await h.sql<{ action: string }>(
+          `SELECT action FROM audit_logs WHERE entity_id = $1 ORDER BY created_at`,
+          [id],
+        )
+      ).map((r) => r.action);
+
+    it('the same line comes back, by those who may correct it, once, within minutes', async () => {
+      await verify();
+      const a = await giveToHolder();
+      expect(
+        (await h.as('keeper').delete(`/territories/assignments/${a.id}`))
+          .status,
+      ).toBe(200);
+      expect(await seen('holder')).toEqual([]);
+      expect(await lineKept(a.id)).toBe(true);
+      expect(
+        (await h.as('holder').post(`/territories/assignments/${a.id}/restore`))
+          .status,
+      ).toBe(403);
+      const back = await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/restore`);
+      expect(back.status).toBe(200);
+      expect((await seen('holder')).length).toBe(1);
+      await h.as('keeper').post(`/territories/assignments/${a.id}/restore`);
+      expect(await actions(a.id)).toEqual(['CREATE', 'DELETE', 'RESTORE']);
+
+      await h.as('keeper').delete(`/territories/assignments/${a.id}`);
+      await h.sql(
+        `UPDATE territory_assignments SET deleted_at = now() - interval '11 minutes' WHERE id = $1`,
+        [a.id],
+      );
+      const late = await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/restore`);
+      expect(late.body.code).toBe('TERRITORY_LINE_UNDO_EXPIRED');
+    });
+
+    it('a removed line does not stop the right one; it does not come back over it', async () => {
+      await verify();
+      const wrong = await giveToHolder();
+      await h.as('keeper').delete(`/territories/assignments/${wrong.id}`);
+      const right = await h
+        .as('keeper')
+        .post(`/territories/${territoryId}/assign`, {
+          publisherId: card.member,
+        });
+      expect(right.status).toBe(201);
+      const back = await h
+        .as('keeper')
+        .post(`/territories/assignments/${wrong.id}/restore`);
+      expect(back.status).toBe(409);
+      expect(back.body.code).toBe('TERRITORY_HELD');
+      expect(await lineKept(wrong.id)).toBe(true);
+    });
+
+    it('the walk marks it took over go back to the line before, and return with it', async () => {
+      await verify();
+      const day = addDays(today, -10);
+      const [before] = await h.sql<{ id: string }>(
+        `INSERT INTO territory_assignments
+           (congregation_id, territory_id, holder_name, publisher_id, assigned_on,
+            returned_on, transferred, created_at)
+         VALUES ($1, $2, 'Прежний', $3, $4, $5, true, now() - interval '1 hour')
+         RETURNING id`,
+        [congregationId, territoryId, card.holder, addDays(today, -40), day],
+      );
+      const [after] = await h.sql<{ id: string }>(
+        `INSERT INTO territory_assignments
+           (congregation_id, territory_id, holder_name, publisher_id, assigned_on)
+         VALUES ($1, $2, 'Следующий', $3, $4) RETURNING id`,
+        [congregationId, territoryId, card.member, day],
+      );
+      const [mark] = await h.sql<{ id: string }>(
+        `INSERT INTO territory_street_marks
+           (congregation_id, assignment_id, street_key, homes, marked_at)
+         VALUES ($1, $2, 'weg', '[]', now()) RETURNING id`,
+        [congregationId, after.id],
+      );
+      const lineOf = async () =>
+        (
+          await h.sql<{ a: string }>(
+            `SELECT assignment_id AS a FROM territory_street_marks WHERE id = $1`,
+            [mark.id],
+          )
+        )[0].a;
+      await h.as('keeper').delete(`/territories/assignments/${after.id}`);
+      expect(await lineOf()).toBe(before.id);
+      expect(
+        (
+          await h
+            .as('keeper')
+            .post(`/territories/assignments/${after.id}/restore`)
+        ).status,
+      ).toBe(200);
+      expect(await lineOf()).toBe(after.id);
+    });
+
+    it('a meeting that lost the territory gets it back, and its conductor hears so', async () => {
+      await verify();
+      const a = await giveToHolder();
+      const m = await meetingTomorrow(card.holder);
+      expect(
+        (
+          await h
+            .as('holder')
+            .put(`/territories/meetings/${m}`, { territoryId })
+        ).status,
+      ).toBe(200);
+      await h.as('keeper').delete(`/territories/assignments/${a.id}`);
+      expect(await meetingTerritory(m)).toBeNull();
+      await h.as('keeper').post(`/territories/assignments/${a.id}/restore`);
+      expect(await meetingTerritory(m)).toBe(territoryId);
+      const told = await h.sql<{ key: string }>(
+        `SELECT dedupe_key AS key FROM notification_outbox
+          WHERE kind = 'territory_meeting_dropped' ORDER BY created_at`,
+      );
+      expect(told.map((r) => r.key.split(':')[0])).toEqual([
+        'territory-meeting-dropped',
+        'territory-meeting-back',
+      ]);
+    });
+
+    it('a removed line is erased after a day; its own marks with it', async () => {
+      await verify();
+      const a = await giveToHolder();
+      await h.sql(
+        `INSERT INTO territory_street_marks
+           (congregation_id, assignment_id, street_key, homes, marked_at)
+         VALUES ($1, $2, 'gasse', '[]', now())`,
+        [congregationId, a.id],
+      );
+      await h.as('keeper').delete(`/territories/assignments/${a.id}`);
+      await h.sql(
+        `UPDATE territory_assignments SET deleted_at = now() - interval '2 days' WHERE id = $1`,
+        [a.id],
+      );
+      await h.app.get(RetentionService).applyDated(congregationId);
+      expect(
+        await h.sql(`SELECT 1 FROM territory_assignments WHERE id = $1`, [
+          a.id,
+        ]),
+      ).toHaveLength(0);
+      expect(
+        await h.sql(
+          `SELECT 1 FROM territory_street_marks WHERE assignment_id = $1`,
+          [a.id],
+        ),
+      ).toHaveLength(0);
     });
   });
 });

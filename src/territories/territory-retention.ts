@@ -42,7 +42,7 @@ export async function countNamedLinesBefore(
 ): Promise<number> {
   const [row] = await ds.query(
     `SELECT count(*)::int AS n FROM territory_assignments
-      WHERE congregation_id = $1
+      WHERE congregation_id = $1 AND deleted_at IS NULL
         AND COALESCE(completed_on, returned_on) < $2
         AND (holder_name <> $3 OR publisher_id IS NOT NULL
              OR created_by_user_id IS NOT NULL)`,
@@ -59,7 +59,7 @@ export async function countLinesBefore(
 ): Promise<number> {
   const [row] = await ds.query(
     `SELECT count(*)::int AS n FROM territory_assignments
-      WHERE congregation_id = $1
+      WHERE congregation_id = $1 AND deleted_at IS NULL
         AND COALESCE(completed_on, returned_on) < $2`,
     [congregationId, before],
   );
@@ -78,6 +78,7 @@ export async function anonymiseNamesBefore(
   const res = (await ds.query(
     `UPDATE territory_assignments
         SET holder_name = $3, publisher_id = NULL, created_by_user_id = NULL
+      -- deleted_at: a line kept for «Отменить» loses its name too
       WHERE congregation_id = $1
         AND COALESCE(completed_on, returned_on) < $2
         AND (holder_name <> $3 OR publisher_id IS NOT NULL
@@ -105,7 +106,7 @@ export async function deleteLinesBefore(
          FROM (SELECT a.territory_id, max(a.completed_on) AS last
                  FROM territory_assignments a
                  JOIN territories tt ON tt.id = a.territory_id
-                WHERE a.congregation_id = $1
+                WHERE a.congregation_id = $1 AND a.deleted_at IS NULL
                   AND COALESCE(a.completed_on, a.returned_on) < $2
                   AND a.completed_on IS NOT NULL
                   AND (tt.worked_from IS NULL OR a.completed_on >= tt.worked_from)
@@ -117,6 +118,7 @@ export async function deleteLinesBefore(
     );
     const res = (await m.query(
       `DELETE FROM territory_assignments
+        -- deleted_at: a line kept for «Отменить» goes with the rest
         WHERE congregation_id = $1
           AND COALESCE(completed_on, returned_on) < $2`,
       [congregationId, before],

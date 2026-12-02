@@ -229,6 +229,7 @@ export class TerritoryDutyService {
          FROM territory_assignments a
          JOIN territories t ON t.id = a.territory_id
         WHERE a.congregation_id = $1 AND a.publisher_id = $2
+          AND a.deleted_at IS NULL
           AND COALESCE(a.completed_on, a.returned_on) >= $3
         ORDER BY COALESCE(a.completed_on, a.returned_on) DESC, a.created_at DESC`,
       [tenantId, card.id, keptFrom],
@@ -519,7 +520,7 @@ export class TerritoryDutyService {
       `SELECT a.territory_id, MAX(a.completed_on)::text AS last
          FROM territory_assignments a
          JOIN territories t ON t.id = a.territory_id
-        WHERE a.congregation_id = $1
+        WHERE a.congregation_id = $1 AND a.deleted_at IS NULL
           AND (t.worked_from IS NULL OR a.completed_on >= t.worked_from)
         GROUP BY a.territory_id`,
       [congregationId],

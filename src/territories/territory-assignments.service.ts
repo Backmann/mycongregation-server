@@ -23,10 +23,12 @@ import { FieldServiceMeeting } from '../entities/field-service-meeting.entity';
 import { Congregation } from '../entities/congregation.entity';
 import { PublisherStatus } from '../common/enums/publisher-status.enum';
 import { AuditLogService } from '../audit-log/audit-log.service';
+import { AuditLog } from '../entities/audit-log.entity';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
   assignedWords,
   handedOnWords,
+  meetingBackWords,
   meetingDroppedWords,
 } from './territory-words';
 import { ANONYMOUS_HOLDER, namesKeptFrom } from './territory-retention';
@@ -59,6 +61,14 @@ import type {
 import { awaitingRecut, mustNotBeHeldBack } from './recut-apply';
 
 const PG_UNIQUE_VIOLATION = '23505';
+/** How long after a removal «Отменить» may give a line back. */
+const LINE_UNDO_MS = 10 * 60 * 1000;
+/** What walks on a line: moved with it, and back again. */
+const MARK_TABLES = [
+  ['streetMarks', TerritoryStreetMark],
+  ['businessVisits', TerritoryBusinessVisit],
+  ['splits', TerritorySplit],
+] as const;
 /** The exclusion constraint: two lines of a territory lie over each other. */
 const PG_EXCLUSION_VIOLATION = '23P01';
 const FAR = '9999-12-31';
@@ -627,7 +637,7 @@ export class TerritoryAssignmentsService {
     if (addDays(nextYear, -31) <= today) {
       const [row] = await this.assignments.manager.query<{ n: number }[]>(
         `SELECT count(*)::int AS n FROM territory_assignments
-          WHERE congregation_id = $1
+          WHERE congregation_id = $1 AND deleted_at IS NULL
             AND COALESCE(completed_on, returned_on) < $2
             AND holder_name <> $3`,
         [tenantId, namesKeptFrom(nextYear), ANONYMOUS_HOLDER],
@@ -1343,13 +1353,16 @@ export class TerritoryAssignmentsService {
       },
       order: { createdAt: 'DESC' },
     });
+    // What moved, so «Отменить» can move it back (undo, 2 December 2026).
+    const moved: Record<string, string[]> = {};
     await this.assignments.manager.transaction(async (m) => {
       if (from && from.createdAt < a.createdAt) {
-        for (const table of [
-          TerritoryStreetMark,
-          TerritoryBusinessVisit,
-          TerritorySplit,
-        ]) {
+        for (const [key, table] of MARK_TABLES) {
+          const rows = await m.find(table, {
+            where: { assignmentId: a.id },
+            select: { id: true },
+          });
+          moved[key] = rows.map((r) => r.id);
           await m.update(
             table,
             { assignmentId: a.id },
@@ -1357,14 +1370,160 @@ export class TerritoryAssignmentsService {
           );
         }
       }
-      await m.delete(TerritoryAssignment, { id: a.id });
+      // Kept, not erased, with its own marks: retention erases it after a
+      // day. The database's rules (one open line, no overlap) count living
+      // lines only.
+      await m.softDelete(TerritoryAssignment, { id: a.id });
     });
-    await this.log(user, a, 'DELETE', {
-      number: t?.number,
-      ...TerritoryAssignmentsService.facts(a),
-    });
-    await this.releaseMeetings(user, a.territoryId);
+    const released = await this.releaseMeetings(user, a.territoryId);
+    await this.log(
+      user,
+      a,
+      'DELETE',
+      { number: t?.number, ...TerritoryAssignmentsService.facts(a) },
+      { from: from?.id ?? null, moved, released },
+    );
     return { ok: true };
+  }
+
+  /**
+   * «Отменить» after removing a line (undo, 2 December 2026): the same line,
+   * within ten minutes, by the right to correct it — its walk marks back from
+   * the line they went to, and the meetings that lost the territory with it
+   * get it back where it is still free and theirs, their conductor told.
+   */
+  async restore(user: AuthenticatedUser, id: string) {
+    await this.mustKeepOpen(user);
+    const tenantId = user.congregationId;
+    const a = await this.assignments.findOne({
+      where: { id, congregationId: tenantId },
+      withDeleted: true,
+    });
+    if (!a) throw new NotFoundException('Assignment not found');
+    if (!a.deletedAt) return { ok: true };
+    if (Date.now() - a.deletedAt.getTime() > LINE_UNDO_MS) {
+      throw new ConflictException(
+        refusal(
+          'TERRITORY_LINE_UNDO_EXPIRED',
+          'Too long since the delete; enter the line again instead.',
+        ),
+      );
+    }
+    const last = await this.assignments.manager.findOne(AuditLog, {
+      where: {
+        congregationId: tenantId,
+        entityType: 'territory_assignment',
+        entityId: id,
+        action: 'DELETE',
+      },
+      order: { createdAt: 'DESC' },
+    });
+    const kept = last?.beforeJson
+      ? (JSON.parse(last.beforeJson) as {
+          from?: string | null;
+          moved?: Record<string, string[]>;
+          released?: string[];
+        })
+      : {};
+    let done = 0;
+    try {
+      await this.assignments.manager.transaction(async (m) => {
+        const r = await m
+          .createQueryBuilder()
+          .update(TerritoryAssignment)
+          .set({ deletedAt: null })
+          .where(
+            'id = :id AND congregation_id = :c AND deleted_at IS NOT NULL',
+            { id, c: tenantId },
+          )
+          .execute();
+        done = r.affected ?? 0;
+        if (!done || !kept.from) return;
+        for (const [key, table] of MARK_TABLES) {
+          const ids = kept.moved?.[key] ?? [];
+          if (ids.length === 0) continue;
+          await m.update(
+            table,
+            { id: In(ids), assignmentId: kept.from },
+            { assignmentId: id },
+          );
+        }
+      });
+    } catch (e) {
+      this.refused(e);
+    }
+    if (!done) return { ok: true };
+    await this.log(user, a, 'RESTORE', TerritoryAssignmentsService.facts(a));
+    await this.retieMeetings(user, a.territoryId, kept.released ?? []);
+    return { ok: true };
+  }
+
+  /**
+   * The meetings a removal released, given their territory back when they
+   * still have none, have not begun, and may go there again; their conductor
+   * hears it — he was told it was taken off.
+   */
+  private async retieMeetings(
+    user: AuthenticatedUser,
+    territoryId: string,
+    ids: string[],
+  ): Promise<void> {
+    if (ids.length === 0) return;
+    const tenantId = user.congregationId;
+    const c = await this.congregations.findOne({
+      where: { id: tenantId },
+      select: { id: true, timezone: true },
+    });
+    const now = new Date();
+    const today = todayIn(now, c?.timezone);
+    const nowMinutes = minutesOfDayIn(now, c?.timezone);
+    const t = await this.territories.findOne({
+      where: { id: territoryId, congregationId: tenantId },
+      select: { id: true, number: true },
+    });
+    const rows = await this.meetings.find({
+      where: {
+        congregationId: tenantId,
+        id: In(ids),
+        territoryId: IsNull(),
+        cancelledAt: IsNull(),
+      },
+    });
+    for (const m of rows) {
+      const date = addDays(m.weekStartDate, m.dayOfWeek - 1);
+      if (meetingHasBegun(date, m.startTime, today, nowMinutes)) continue;
+      m.territoryId = territoryId;
+      if (!(await this.meetingStillHolds(m))) continue;
+      const r = await this.meetings.update(
+        { id: m.id, territoryId: IsNull() },
+        { territoryId },
+      );
+      if (!r.affected) continue;
+      await this.audit.logFact({
+        tenantId,
+        entityType: 'territory_assignment',
+        entityId: m.id,
+        action: 'UPDATE',
+        actorUserId: user.id,
+        detail: { meeting: m.id, territoryId, retied: true, date },
+      });
+      const conductor = m.conductorPublisherId
+        ? await this.publishers.findOne({
+            where: { id: m.conductorPublisherId, congregationId: tenantId },
+            select: { id: true, userId: true },
+          })
+        : null;
+      if (conductor?.userId && t) {
+        await this.notifications.notify({
+          tenantId,
+          userIds: [conductor.userId],
+          kind: 'territory_meeting_dropped',
+          key: `territory-meeting-back:${m.id}:${territoryId}:${Date.now()}`,
+          text: (lang) => meetingBackWords(t.number, date, lang),
+          data: { type: 'territory', territoryId },
+        });
+      }
+    }
   }
 
   // ------------------------------------------------- meetings for service --
@@ -1390,7 +1549,8 @@ export class TerritoryAssignmentsService {
   private async releaseMeetings(
     user: AuthenticatedUser,
     territoryId: string,
-  ): Promise<void> {
+  ): Promise<string[]> {
+    const released: string[] = [];
     const tenantId = user.congregationId;
     const c = await this.congregations.findOne({
       where: { id: tenantId },
@@ -1407,7 +1567,7 @@ export class TerritoryAssignmentsService {
         weekStartDate: MoreThanOrEqual(mondayOf(today)),
       },
     });
-    if (rows.length === 0) return;
+    if (rows.length === 0) return released;
     const t = await this.territories.findOne({
       where: { id: territoryId, congregationId: tenantId },
       select: { id: true, number: true },
@@ -1418,6 +1578,7 @@ export class TerritoryAssignmentsService {
       if (meetingHasBegun(date, m.startTime, today, nowMinutes)) continue;
       if (await this.meetingStillHolds(m)) continue;
       await this.meetings.update({ id: m.id }, { territoryId: null });
+      released.push(m.id);
       await this.audit.logFact({
         tenantId,
         entityType: 'territory_assignment',
@@ -1448,6 +1609,7 @@ export class TerritoryAssignmentsService {
         });
       }
     }
+    return released;
   }
 
   /**
@@ -1808,8 +1970,10 @@ export class TerritoryAssignmentsService {
   private async log(
     user: AuthenticatedUser,
     a: TerritoryAssignment,
-    action: 'CREATE' | 'UPDATE' | 'DELETE',
+    action: 'CREATE' | 'UPDATE' | 'DELETE' | 'RESTORE',
     detail: Record<string, unknown>,
+    /** For a removal: what «Отменить» needs to put back (ids only). */
+    kept?: Record<string, unknown>,
   ) {
     const number =
       detail.number ??
@@ -1819,19 +1983,33 @@ export class TerritoryAssignmentsService {
           select: { id: true, number: true },
         })
       )?.number;
+    const facts = {
+      territoryId: a.territoryId,
+      holder: a.holderName,
+      forGroup: a.forGroupName,
+      ...detail,
+      number,
+    };
+    if (kept && action === 'DELETE') {
+      // Kept as the entry's «before», never drawn as a line (see logEvent).
+      await this.audit.logEvent({
+        tenantId: user.congregationId,
+        entityType: 'territory_assignment',
+        entityId: a.id,
+        action,
+        actorUserId: user.id,
+        detail: facts,
+        kept,
+      });
+      return;
+    }
     await this.audit.logFact({
       tenantId: user.congregationId,
       entityType: 'territory_assignment',
       entityId: a.id,
       action,
       actorUserId: user.id,
-      detail: {
-        territoryId: a.territoryId,
-        holder: a.holderName,
-        forGroup: a.forGroupName,
-        ...detail,
-        number,
-      },
+      detail: facts,
     });
   }
 }
