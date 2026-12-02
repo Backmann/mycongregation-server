@@ -28,6 +28,8 @@ export type HistoryKind =
   | 'corrected'
   /** A line entered by mistake, removed. */
   | 'removed'
+  /** A removed line given back by «Отменить» (2 December 2026). */
+  | 'restored'
   /** The territory itself: boundary, card, held back for a join, … */
   | 'territory'
   /** Steps the desk does not show (links, printing, meetings). */
@@ -37,7 +39,7 @@ export type HistoryKind =
 export const HISTORY_FILTERS: Record<string, HistoryKind[]> = {
   given: ['given', 'transferred'],
   back: ['worked', 'returned', 'campaign'],
-  fixes: ['corrected', 'removed', 'past'],
+  fixes: ['corrected', 'removed', 'restored', 'past'],
   territory: ['territory'],
 };
 
@@ -76,6 +78,7 @@ export function historyKind(
   }
   const has = (k: string) => !!d && k in d;
   if (action === 'DELETE') return 'removed';
+  if (action === 'RESTORE') return 'restored';
   if (action === 'CREATE') {
     if (has('campaign')) return 'campaign';
     if (has('transferredFrom')) return 'transferred';

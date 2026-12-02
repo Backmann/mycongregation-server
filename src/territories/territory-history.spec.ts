@@ -42,6 +42,10 @@ describe('territory history: naming the steps the journal kept', () => {
     expect(k('DELETE', { assignedOn: '2026-11-01', holder: 'A' })).toBe(
       'removed',
     );
+    // Undone: the line lives again, and the history says so.
+    expect(k('RESTORE', { assignedOn: '2026-11-01', holder: 'A' })).toBe(
+      'restored',
+    );
   });
 
   it('keeps links, printing and meetings out of the desk', () => {
@@ -85,7 +89,12 @@ describe('territory history: naming the steps the journal kept', () => {
       'returned',
       'campaign',
     ]);
-    expect(kindsOf('fixes')).toEqual(['corrected', 'removed', 'past']);
+    expect(kindsOf('fixes')).toEqual([
+      'corrected',
+      'removed',
+      'restored',
+      'past',
+    ]);
     expect(kindsOf('nothing')).toBeNull();
     expect(kindsOf(undefined)).toBeNull();
   });

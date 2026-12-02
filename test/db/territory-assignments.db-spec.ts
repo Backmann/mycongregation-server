@@ -1385,6 +1385,31 @@ describe('territory assignments (real database)', () => {
       expect(late.body.code).toBe('TERRITORY_LINE_UNDO_EXPIRED');
     });
 
+    it('not onto a territory archived since; the history says it is back', async () => {
+      await verify();
+      const a = await giveToHolder();
+      await h.as('keeper').delete(`/territories/assignments/${a.id}`);
+      await h.sql(`UPDATE territories SET archived_at = now() WHERE id = $1`, [
+        territoryId,
+      ]);
+      const refused = await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/restore`);
+      expect(refused.status).toBe(404);
+      expect(await lineKept(a.id)).toBe(true);
+      await h.sql(`UPDATE territories SET archived_at = NULL WHERE id = $1`, [
+        territoryId,
+      ]);
+      await h.as('keeper').post(`/territories/assignments/${a.id}/restore`);
+      const hist = await h
+        .as('keeper')
+        .get(`/territories/history?territoryId=${territoryId}`);
+      const kinds = ((hist.body.items ?? hist.body) as { kind: string }[]).map(
+        (i) => i.kind,
+      );
+      expect(kinds.slice(0, 2)).toEqual(['restored', 'removed']);
+    });
+
     it('a removed line does not stop the right one; it does not come back over it', async () => {
       await verify();
       const wrong = await giveToHolder();

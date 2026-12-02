@@ -1375,14 +1375,20 @@ export class TerritoryAssignmentsService {
       // lines only.
       await m.softDelete(TerritoryAssignment, { id: a.id });
     });
-    const released = await this.releaseMeetings(user, a.territoryId);
-    await this.log(
-      user,
-      a,
-      'DELETE',
-      { number: t?.number, ...TerritoryAssignmentsService.facts(a) },
-      { from: from?.id ?? null, moved, released },
-    );
+    let released: string[] = [];
+    try {
+      released = await this.releaseMeetings(user, a.territoryId);
+    } finally {
+      // Written whatever the meetings did: without it «Отменить» could not
+      // move the marks back.
+      await this.log(
+        user,
+        a,
+        'DELETE',
+        { number: t?.number, ...TerritoryAssignmentsService.facts(a) },
+        { from: from?.id ?? null, moved, released },
+      );
+    }
     return { ok: true };
   }
 
@@ -1428,6 +1434,20 @@ export class TerritoryAssignmentsService {
     let done = 0;
     try {
       await this.assignments.manager.transaction(async (m) => {
+        if (!a.completedOn && !a.returnedOn) {
+          // An open line holds the territory: the same locks and rules as
+          // giving it out — not on a territory archived or held back for a
+          // join since, not to someone who may no longer hold one.
+          const [still] = await m.query<{ id: string; number: string }[]>(
+            `SELECT id, number FROM territories
+              WHERE id = $1 AND congregation_id = $2 AND archived_at IS NULL
+              FOR SHARE`,
+            [a.territoryId, tenantId],
+          );
+          if (!still) throw new NotFoundException('Territory not found');
+          await mustNotBeHeldBack(m, tenantId, still.id, still.number, false);
+          await assertAssignable(m, tenantId, [a.publisherId]);
+        }
         const r = await m
           .createQueryBuilder()
           .update(TerritoryAssignment)

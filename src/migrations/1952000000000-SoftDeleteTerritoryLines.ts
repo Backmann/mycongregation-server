@@ -7,6 +7,13 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * count living lines only; a kept line must not stop the right one from
  * being entered.
  */
+async function hasOverlapRule(q: QueryRunner): Promise<boolean> {
+  const rows = (await q.query(
+    `SELECT 1 FROM pg_constraint WHERE conname = 'territory_assignments_no_overlap'`,
+  )) as unknown[];
+  return rows.length > 0;
+}
+
 export class SoftDeleteTerritoryLines1952000000000 implements MigrationInterface {
   name = 'SoftDeleteTerritoryLines1952000000000';
 
@@ -22,17 +29,21 @@ export class SoftDeleteTerritoryLines1952000000000 implements MigrationInterface
          ON "territory_assignments" ("territory_id")
          WHERE "completed_on" IS NULL AND "returned_on" IS NULL AND "deleted_at" IS NULL`,
     );
-    await queryRunner.query(
-      `ALTER TABLE "territory_assignments" DROP CONSTRAINT IF EXISTS "territory_assignments_no_overlap"`,
-    );
-    await queryRunner.query(
-      `ALTER TABLE "territory_assignments"
-         ADD CONSTRAINT "territory_assignments_no_overlap"
-         EXCLUDE USING gist (
-           territory_id WITH =,
-           daterange(assigned_on, COALESCE(completed_on, returned_on), '[)') WITH &&
-         ) WHERE ("deleted_at" IS NULL)`,
-    );
+    // Only where it stands: 1931800000000 left it out on a database whose
+    // lines overlapped, and that choice is kept.
+    if (await hasOverlapRule(queryRunner)) {
+      await queryRunner.query(
+        `ALTER TABLE "territory_assignments" DROP CONSTRAINT "territory_assignments_no_overlap"`,
+      );
+      await queryRunner.query(
+        `ALTER TABLE "territory_assignments"
+           ADD CONSTRAINT "territory_assignments_no_overlap"
+           EXCLUDE USING gist (
+             territory_id WITH =,
+             daterange(assigned_on, COALESCE(completed_on, returned_on), '[)') WITH &&
+           ) WHERE ("deleted_at" IS NULL)`,
+      );
+    }
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
@@ -40,17 +51,19 @@ export class SoftDeleteTerritoryLines1952000000000 implements MigrationInterface
     await queryRunner.query(
       `DELETE FROM "territory_assignments" WHERE "deleted_at" IS NOT NULL`,
     );
-    await queryRunner.query(
-      `ALTER TABLE "territory_assignments" DROP CONSTRAINT IF EXISTS "territory_assignments_no_overlap"`,
-    );
-    await queryRunner.query(
-      `ALTER TABLE "territory_assignments"
-         ADD CONSTRAINT "territory_assignments_no_overlap"
-         EXCLUDE USING gist (
-           territory_id WITH =,
-           daterange(assigned_on, COALESCE(completed_on, returned_on), '[)') WITH &&
-         )`,
-    );
+    if (await hasOverlapRule(queryRunner)) {
+      await queryRunner.query(
+        `ALTER TABLE "territory_assignments" DROP CONSTRAINT "territory_assignments_no_overlap"`,
+      );
+      await queryRunner.query(
+        `ALTER TABLE "territory_assignments"
+           ADD CONSTRAINT "territory_assignments_no_overlap"
+           EXCLUDE USING gist (
+             territory_id WITH =,
+             daterange(assigned_on, COALESCE(completed_on, returned_on), '[)') WITH &&
+           )`,
+      );
+    }
     await queryRunner.query(
       `DROP INDEX IF EXISTS "UQ_territory_assignments_open"`,
     );
