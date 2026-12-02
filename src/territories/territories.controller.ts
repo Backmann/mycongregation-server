@@ -503,6 +503,16 @@ export class TerritoriesController {
     return this.given.remove(user, id);
   }
 
+  /** «Отменить» after removing a line: the same line, within minutes. */
+  @Post('assignments/:id/restore')
+  @HttpCode(200)
+  restoreAssignment(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.given.restore(user, id);
+  }
+
   // «Не посещать» kept by hand (12 November 2026).
   @Get('no-calls/review')
   noCallsReview(@CurrentUser() user: AuthenticatedUser) {

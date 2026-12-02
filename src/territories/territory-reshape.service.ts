@@ -176,7 +176,8 @@ export class TerritoryReshapeService {
   ): Promise<string | null> {
     const [row] = await m.query<{ last: string | null }[]>(
       `SELECT MAX(completed_on)::text AS last FROM territory_assignments
-        WHERE territory_id = $1 AND ($2::date IS NULL OR completed_on >= $2::date)`,
+        WHERE territory_id = $1 AND deleted_at IS NULL
+          AND ($2::date IS NULL OR completed_on >= $2::date)`,
       [t.id, t.workedFrom],
     );
     return (

@@ -23,6 +23,7 @@ const TABLES = [
   'territory_no_calls',
   'pioneer_meetings',
   'external_congregations',
+  'territory_assignments',
 ];
 const SRC = join(__dirname, '..');
 const NOT_READERS = [/^migrations\//, /\.spec\.ts$/, /^anon-copy\/plan\.ts$/];

@@ -309,3 +309,32 @@ export function meetingDroppedWords(
       };
   }
 }
+
+/**
+ * A removal undone (2 December 2026): the territory taken off a meeting a
+ * moment ago is on it again. The conductor was told it was taken off.
+ */
+export function meetingBackWords(
+  number: string,
+  dateISO: string,
+  lang: SupportedLanguage,
+): Words {
+  const day = dayMonth(dateISO, lang);
+  switch (lang) {
+    case 'en':
+      return {
+        title: `Territory ${number} is on your meeting again`,
+        body: `The change was undone: ${day} goes to territory ${number} as before.`,
+      };
+    case 'de':
+      return {
+        title: `Gebiet ${number} wieder am Treffpunkt`,
+        body: `Die Änderung wurde zurückgenommen: Am ${day} geht es wie vorher in Gebiet ${number}.`,
+      };
+    default:
+      return {
+        title: `Участок ${number} снова на встрече`,
+        body: `Изменение отменили: ${day} — снова участок ${number}, как и было.`,
+      };
+  }
+}

@@ -193,6 +193,9 @@ const ERASED_NOW: ReadonlySet<string> = new Set([
   'elder-tasks',
   'pioneer-spells',
   'territory-no-calls',
+  // A removed S-13 line: its own walk marks go with it (CASCADE); nothing
+  // else points at a line.
+  'territory-lines',
   'special-events',
   'talk-exchange',
   'visiting-speakers',
@@ -226,6 +229,11 @@ const SHORT_KEEP: Readonly<
     keep: { days: 1 },
     basis:
       'Снятый адрес «не посещать» не хранят; день — только ради «Отменить» (10 минут)',
+  },
+  'territory-lines': {
+    keep: { days: 1 },
+    basis:
+      'Строка S-13, удалённая как ошибочная; день — только ради «Отменить» (10 минут)',
   },
 };
 
@@ -562,6 +570,7 @@ export const RETENTION_RULES: RetentionRule[] = [
       [SpecialEvent, 'special-events'],
       [TalkExchange, 'talk-exchange'],
       [TerritoryNoCall, 'territory-no-calls'],
+      [TerritoryAssignment, 'territory-lines'],
       [VisitingSpeaker, 'visiting-speakers'],
     ] as const
   ).map(
