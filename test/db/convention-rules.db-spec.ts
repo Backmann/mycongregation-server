@@ -43,7 +43,7 @@ describe('convention rules (real database)', () => {
   const item = async () =>
     h.sql<{ week: string; by_rule: boolean; source: string }>(
       `SELECT to_char(week_start_date, 'YYYY-MM-DD') AS week, by_rule, source
-         FROM meeting_announcements WHERE congregation_id = $1 AND source = 'assembly_screens'`,
+         FROM meeting_announcements WHERE congregation_id = $1 AND source = 'assembly_screens' AND deleted_at IS NULL`,
       [tenant],
     );
 
@@ -209,7 +209,7 @@ describe('convention rules (real database)', () => {
   it('deleted by a writer from the week, it does not come back either', async () => {
     const id = (
       await h.sql<{ id: string }>(
-        `SELECT id FROM meeting_announcements WHERE congregation_id = $1 AND source = 'assembly_screens'`,
+        `SELECT id FROM meeting_announcements WHERE congregation_id = $1 AND source = 'assembly_screens' AND deleted_at IS NULL`,
         [tenant],
       )
     )[0].id;
@@ -269,7 +269,7 @@ describe('convention rules (real database)', () => {
   it('an item a writer carried, or the chairman ticked, stays where it is', async () => {
     const id = (
       await h.sql<{ id: string }>(
-        `SELECT id FROM meeting_announcements WHERE congregation_id = $1 AND source = 'assembly_screens'`,
+        `SELECT id FROM meeting_announcements WHERE congregation_id = $1 AND source = 'assembly_screens' AND deleted_at IS NULL`,
         [tenant],
       )
     )[0].id;
@@ -281,7 +281,7 @@ describe('convention rules (real database)', () => {
     await moveAssembly(addDays(ASSEMBLY, 7));
     await rules.forCongregation(tenant);
     const rows = await h.sql<{ week: string; kind: string }>(
-      `SELECT to_char(week_start_date, 'YYYY-MM-DD') AS week, event_type AS kind FROM meeting_announcements WHERE congregation_id = $1 AND source = 'assembly_screens'`,
+      `SELECT to_char(week_start_date, 'YYYY-MM-DD') AS week, event_type AS kind FROM meeting_announcements WHERE congregation_id = $1 AND source = 'assembly_screens' AND deleted_at IS NULL`,
       [tenant],
     );
     expect(rows).toEqual([{ week: addDays(THIS, 7), kind: 'weekend' }]);
@@ -306,7 +306,7 @@ describe('convention rules (real database)', () => {
     // As a writer's «carry» leaves it: another week, carried_from set.
     const id = (
       await h.sql<{ id: string }>(
-        `SELECT id FROM meeting_announcements WHERE congregation_id = $1 AND source = 'assembly_screens'`,
+        `SELECT id FROM meeting_announcements WHERE congregation_id = $1 AND source = 'assembly_screens' AND deleted_at IS NULL`,
         [tenant],
       )
     )[0].id;

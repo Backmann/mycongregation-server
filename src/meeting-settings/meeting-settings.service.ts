@@ -1,3 +1,4 @@
+import { isUniqueViolation, unDelete } from '../common/un-delete';
 import {
   ConflictException,
   Injectable,
@@ -279,7 +280,60 @@ export class MeetingSettingsService {
       );
     }
     await this.note(row, null, true);
-    await this.repo.remove(row);
+    // Kept, not erased (undo stage 2); the unique start date counts living
+    // versions only.
+    await this.repo.softDelete({ id: row.id, congregationId: tenantId });
+  }
+
+  /**
+   * «Отменить» after a delete: the same version — while it has still not
+   * started, and when no version was saved for its date since.
+   */
+  async restore(tenantId: string, id: string): Promise<MeetingSettings> {
+    const row = await this.repo.findOne({
+      where: { id, congregationId: tenantId },
+      withDeleted: true,
+    });
+    if (!row) {
+      throw new NotFoundException('Meeting settings version not found');
+    }
+    if (!row.deletedAt) return row;
+    const today = await this.clock.todayFor(tenantId);
+    if (row.effectiveFrom <= mondayOf(today)) {
+      throw new ConflictException(
+        refusal(
+          'SCHEDULE_VERSION_IN_FORCE',
+          'This schedule version would already be in force; save it again instead.',
+        ),
+      );
+    }
+    try {
+      if (await unDelete(this.repo, id, tenantId)) {
+        row.deletedAt = null;
+        try {
+          await this.auditLog.logEvent({
+            tenantId,
+            entityType: 'meeting_settings',
+            entityId: id,
+            action: 'RESTORE',
+            detail: journalShape(row),
+          });
+        } catch {
+          // A journal that fails must never take the work down with it.
+        }
+      }
+    } catch (e) {
+      if (isUniqueViolation(e)) {
+        throw new ConflictException(
+          refusal(
+            'SCHEDULE_VERSION_TAKEN',
+            'A schedule version for this date was saved since.',
+          ),
+        );
+      }
+      throw e;
+    }
+    return this.repo.findOneOrFail({ where: { id, congregationId: tenantId } });
   }
 
   /** Everything the settings screen needs in one call. */

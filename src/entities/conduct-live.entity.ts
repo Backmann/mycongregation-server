@@ -1,11 +1,11 @@
 import {
   Column,
+  DeleteDateColumn,
   Entity,
   Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
-  Unique,
   UpdateDateColumn,
 } from 'typeorm';
 import { Congregation } from './congregation.entity';
@@ -30,7 +30,15 @@ import { Congregation } from './congregation.entity';
  * corrects its clock by the `serverNow` each answer carries.
  */
 @Entity('conduct_live')
-@Unique(['congregationId', 'weekStartDate', 'eventType', 'room', 'practice'])
+// One per week among the living (undo stage 2: a wiped one is kept a day).
+@Index(
+  'UQ_conduct_live_week',
+  ['congregationId', 'weekStartDate', 'eventType', 'room', 'practice'],
+  {
+    unique: true,
+    where: '"deleted_at" IS NULL',
+  },
+)
 @Index(['updatedAt'])
 export class ConductLive {
   @PrimaryGeneratedColumn('uuid')
@@ -103,4 +111,8 @@ export class ConductLive {
 
   @UpdateDateColumn({ type: 'timestamptz', name: 'updated_at' })
   updatedAt!: Date;
+
+  /** Kept for «Отменить» after a wipe (undo stage 2); erased after a day. */
+  @DeleteDateColumn({ type: 'timestamptz', name: 'deleted_at' })
+  deletedAt!: Date | null;
 }

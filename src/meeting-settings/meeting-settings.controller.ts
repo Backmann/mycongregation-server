@@ -61,4 +61,15 @@ export class MeetingSettingsController {
   remove(@TenantId() tenantId: string, @Param('id', ParseUUIDPipe) id: string) {
     return this.service.remove(tenantId, id);
   }
+
+  /** «Отменить» after a delete: the same version, if not yet in force. */
+  @Roles(UserRole.ADMIN)
+  @Post(':id/restore')
+  @HttpCode(HttpStatus.OK)
+  restore(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.restore(tenantId, id);
+  }
 }

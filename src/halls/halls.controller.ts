@@ -58,4 +58,15 @@ export class HallsController {
   ) {
     return this.service.remove(congregationId, id);
   }
+
+  /** «Отменить» after a delete: the same hall comes back. */
+  @Roles(UserRole.ADMIN)
+  @Post(':id/restore')
+  @HttpCode(HttpStatus.OK)
+  restore(
+    @TenantId() congregationId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.restore(congregationId, id);
+  }
 }

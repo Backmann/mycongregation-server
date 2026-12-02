@@ -1,3 +1,4 @@
+import { isUniqueViolation, unDelete } from '../common/un-delete';
 import {
   ConflictException,
   Injectable,
@@ -175,9 +176,9 @@ export class CartLocationsService {
         ),
       );
     }
-    // `remove` clears the entity's id: keep it for the journal.
+    // Kept, not erased (undo stage 2): unused, so nothing points at it.
     const removedId = row.id;
-    await this.repo.remove(row);
+    await this.repo.softDelete({ id: removedId, congregationId });
     await this.auditLog.logEvent({
       tenantId: congregationId,
       entityType: 'cart_location',
@@ -185,5 +186,24 @@ export class CartLocationsService {
       action: 'DELETE',
       detail: { name: row.name, address: row.address },
     });
+  }
+
+  /** «Отменить» after a delete: the same place. Twice is once. */
+  async restore(congregationId: string, id: string): Promise<CartLocation> {
+    const row = await this.repo.findOne({
+      where: { id, congregationId },
+      withDeleted: true,
+    });
+    if (!row) throw new NotFoundException('Location not found');
+    if (row.deletedAt && (await unDelete(this.repo, id, congregationId))) {
+      await this.auditLog.logEvent({
+        tenantId: congregationId,
+        entityType: 'cart_location',
+        entityId: id,
+        action: 'RESTORE',
+        detail: { name: row.name, address: row.address },
+      });
+    }
+    return this.getById(congregationId, id);
   }
 }

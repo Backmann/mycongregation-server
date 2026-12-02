@@ -44,8 +44,8 @@ describe('a trial run of the meeting, wiped (real database)', () => {
   const left = async (week: string) =>
     (
       await h.sql<{ runs: number; lives: number }>(
-        `SELECT (SELECT count(*)::int FROM conduct_runs WHERE week_start_date = $1 AND event_type = 'weekend') AS runs,
-                (SELECT count(*)::int FROM conduct_live WHERE week_start_date = $1 AND event_type = 'weekend') AS lives`,
+        `SELECT (SELECT count(*)::int FROM conduct_runs WHERE week_start_date = $1 AND event_type = 'weekend' AND deleted_at IS NULL) AS runs,
+                (SELECT count(*)::int FROM conduct_live WHERE week_start_date = $1 AND event_type = 'weekend' AND deleted_at IS NULL) AS lives`,
         [week],
       )
     )[0];

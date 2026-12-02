@@ -1,3 +1,4 @@
+import { isUniqueViolation } from '../common/un-delete';
 import {
   BadRequestException,
   ConflictException,
@@ -273,13 +274,118 @@ export class ConductRunsService {
       eventType: kind,
       room: MAIN_ROOM,
     };
-    const result = await this.runs.delete(where);
-    const run = await this.live.delete(where);
+    // Kept, not erased (undo stage 2, 3 December 2026): the seconds of a
+    // meeting cannot be timed again, so «Отменить» gives back both — one
+    // moment for both, which tells this wipe from an earlier one. Retention
+    // erases them after a day.
+    const at = new Date();
+    const result = await this.runs
+      .createQueryBuilder()
+      .update()
+      .set({ deletedAt: at })
+      .where(where)
+      // Only the living: an earlier wipe of the week keeps its own moment.
+      .andWhere('deleted_at IS NULL')
+      .execute();
+    const run = await this.live
+      .createQueryBuilder()
+      .update()
+      .set({ deletedAt: at })
+      .where(where)
+      // Only the living: an earlier wipe of the week keeps its own moment.
+      .andWhere('deleted_at IS NULL')
+      .execute();
     // «Это была проба»: what that week taught the forecast goes too.
     await this.teach(() =>
       this.averages?.forget(user.congregationId, week, kind),
     );
     return { result: (result.affected ?? 0) > 0, run: (run.affected ?? 0) > 0 };
+  }
+
+  /**
+   * «Отменить» after «это была проба»: the result and the run of that week
+   * come back as they were wiped, by the same people, and the forecast
+   * learns the result again. Not over a run started for the week since.
+   */
+  async restore(
+    user: AuthenticatedUser,
+    weekStartDate: string,
+    kind: ConductKind = EventType.MIDWEEK,
+  ): Promise<{ result: boolean; run: boolean }> {
+    const week = this.monday(weekStartDate);
+    if (
+      user.role !== UserRole.ADMIN &&
+      !(await this.isChairman(user, week, kind)) &&
+      !(await this.isTimekeeper(user, week, kind))
+    ) {
+      throw new ForbiddenException(
+        refusal(
+          'CONDUCT_RUN_FORBIDDEN',
+          'Only the chairman or the timekeeper of that week wipes how the meeting ran.',
+        ),
+      );
+    }
+    const where = {
+      congregationId: user.congregationId,
+      weekStartDate: week,
+      eventType: kind,
+      room: MAIN_ROOM,
+    };
+    // The last wipe of that week: rows wiped at that one moment.
+    const last = await this.runs.manager.query<{ at: Date | null }[]>(
+      `SELECT max(at) AS at FROM (
+         SELECT deleted_at AS at FROM conduct_runs
+          WHERE congregation_id = $1 AND week_start_date = $2
+            AND event_type = $3 AND room = $4 AND deleted_at IS NOT NULL
+         UNION ALL
+         SELECT deleted_at FROM conduct_live
+          WHERE congregation_id = $1 AND week_start_date = $2
+            AND event_type = $3 AND room = $4 AND deleted_at IS NOT NULL
+       ) w`,
+      [user.congregationId, week, kind, MAIN_ROOM],
+    );
+    const at = last[0]?.at;
+    if (!at) return { result: false, run: false };
+    let result = 0;
+    let run = 0;
+    try {
+      await this.runs.manager.transaction(async (m) => {
+        const back = (table: typeof ConductRun | typeof ConductLive) =>
+          m
+            .createQueryBuilder()
+            .update(table)
+            .set({ deletedAt: null })
+            .where(where)
+            .andWhere('deleted_at = :at', { at })
+            .execute();
+        result = (await back(ConductRun)).affected ?? 0;
+        run = (await back(ConductLive)).affected ?? 0;
+      });
+    } catch (e) {
+      if (isUniqueViolation(e)) {
+        throw new ConflictException(
+          refusal(
+            'CONDUCT_RUN_STARTED_AGAIN',
+            'A run of this meeting was started since; it stands.',
+          ),
+        );
+      }
+      throw e;
+    }
+    if (result > 0) {
+      const saved = await this.runs.findOne({ where });
+      if (saved) {
+        await this.teach(() =>
+          this.averages?.record(
+            user.congregationId,
+            week,
+            kind,
+            saved.segments,
+          ),
+        );
+      }
+    }
+    return { result: result > 0, run: run > 0 };
   }
 
   /**

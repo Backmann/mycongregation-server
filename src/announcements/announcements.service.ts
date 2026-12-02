@@ -1,3 +1,4 @@
+import { isUniqueViolation, unDelete } from '../common/un-delete';
 import {
   BadRequestException,
   ConflictException,
@@ -475,7 +476,7 @@ export class AnnouncementsService {
   async journal(
     user: AuthenticatedUser,
     a: MeetingAnnouncement,
-    action: 'CREATE' | 'UPDATE' | 'DELETE',
+    action: 'CREATE' | 'UPDATE' | 'DELETE' | 'RESTORE',
     extra: Record<string, true> = {},
   ): Promise<void> {
     try {
@@ -643,7 +644,9 @@ export class AnnouncementsService {
   async remove(user: AuthenticatedUser, id: string): Promise<void> {
     await this.assertWriter(user);
     const a = await this.own(user, id);
-    await this.repo.remove({ ...a });
+    // Kept, not erased (undo stage 2): its words exist nowhere else.
+    // Retention erases it with its week, as any announcement.
+    await this.repo.softDelete({ id: a.id, congregationId: a.congregationId });
     // An item the guidelines put there comes back every day unless its removal
     // is remembered (R-05): taken off is a decision.
     if (a.byRule && a.sourceKey) {
@@ -660,6 +663,51 @@ export class AnnouncementsService {
         .execute();
     }
     await this.journal(user, a, 'DELETE');
+  }
+
+  /**
+   * «Отменить» after a delete: the same words for the same meeting; one the
+   * guidelines put there is no longer remembered as taken off. Twice is once.
+   */
+  async restore(
+    user: AuthenticatedUser,
+    id: string,
+  ): Promise<AnnouncementView> {
+    await this.assertWriter(user);
+    const a = await this.repo.findOne({
+      where: { id, congregationId: user.congregationId },
+      withDeleted: true,
+    });
+    if (!a) {
+      throw new NotFoundException(
+        refusal('ANNOUNCEMENT_NOT_FOUND', 'Announcement not found.'),
+      );
+    }
+    if (a.deletedAt) {
+      let back = false;
+      try {
+        back = await unDelete(this.repo, a.id, user.congregationId);
+      } catch (e) {
+        // The guidelines put the same item there again since: it stands.
+        if (isUniqueViolation(e)) {
+          throw new ConflictException(
+            refusal(
+              'ANNOUNCEMENT_BACK_ALREADY',
+              'The same announcement is there again already.',
+            ),
+          );
+        }
+        throw e;
+      }
+      if (back && a.byRule && a.sourceKey) {
+        await this.repo.manager.delete(AnnouncementDismissal, {
+          congregationId: a.congregationId,
+          sourceKey: a.sourceKey.replace(/\.(midweek|weekend)$/, ''),
+        });
+      }
+      if (back) await this.journal(user, a, 'RESTORE');
+    }
+    return view(await this.own(user, id));
   }
 
   /** Ticked as read aloud — by the chairman of that meeting, or a writer. */
