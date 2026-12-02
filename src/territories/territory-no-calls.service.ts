@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   BadRequestException,
   ForbiddenException,
   Injectable,
@@ -43,6 +44,9 @@ export function addressKey(address: string): string {
  * records that something changed and on which territory, never the address
  * itself — the same rule as for contact details.
  */
+/** How long after a delete «Отменить» may give an address back. */
+const NO_CALL_UNDO_MS = 10 * 60 * 1000;
+
 @Injectable()
 export class TerritoryNoCallsService {
   constructor(
@@ -128,7 +132,7 @@ export class TerritoryNoCallsService {
     user: AuthenticatedUser,
     n: TerritoryNoCall,
     number: string,
-    action: 'CREATE' | 'UPDATE' | 'DELETE',
+    action: 'CREATE' | 'UPDATE' | 'DELETE' | 'RESTORE',
     detail: Record<string, unknown>,
   ) {
     return this.audit.logFact({
@@ -215,9 +219,55 @@ export class TerritoryNoCallsService {
     const n = await this.noCallOf(user, id);
     await this.mustDecide(user, n);
     const t = await this.territories.findOne({ where: { id: n.territoryId } });
-    await this.noCalls.delete({ id: n.id });
+    // Kept, not erased (undo stage 1, 2 December 2026), so «Отменить» can
+    // give it back. Retention erases a deleted address after 30 days; until
+    // then nothing that lists, counts or prints addresses sees it.
+    await this.noCalls.softDelete({ id: n.id });
     await this.log(user, n, t?.number ?? '', 'DELETE', {});
     return { ok: true };
+  }
+
+  /**
+   * «Отменить» after a delete: the same address, its date and review, by
+   * the same right as the delete — not when it was noted again since.
+   */
+  async restore(user: AuthenticatedUser, id: string) {
+    const n = await this.noCalls.findOne({
+      where: { id, congregationId: user.congregationId },
+      withDeleted: true,
+    });
+    if (!n) throw new NotFoundException('Address not found');
+    await this.mustDecide(user, n);
+    if (!n.deletedAt) return this.shape(n);
+    // Right after the bin only: a deleted address stays on the territory it
+    // was on, and a reshape or recut since moves the living ones without it —
+    // brought back later it could sit on a territory it no longer lies in.
+    if (Date.now() - n.deletedAt.getTime() > NO_CALL_UNDO_MS) {
+      throw new ConflictException(
+        refusal(
+          'NO_CALL_UNDO_EXPIRED',
+          'Too long since the delete; note the address again instead.',
+        ),
+      );
+    }
+    await this.mustBeUnique(n.territoryId, n.address, n.id);
+    const done = await this.noCalls
+      .createQueryBuilder()
+      .update()
+      .set({ deletedAt: null })
+      .where('id = :id AND congregation_id = :c AND deleted_at IS NOT NULL', {
+        id: n.id,
+        c: user.congregationId,
+      })
+      .execute();
+    n.deletedAt = null;
+    if (done.affected) {
+      const t = await this.territories.findOne({
+        where: { id: n.territoryId },
+      });
+      await this.log(user, n, t?.number ?? '', 'RESTORE', {});
+    }
+    return this.shape(n);
   }
 
   /** «Оставить на 2 года»: the review moves two years from today. */

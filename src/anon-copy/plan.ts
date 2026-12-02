@@ -384,7 +384,7 @@ export const PLAN: Record<string, TablePlan> = {
   elder_tasks: table(
     copy(`id congregation_id area assignee_publisher_id due_date status
       done_at done_by_id elders_meeting_id created_by_id created_at
-      updated_at assignee_kind due_time kind kind_period`),
+      updated_at assignee_kind due_time kind kind_period deleted_at`),
     { title: 'label:Задача' },
     remove('details'),
   ),
@@ -539,7 +539,8 @@ export const PLAN: Record<string, TablePlan> = {
   ),
   pioneer_spells: table(
     copy(`id congregation_id publisher_id pioneer_type start_month end_month
-      no_quota_decided_on no_quota_ended_on created_by created_at updated_at`),
+      no_quota_decided_on no_quota_ended_on created_by created_at updated_at
+      deleted_at`),
     remove('note'),
   ),
   aux_pioneer_applications: table(

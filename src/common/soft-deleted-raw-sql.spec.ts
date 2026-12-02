@@ -14,7 +14,16 @@ import { join, relative } from 'path';
  * say something about `deleted_at`. The migrations, the anonymous copy's
  * column list and the tests are not readers.
  */
-const TABLES = ['auxiliary_pioneers', 'field_service_meetings'];
+const TABLES = [
+  'auxiliary_pioneers',
+  'field_service_meetings',
+  // Undo stage 1 (2 December 2026).
+  'elder_tasks',
+  'pioneer_spells',
+  'territory_no_calls',
+  'pioneer_meetings',
+  'external_congregations',
+];
 const SRC = join(__dirname, '..');
 const NOT_READERS = [/^migrations\//, /\.spec\.ts$/, /^anon-copy\/plan\.ts$/];
 

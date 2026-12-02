@@ -324,4 +324,13 @@ export class TasksController {
   remove(@TenantId() tenantId: string, @Param('id') id: string) {
     return this.service.removeTask(tenantId, id);
   }
+
+  /** «Отменить» after a delete: the same task comes back. */
+  @Post(':id/restore')
+  restore(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.restoreTask(tenantId, id);
+  }
 }

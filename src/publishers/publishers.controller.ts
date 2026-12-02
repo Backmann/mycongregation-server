@@ -490,6 +490,24 @@ export class PublishersController {
     );
   }
 
+  /** «Отменить» after removing a past spell: the same months come back. */
+  @UseGuards(ResponsibilityGuard)
+  @RequireResponsibility(ResponsibilityType.SECRETARY)
+  @Post(':id/pioneer-history/:spellId/restore')
+  restorePastPioneerSpell(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('spellId', ParseUUIDPipe) spellId: string,
+  ) {
+    return this.publishersService.restorePastPioneerSpell(
+      tenantId,
+      id,
+      spellId,
+      user?.id,
+    );
+  }
+
   /** What marking the card departed would take with it (23 October 2026). */
   @UseGuards(ResponsibilityGuard)
   @RequireResponsibility(ResponsibilityType.SECRETARY)

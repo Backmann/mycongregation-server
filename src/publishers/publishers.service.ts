@@ -1541,6 +1541,33 @@ export class PublishersService {
   }
 
   /** A closed spell written in error, taken out. */
+  /** «Отменить» after removing a past spell. */
+  async restorePastPioneerSpell(
+    tenantId: string,
+    id: string,
+    spellId: string,
+    actorUserId?: string,
+  ): Promise<PioneerHistory> {
+    const publisher = await this.findOne(tenantId, id);
+    const today = await this.clock.todayFor(tenantId);
+    const back = await this.pioneerSpells.restorePast({
+      congregationId: tenantId,
+      publisherId: id,
+      spellId,
+      todayIso: today,
+    });
+    if (back) {
+      await this.journalPioneerHistory(
+        tenantId,
+        publisher,
+        actorUserId,
+        null,
+        back,
+      );
+    }
+    return this.pioneerSpells.history(tenantId, id, today);
+  }
+
   async removePastPioneerSpell(
     tenantId: string,
     id: string,

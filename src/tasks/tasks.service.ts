@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { refusal } from '../common/errors/refusal';
 import { assertAssignable } from '../common/inactive';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -506,7 +511,72 @@ export class TasksService {
     });
     if (!entity) throw new NotFoundException('Task not found');
     await this.note('delete', entity, null);
-    await this.tasks.remove(entity);
+    // Kept, not erased (undo stage 1, 2 December 2026): its words are
+    // encrypted here and nowhere else — the journal never holds them — so
+    // an erased task could not be given back. Retention erases a deleted
+    // one after 30 days.
+    await this.tasks.softDelete({ id: entity.id, congregationId });
+  }
+
+  /**
+   * «Отменить» after a delete: the very task — words, brothers, deadline,
+   * meeting — comes back. Not over a task the app has raised again for the
+   * same turn since (two of one reminder), and twice is once.
+   */
+  async restoreTask(
+    congregationId: string,
+    id: string,
+  ): Promise<{ id: string; restored: boolean }> {
+    const row = await this.tasks.findOne({
+      where: { id, congregationId },
+      withDeleted: true,
+    });
+    if (!row) throw new NotFoundException('Task not found');
+    if (!row.deletedAt) return { id, restored: false };
+    if (row.kind && row.kindPeriod) {
+      // Open or done: one turn of a reminder is one task (the unique index
+      // uq_elder_tasks_kind_period over living rows).
+      const again = await this.tasks.count({
+        where: { congregationId, kind: row.kind, kindPeriod: row.kindPeriod },
+      });
+      if (again > 0) {
+        throw new ConflictException(
+          refusal(
+            'TASK_RAISED_AGAIN',
+            'The app has raised this task again since; the new one stands.',
+          ),
+        );
+      }
+    }
+    const done = await this.tasks
+      .createQueryBuilder()
+      .update()
+      .set({ deletedAt: null })
+      .where('id = :id AND congregation_id = :c AND deleted_at IS NOT NULL', {
+        id,
+        c: congregationId,
+      })
+      .execute();
+    // Two taps at once: the second finds it back already, and says nothing.
+    if (!done.affected) return { id, restored: false };
+    const back = await this.tasks.findOne({
+      where: { id, congregationId },
+      relations: { assignees: true },
+    });
+    if (back) {
+      try {
+        await this.auditLog.logEvent({
+          tenantId: congregationId,
+          entityType: 'elder_task',
+          entityId: id,
+          action: 'RESTORE',
+          detail: journalShape(back),
+        });
+      } catch {
+        // A journal that fails must never take the work down with it.
+      }
+    }
+    return { id, restored: true };
   }
 
   /**

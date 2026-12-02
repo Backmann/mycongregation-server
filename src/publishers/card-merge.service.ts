@@ -312,7 +312,7 @@ export class CardMergeService {
     await this.publishers.manager.query(
       `UPDATE elder_tasks SET status = 'done', done_at = now(), done_by_id = $3
         WHERE congregation_id = $1 AND kind = 'possible_duplicate'
-          AND kind_period = $2 AND status = 'open'`,
+          AND kind_period = $2 AND status = 'open' AND deleted_at IS NULL`,
       [tenantId, pairPeriod(keptId, mergedId), actor.id ?? null],
     );
     for (const uid of [done.payload.accounts.closedUserId].filter(Boolean)) {
@@ -894,13 +894,10 @@ export class CardMergeService {
 
     // Pioneer spells and auxiliary months that overlap: one side's stays.
     for (const table of ['pioneer_spells', 'auxiliary_pioneers'] as const) {
-      // A deleted auxiliary period (kept for «Отменить» since 30 November
-      // 2026) holds no month: it is no conflict. Brought back later, the
-      // restore asks the overlap rule again.
-      const live =
-        table === 'auxiliary_pioneers'
-          ? ' AND a.deleted_at IS NULL AND b.deleted_at IS NULL'
-          : '';
+      // A deleted period or spell (kept for «Отменить» since 30 November
+      // and 2 December 2026) holds no month: it is no conflict. Brought back
+      // later, the restore asks the overlap rule again.
+      const live = ' AND a.deleted_at IS NULL AND b.deleted_at IS NULL';
       const overlap: { a: string; b: string }[] = await m.query(
         `SELECT a.id AS a, b.id AS b FROM "${table}" a JOIN "${table}" b
             ON b.publisher_id = $2

@@ -361,6 +361,7 @@ column elder_tasks.assignee_publisher_id
 column elder_tasks.congregation_id
 column elder_tasks.created_at
 column elder_tasks.created_by_id
+column elder_tasks.deleted_at
 column elder_tasks.details
 column elder_tasks.done_at
 column elder_tasks.done_by_id
@@ -703,6 +704,7 @@ column pioneer_schools.updated_at
 column pioneer_spells.congregation_id
 column pioneer_spells.created_at
 column pioneer_spells.created_by
+column pioneer_spells.deleted_at
 column pioneer_spells.end_month
 column pioneer_spells.id
 column pioneer_spells.no_quota_decided_on
@@ -1016,6 +1018,7 @@ column territory_no_calls.address
 column territory_no_calls.congregation_id
 column territory_no_calls.created_at
 column territory_no_calls.created_by_user_id
+column territory_no_calls.deleted_at
 column territory_no_calls.id
 column territory_no_calls.noted_on
 column territory_no_calls.review_on

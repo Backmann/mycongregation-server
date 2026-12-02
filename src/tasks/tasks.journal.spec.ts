@@ -58,6 +58,7 @@ function harness(stored: Partial<ElderTask>) {
       save: async (e: ElderTask) => ({ ...e, id: e.id ?? 't-new' }),
       create: (e: Partial<ElderTask>) => ({ ...e }),
       remove: async () => undefined,
+      softDelete: async () => undefined,
     } as never,
     {} as never,
     {
