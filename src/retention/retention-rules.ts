@@ -213,6 +213,22 @@ const ids = async (
     (r) => r.id,
   );
 
+/**
+ * Deleted kinds whose undo is short and whose content is personal: kept no
+ * longer than the undo needs (review of undo stage 1, 2 December 2026). A
+ * «do not call» address comes back for ten minutes only; before stage 1 a
+ * delete erased it at once, as the review of addresses expects.
+ */
+const SHORT_KEEP: Readonly<
+  Record<string, Pick<SoftDeletedRule, 'keep' | 'basis'>>
+> = {
+  'territory-no-calls': {
+    keep: { days: 1 },
+    basis:
+      'Снятый адрес «не посещать» не хранят; день — только ради «Отменить» (10 минут)',
+  },
+};
+
 const STILL_NEEDED: Readonly<
   Record<string, Pick<SoftDeletedRule, 'keepWhile' | 'heldIds' | 'kept'>>
 > = {
@@ -553,9 +569,11 @@ export const RETENTION_RULES: RetentionRule[] = [
       kind: 'soft-deleted',
       key: `deleted:${key}`,
       what: 'Удалённые записи',
-      basis: 'Решение 31.10.2026 — окончательно стирать через 30 дней',
+      basis:
+        SHORT_KEEP[key]?.basis ??
+        'Решение 31.10.2026 — окончательно стирать через 30 дней',
       entity,
-      keep: { days: 30 },
+      keep: SHORT_KEEP[key]?.keep ?? { days: 30 },
       ...(STILL_NEEDED[key] ?? {}),
       ...(ERASED_NOW.has(key) ? { on: true as const } : {}),
     }),

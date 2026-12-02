@@ -533,30 +533,50 @@ export class TasksService {
     });
     if (!row) throw new NotFoundException('Task not found');
     if (!row.deletedAt) return { id, restored: false };
+    const raisedAgain = () =>
+      new ConflictException(
+        refusal(
+          'TASK_RAISED_AGAIN',
+          'The app has raised this task again since; the new one stands.',
+        ),
+      );
     if (row.kind && row.kindPeriod) {
       // Open or done: one turn of a reminder is one task (the unique index
       // uq_elder_tasks_kind_period over living rows).
       const again = await this.tasks.count({
         where: { congregationId, kind: row.kind, kindPeriod: row.kindPeriod },
       });
-      if (again > 0) {
-        throw new ConflictException(
-          refusal(
-            'TASK_RAISED_AGAIN',
-            'The app has raised this task again since; the new one stands.',
-          ),
-        );
-      }
+      if (again > 0) throw raisedAgain();
     }
-    const done = await this.tasks
+    // Not to a brother who can no longer be given a task (as on create).
+    const named = await this.tasks.manager
       .createQueryBuilder()
-      .update()
-      .set({ deletedAt: null })
-      .where('id = :id AND congregation_id = :c AND deleted_at IS NOT NULL', {
-        id,
-        c: congregationId,
-      })
-      .execute();
+      .select('publisher_id', 'id')
+      .from('elder_task_assignees', 'a')
+      .where('a.task_id = :id', { id })
+      .getRawMany<{ id: string }>();
+    await assertAssignable(
+      this.tasks.manager,
+      congregationId,
+      named.map((n) => n.id),
+    );
+    let done: { affected?: number | null };
+    try {
+      done = await this.tasks
+        .createQueryBuilder()
+        .update()
+        .set({ deletedAt: null })
+        .where('id = :id AND congregation_id = :c AND deleted_at IS NOT NULL', {
+          id,
+          c: congregationId,
+        })
+        .execute();
+    } catch (e) {
+      // The app raised the same turn between the check above and now: the
+      // living-rows index (uq_elder_tasks_kind_period) says so.
+      if ((e as { code?: string }).code === '23505') throw raisedAgain();
+      throw e;
+    }
     // Two taps at once: the second finds it back already, and says nothing.
     if (!done.affected) return { id, restored: false };
     const back = await this.tasks.findOne({

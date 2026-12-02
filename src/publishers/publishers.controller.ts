@@ -494,6 +494,7 @@ export class PublishersController {
   @UseGuards(ResponsibilityGuard)
   @RequireResponsibility(ResponsibilityType.SECRETARY)
   @Post(':id/pioneer-history/:spellId/restore')
+  @HttpCode(200)
   restorePastPioneerSpell(
     @TenantId() tenantId: string,
     @CurrentUser() user: AuthenticatedUser,

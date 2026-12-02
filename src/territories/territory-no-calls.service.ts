@@ -250,6 +250,8 @@ export class TerritoryNoCallsService {
         ),
       );
     }
+    // Not onto a territory put away since: a new address is refused there.
+    await this.territoryOf(user, n.territoryId);
     await this.mustBeUnique(n.territoryId, n.address, n.id);
     const done = await this.noCalls
       .createQueryBuilder()

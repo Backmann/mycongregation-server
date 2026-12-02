@@ -327,6 +327,7 @@ export class TasksController {
 
   /** «Отменить» after a delete: the same task comes back. */
   @Post(':id/restore')
+  @HttpCode(200)
   restore(
     @TenantId() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,

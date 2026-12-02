@@ -1540,7 +1540,6 @@ export class PublishersService {
     return this.pioneerSpells.history(tenantId, id, today);
   }
 
-  /** A closed spell written in error, taken out. */
   /** «Отменить» after removing a past spell. */
   async restorePastPioneerSpell(
     tenantId: string,
@@ -1568,6 +1567,7 @@ export class PublishersService {
     return this.pioneerSpells.history(tenantId, id, today);
   }
 
+  /** A closed spell written in error, taken out. */
   async removePastPioneerSpell(
     tenantId: string,
     id: string,

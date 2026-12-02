@@ -1,4 +1,5 @@
 import { Harness, startHarness } from './harness';
+import { RetentionService } from '../../src/retention/retention.service';
 
 /**
  * Undo stage 1 (2 December 2026): «Отменить» after deleting an elders' task,
@@ -151,6 +152,29 @@ describe('undoing a deletion: stage 1 (real database)', () => {
       expect(back.status).toBe(409);
       expect(back.body.code).toBe('TASK_RAISED_AGAIN');
       expect(await kept('elder_tasks', first.id)).toBe(true);
+    });
+
+    it('not to a brother who can no longer be given a task', async () => {
+      const brother = await h.addPublisher({
+        firstName: 'Уходящий',
+        lastName: 'Брат',
+        gender: 'brother',
+        appointment: 'elder',
+        baptismDate: '1980-01-01',
+      });
+      const made = await h.as('admin').post('/tasks', {
+        title: 'Поручение',
+        assigneeKind: 'people',
+        assigneePublisherIds: [brother],
+      });
+      const id = (made.body as { id: string }).id;
+      await h.as('admin').delete(`/tasks/${id}`);
+      await h.sql(`UPDATE publishers SET status = 'inactive' WHERE id = $1`, [
+        brother,
+      ]);
+      const back = await h.as('admin').post(`/tasks/${id}/restore`);
+      expect(back.body.code).toBe('PERSON_NOT_ASSIGNABLE');
+      expect(await kept('elder_tasks', id)).toBe(true);
     });
 
     it('a publisher cannot bring one back', async () => {
@@ -325,6 +349,48 @@ describe('undoing a deletion: stage 1 (real database)', () => {
         .post(`/territories/no-calls/${second}/restore`);
       expect(late.body.code).toBe('NO_CALL_UNDO_EXPIRED');
       expect(await kept('territory_no_calls', second)).toBe(true);
+    });
+
+    it('not onto a territory put away since', async () => {
+      const n = await h
+        .as('keeper.one')
+        .post(`/territories/${territoryId}/no-calls`, { address: 'Weg 9' });
+      const id = n.body.id as string;
+      await h.as('keeper.one').delete(`/territories/no-calls/${id}`);
+      await h.sql(`UPDATE territories SET archived_at = now() WHERE id = $1`, [
+        territoryId,
+      ]);
+      const back = await h
+        .as('keeper.one')
+        .post(`/territories/no-calls/${id}/restore`);
+      expect(back.status).toBe(404);
+      expect(await kept('territory_no_calls', id)).toBe(true);
+      await h.sql(`UPDATE territories SET archived_at = NULL WHERE id = $1`, [
+        territoryId,
+      ]);
+    });
+
+    it('a deleted address is kept a day, not thirty: only the undo needs it', async () => {
+      const add = async (address: string) =>
+        (
+          await h
+            .as('keeper.one')
+            .post(`/territories/${territoryId}/no-calls`, { address })
+        ).body.id as string;
+      const old = await add('Weg 10');
+      const fresh = await add('Weg 11');
+      await h.as('keeper.one').delete(`/territories/no-calls/${old}`);
+      await h.as('keeper.one').delete(`/territories/no-calls/${fresh}`);
+      await h.sql(
+        `UPDATE territory_no_calls SET deleted_at = now() - interval '2 days' WHERE id = $1`,
+        [old],
+      );
+      await h.app.get(RetentionService).applyDated(congregationId);
+      const left = async (id: string) =>
+        (await h.sql(`SELECT 1 FROM territory_no_calls WHERE id = $1`, [id]))
+          .length;
+      expect(await left(old)).toBe(0);
+      expect(await left(fresh)).toBe(1);
     });
   });
 
