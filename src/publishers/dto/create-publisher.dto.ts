@@ -156,6 +156,8 @@ export class CreatePublisherDto {
   @ArrayMaxSize(300)
   @IsInt({ each: true })
   @Min(1, { each: true })
-  @Max(300, { each: true })
+  // The catalogue takes outline numbers up to 999 (CreatePublicTalkDto):
+  // a repertoire may hold any talk the catalogue may (1 December 2026).
+  @Max(999, { each: true })
   publicTalkNumbers?: number[];
 }

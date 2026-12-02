@@ -23,6 +23,7 @@ export const REFUSAL_CODES = [
   // ---- said by the shared machinery ----
   'INVALID_FIELD',
   'NEEDS_RESPONSIBILITY',
+  'REPERTOIRE_CHANGED',
   'NEEDS_ROLE',
   // ---- the screen on the stage (common/stage.ts) ----
   'STAGE_SCREEN_ONLY',
