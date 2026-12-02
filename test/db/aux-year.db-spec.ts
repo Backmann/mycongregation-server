@@ -184,9 +184,20 @@ describe('auxiliary service by years (real database)', () => {
     // Another reader gets his own, not hers: the route takes no id at all.
     const lena = await h.as('lena').get('/auxiliary-pioneers/year/mine');
     expect(lena.status).toBe(200);
-    expect(
-      lena.body.years.flatMap((y: { cells: unknown[] }) => y.cells),
-    ).not.toEqual(own.body.years.flatMap((y: { cells: unknown[] }) => y.cells));
+    // Hers is her own «until cancelled», not Anna's two months.
+    expect(lena.body.totalMonths).toBeGreaterThan(0);
+    expect(lena.body.years[0].cells[0].untilCancelled).toBe(true);
+    expect(lena.body).not.toEqual(own.body);
+    // A login without a card in this congregation: an empty view, no error.
+    await h.addUser({ login: 'nocard', role: 'publisher' });
+    const none = await h.as('nocard').get('/auxiliary-pioneers/year/mine');
+    expect(none.status).toBe(200);
+    expect(none.body).toEqual({
+      totalMonths: 0,
+      since: null,
+      pending: null,
+      years: [],
+    });
   });
 
   it('she ends her own «until cancelled»; the month must make sense', async () => {
