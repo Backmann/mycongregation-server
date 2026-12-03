@@ -161,6 +161,64 @@ describe('the stand: deleting the layout, and «Отменить» (real databas
     );
   });
 
+  it('call-offs come back with their day; two taps at once are one; a day made there since stands', async () => {
+    const week = mondayIn(8);
+    await build(week, [locA]);
+    const [day] = await rows(week);
+    expect(
+      (
+        await h.as('boss').post(`/cart/days/${day.id}/cancel`, {
+          reason: 'Непогода',
+        })
+      ).status,
+    ).toBeLessThan(300);
+    const calls = () =>
+      h.sql<{ id: string; reason: string }>(
+        `SELECT id, reason FROM cart_cancellations WHERE day_id = $1`,
+        [day.id],
+      );
+    const before = await calls();
+    expect(before).toHaveLength(1);
+    expect((await h.as('boss').delete(`/cart/days/${day.id}`)).status).toBe(
+      204,
+    );
+    const both = await Promise.all([
+      h.as('boss').post(`/cart/days/${day.id}/restore`),
+      h.as('boss').post(`/cart/days/${day.id}/restore`),
+    ]);
+    expect(both.map((r) => r.status)).toEqual([204, 204]);
+    expect(await calls()).toEqual(before);
+
+    await h.as('boss').delete(`/cart/days/${day.id}`);
+    // The same week built again: the day at that place and date is new.
+    await build(week, [locA]);
+    expect(
+      code(await h.as('boss').post(`/cart/days/${day.id}/restore`)),
+    ).toEqual([409, 'CART_DAY_TAKEN']);
+  });
+
+  it('anybody on the plan keeps the week, in any state: a guest put on a week still collecting', async () => {
+    const week = mondayIn(9);
+    const id = await build(week, [locA]);
+    expect(
+      (await h.as('boss').post(`/cart-weeks/${id}/open`)).status,
+    ).toBeLessThan(300);
+    const [day] = await rows(week);
+    expect(
+      (
+        await h.as('boss').post(`/cart/days/${day.id}/assignments`, {
+          externalName: 'Гость',
+          startTime: '09:00',
+          endTime: '10:00',
+        })
+      ).status,
+    ).toBe(201);
+    expect(code(await h.as('boss').delete(`/cart-weeks/${id}`))).toEqual([
+      409,
+      'CART_WEEK_HAS_PEOPLE',
+    ]);
+  });
+
   it('a week or a day people asked for is not deleted: called off instead', async () => {
     const week = mondayIn(7);
     const id = await build(week, [locA]);

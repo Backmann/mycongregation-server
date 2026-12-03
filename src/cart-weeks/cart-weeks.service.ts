@@ -601,42 +601,50 @@ export class CartWeeksService {
   /** A day planned by mistake — only while nobody is on the plan for it. */
   async deleteDay(congregationId: string, dayId: string): Promise<void> {
     const day = await this.dayOr404(congregationId, dayId, true);
-    const people = await this.assignmentsRepo.count({ where: { dayId } });
-    if (people > 0) {
-      throw new ConflictException(
-        refusal(
-          'CART_DAY_HAS_PEOPLE',
-          'People stand on this day; call it off instead of deleting it',
-        ),
-      );
-    }
-    // People asked for this day: deleting would erase their wishes without
-    // a word to them. Calling it off keeps the shift and tells them
-    // (3 December 2026).
-    const asked = await this.requestsRepo.count({ where: { dayId } });
-    if (asked > 0) {
-      throw new ConflictException(
-        refusal(
-          'CART_DAY_HAS_REQUESTS',
-          'People asked for this day; call it off instead of deleting it',
-          { count: asked },
-        ),
-      );
-    }
-    const detail = this.dayDetail(day);
-    // What «Отменить» puts back, the very rows: the arranger's own layout,
-    // no one else's words (undo R-11, stage 3).
-    const kept: CartSnapshot = {
-      days: [CartWeeksService.dayRow(day)],
-      cancellations: await this.cancelRows([day.id]),
-    };
-    await this.daysRepo.remove(day);
+    // Counted, kept and deleted under one lock on the day: a wish saved in
+    // between waits for it (its foreign key) and is then refused, never
+    // swept away unseen (review, 3 December 2026).
+    const kept = await this.daysRepo.manager.transaction(async (m) => {
+      await m.query(`SELECT id FROM cart_days WHERE id = $1 FOR UPDATE`, [
+        dayId,
+      ]);
+      const people = await m.count(CartAssignment, { where: { dayId } });
+      if (people > 0) {
+        throw new ConflictException(
+          refusal(
+            'CART_DAY_HAS_PEOPLE',
+            'People stand on this day; call it off instead of deleting it',
+          ),
+        );
+      }
+      // People asked for this day: deleting would erase their wishes
+      // without a word to them. Calling it off keeps the shift and tells
+      // them (3 December 2026).
+      const asked = await m.count(CartRequest, { where: { dayId } });
+      if (asked > 0) {
+        throw new ConflictException(
+          refusal(
+            'CART_DAY_HAS_REQUESTS',
+            'People asked for this day; call it off instead of deleting it',
+            { count: asked },
+          ),
+        );
+      }
+      // What «Отменить» puts back, the very rows: the arranger's own
+      // layout, no one else's words (undo R-11, stage 3).
+      const snapshot: CartSnapshot = {
+        days: [CartWeeksService.dayRow(day)],
+        cancellations: await this.cancelRows(m, [day.id]),
+      };
+      await m.delete(CartDay, { id: dayId });
+      return snapshot;
+    });
     await this.auditLog.logEvent({
       tenantId: congregationId,
       entityType: 'cart_day',
       entityId: dayId,
       action: 'DELETE',
-      detail,
+      detail: this.dayDetail(day),
       kept,
     });
   }
@@ -716,19 +724,20 @@ export class CartWeeksService {
   }
 
   private async cancelRows(
+    m: EntityManager,
     dayIds: string[],
   ): Promise<CartSnapshot['cancellations']> {
     if (dayIds.length === 0) return [];
-    return (await this.cancelRepo.find({ where: { dayId: In(dayIds) } })).map(
-      (c) => ({
-        id: c.id,
-        dayId: c.dayId,
-        startTime: c.startTime,
-        endTime: c.endTime,
-        reason: c.reason,
-        createdById: c.createdById,
-      }),
-    );
+    return (
+      await m.find(CartCancellation, { where: { dayId: In(dayIds) } })
+    ).map((c) => ({
+      id: c.id,
+      dayId: c.dayId,
+      startTime: c.startTime,
+      endTime: c.endTime,
+      reason: c.reason,
+      createdById: c.createdById,
+    }));
   }
 
   /** The snapshot the last word on it kept — a person's deletion, just now. */
@@ -740,7 +749,7 @@ export class CartWeeksService {
     // Through the entity, not raw SQL: «before» is stored encrypted.
     const last = await this.weeksRepo.manager.findOne(AuditLog, {
       where: { congregationId, entityType, entityId, action: Not('DENY') },
-      order: { createdAt: 'DESC' },
+      order: { createdAt: 'DESC', id: 'DESC' },
     });
     const kept = last?.beforeJson
       ? (JSON.parse(last.beforeJson) as CartSnapshot)
@@ -771,7 +780,8 @@ export class CartWeeksService {
     congregationId: string,
     kept: CartSnapshot,
   ): Promise<void> {
-    const now = await this.nowFor(congregationId);
+    // No archive check: deleting does not ask one either, and «Отменить»
+    // only puts back what was there ten minutes ago (review).
     const places = [...new Set(kept.days.map((d) => d.locationId))];
     const living = await this.locationsRepo.count({
       where: { id: In(places.length ? places : ['']), congregationId },
@@ -783,16 +793,6 @@ export class CartWeeksService {
           'A place of this has been deleted since; it cannot come back',
         ),
       );
-    }
-    for (const d of kept.days) {
-      if (CartWeeksService.isLocked(d.date, now)) {
-        throw new ConflictException(
-          refusal(
-            'CART_DAY_LOCKED',
-            'This day is in the archive and is no longer changed',
-          ),
-        );
-      }
     }
     try {
       await this.weeksRepo.manager.transaction(async (m) => {
@@ -813,17 +813,30 @@ export class CartWeeksService {
         }
       });
     } catch (e) {
-      // A day made since at that place and date, or a week for that Monday,
-      // or two taps at once: nothing was written.
-      if ((e as { code?: string }).code === '23505') {
-        throw new ConflictException(
-          refusal(
-            'CART_DAY_TAKEN',
-            'Something has been set up there since; it stands',
-          ),
-        );
-      }
-      throw e;
+      const err = e as { code?: string; constraint?: string };
+      if (err.code !== '23505') throw e;
+      // Two taps at once: the other one put it all back first.
+      const ids = kept.days.map((d) => d.id);
+      const back = ids.length
+        ? await this.daysRepo.count({ where: { id: In(ids), congregationId } })
+        : 0;
+      const weekBack = kept.week
+        ? await this.weeksRepo.exist({ where: { id: kept.week.id } })
+        : true;
+      if (back === ids.length && weekBack) return;
+      // Or a week for that Monday, or a day at that place and date, made
+      // since: nothing was written.
+      throw new ConflictException(
+        err.constraint === 'uq_cart_week_congregation_week'
+          ? refusal(
+              'CART_WEEK_TAKEN',
+              'A week has been made for this Monday since; it stands',
+            )
+          : refusal(
+              'CART_DAY_TAKEN',
+              'Something has been set up there since; it stands',
+            ),
+      );
     }
   }
 
@@ -971,15 +984,20 @@ export class CartWeeksService {
       where: { id, congregationId },
     });
     if (!week) throw new NotFoundException('Week not found');
-    // A published week with people on it is their plan, or — once its days
-    // are over — the archive the circuit overseer is shown. Neither is wiped:
-    // a plan is changed by calling days off, which tells the people.
-    if (week.status === 'published') {
-      const people = await this.assignmentsRepo
-        .createQueryBuilder('a')
-        .innerJoin('cart_days', 'd', 'd.id = a.day_id')
-        .where('d.week_id = :id', { id })
-        .getCount();
+    const kept = await this.weeksRepo.manager.transaction(async (m) => {
+      // Its days held while they are counted, kept and deleted (review,
+      // 3 December 2026): nothing written to them in between is lost.
+      const days = await m.query<{ id: string }[]>(
+        `SELECT id FROM cart_days WHERE week_id = $1 FOR UPDATE`,
+        [id],
+      );
+      const dayIds = days.map((d) => d.id);
+      // Anybody on the plan — in any state of the week, a guest or one whose
+      // wish was withdrawn after he was placed — keeps the week: its days
+      // are called off, which tells them.
+      const people = dayIds.length
+        ? await m.count(CartAssignment, { where: { dayId: In(dayIds) } })
+        : 0;
       if (people > 0) {
         throw new ConflictException(
           refusal(
@@ -988,50 +1006,47 @@ export class CartWeeksService {
           ),
         );
       }
-    }
-    // People asked for its days: deleting would erase their wishes without
-    // a word to them (3 December 2026). Its days are called off instead.
-    const asked = await this.requestsRepo
-      .createQueryBuilder('r')
-      .innerJoin('cart_days', 'd', 'd.id = r.day_id')
-      .where('d.week_id = :id', { id })
-      .getCount();
-    if (asked > 0) {
-      throw new ConflictException(
-        refusal(
-          'CART_WEEK_HAS_REQUESTS',
-          'People asked for days of this week; call the days off instead',
-          { count: asked },
-        ),
-      );
-    }
-    const detail = { date: week.weekStartDate, status: week.status };
-    const weekId = week.id;
-    const days = await this.daysRepo.find({ where: { weekId } });
-    const kept: CartSnapshot = {
-      week: {
-        id: week.id,
-        weekStartDate: week.weekStartDate,
-        status: week.status,
-        startTime: week.startTime,
-        endTime: week.endTime,
-        stepMinutes: week.stepMinutes,
-        createdById: week.createdById,
-        publishedAt: week.publishedAt
-          ? new Date(week.publishedAt).toISOString()
-          : null,
-        signupUntil: week.signupUntil,
-      },
-      days: days.map((d) => CartWeeksService.dayRow(d)),
-      cancellations: await this.cancelRows(days.map((d) => d.id)),
-    };
-    await this.weeksRepo.remove(week);
+      // People asked for its days: deleting would erase their wishes without
+      // a word to them (3 December 2026). Its days are called off instead.
+      const asked = dayIds.length
+        ? await m.count(CartRequest, { where: { dayId: In(dayIds) } })
+        : 0;
+      if (asked > 0) {
+        throw new ConflictException(
+          refusal(
+            'CART_WEEK_HAS_REQUESTS',
+            'People asked for days of this week; call the days off instead',
+            { count: asked },
+          ),
+        );
+      }
+      const rows = await m.find(CartDay, { where: { weekId: id } });
+      const snapshot: CartSnapshot = {
+        week: {
+          id: week.id,
+          weekStartDate: week.weekStartDate,
+          status: week.status,
+          startTime: week.startTime,
+          endTime: week.endTime,
+          stepMinutes: week.stepMinutes,
+          createdById: week.createdById,
+          publishedAt: week.publishedAt
+            ? new Date(week.publishedAt).toISOString()
+            : null,
+          signupUntil: week.signupUntil,
+        },
+        days: rows.map((d) => CartWeeksService.dayRow(d)),
+        cancellations: await this.cancelRows(m, dayIds),
+      };
+      await m.delete(CartWeek, { id });
+      return snapshot;
+    });
     await this.auditLog.logEvent({
       tenantId: congregationId,
       entityType: 'cart_week',
-      entityId: weekId,
+      entityId: id,
       action: 'DELETE',
-      detail,
+      detail: { date: week.weekStartDate, status: week.status },
       kept,
     });
   }
