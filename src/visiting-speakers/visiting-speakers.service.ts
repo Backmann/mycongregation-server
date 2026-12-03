@@ -2,6 +2,7 @@ import {
   readsDirectoryContacts,
   speakerWithoutContacts,
 } from '../common/directory-privacy';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import {
   BadRequestException,
   ForbiddenException,
@@ -747,6 +748,7 @@ export class VisitingSpeakersService {
     tenantId: string,
     id: string,
     user: AuthenticatedUser,
+    opts?: RestoreOptions,
   ): Promise<VisitingSpeaker> {
     await this.assertCanWrite(user);
     const row = await this.repo.findOne({
@@ -755,6 +757,7 @@ export class VisitingSpeakersService {
     });
     if (!row) throw new NotFoundException('Visiting speaker not found');
     if (row.deletedAt) {
+      stopIfDryRun(opts);
       await this.repo.restore({ id, congregationId: tenantId });
       await this.auditLog.logEvent({
         tenantId,

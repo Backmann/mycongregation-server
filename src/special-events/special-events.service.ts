@@ -7,6 +7,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import { assertAssignable } from '../common/inactive';
 import { InjectRepository } from '@nestjs/typeorm';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -965,6 +966,7 @@ export class SpecialEventsService {
     tenantId: string,
     id: string,
     user?: AuthenticatedUser,
+    opts?: RestoreOptions,
   ): Promise<SpecialEvent> {
     const found = await this.findOne(tenantId, id);
     if (user) {
@@ -973,6 +975,7 @@ export class SpecialEventsService {
     if (found.type === CIRCUIT_OVERSEER_VISIT_TYPE && found.deletedAt) {
       await this.assertVisitWeekFree(tenantId, found.date, found.id);
     }
+    stopIfDryRun(opts);
     await this.specialEventsRepo.restore({ id, congregationId: tenantId });
     const event = await this.findOne(tenantId, id);
     const applied = await this.coVisitTemplate.apply(event);
@@ -983,6 +986,14 @@ export class SpecialEventsService {
       );
     }
     if (found.deletedAt) {
+      // The journal says it came back (3 December 2026), as it said it went.
+      await this.auditLog.logEvent({
+        tenantId,
+        entityType: 'special_event',
+        entityId: id,
+        action: 'RESTORE',
+        detail: { title: applied.title, date: applied.date },
+      });
       await this.eventNotifications.announce(applied, 'restored');
     }
     await this.schoolsFollow(tenantId);

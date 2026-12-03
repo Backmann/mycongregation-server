@@ -1,8 +1,11 @@
 import {
   Optional,
   BadRequestException,
+  HttpException,
   Injectable,
   NotFoundException,
+  Logger,
+  OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, MoreThan, Repository } from 'typeorm';
@@ -61,6 +64,18 @@ const ROW_OF: Record<string, EntityTarget<ObjectLiteral>> = {
 };
 import { EVENT_TYPE_RESPONSIBILITY } from '../common/guards/assignment-section.guard';
 import { refusal } from '../common/errors/refusal';
+import { TasksService } from '../tasks/tasks.service';
+import { AnnouncementsService } from '../announcements/announcements.service';
+import { ServiceReportsService } from '../service-reports/service-reports.service';
+import { TalkExchangeService } from '../talk-exchange/talk-exchange.service';
+import { VisitingSpeakersService } from '../visiting-speakers/visiting-speakers.service';
+import { PioneerMeetingsService } from '../pioneer-meetings/pioneer-meetings.service';
+import { RestoreDryRun, RestoreOptions } from '../common/restore-dry-run';
+import { JOURNAL_RESTORABLE } from '../audit-log/journal-restorable';
+import {
+  JournalService,
+  type RestoreRefusal,
+} from '../audit-log/journal.service';
 
 /**
  * Putting a change back the way it was.
@@ -88,7 +103,7 @@ import { refusal } from '../common/errors/refusal';
  * stays what it was — a record to read, and to retype from by hand if need be.
  */
 @Injectable()
-export class AuditRevertService {
+export class AuditRevertService implements OnModuleInit {
   constructor(
     @InjectRepository(AuditLog)
     private readonly logRepo: Repository<AuditLog>,
@@ -108,6 +123,12 @@ export class AuditRevertService {
     private readonly specialEvents: SpecialEventsService,
     private readonly pioneerSchool: PioneerSchoolService,
     private readonly coVisitItems: CoVisitItemsService,
+    private readonly tasks: TasksService,
+    private readonly announcements: AnnouncementsService,
+    private readonly serviceReports: ServiceReportsService,
+    private readonly talkExchange: TalkExchangeService,
+    private readonly visitingSpeakers: VisitingSpeakersService,
+    private readonly pioneerMeetings: PioneerMeetingsService,
     /**
      * The programme's freeze: a part whose meeting is already the record is
      * said to be not revertable before anyone presses «Вернуть». Optional
@@ -115,7 +136,44 @@ export class AuditRevertService {
      */
     @Optional()
     private readonly freeze?: ProgrammeFreezeService,
+    /** Lent the restore check for its list (3 December 2026). */
+    @Optional()
+    private readonly journal?: JournalService,
   ) {}
+
+  onModuleInit(): void {
+    this.journal?.useRestoreCheck((tenantId, user, logs) =>
+      this.restoreRefusals(tenantId, user, logs),
+    );
+  }
+
+  /**
+   * Which of these deletions (each the last word on a kept row) the restore
+   * itself refuses, and why — the same dry run as the sheet's.
+   */
+  async restoreRefusals(
+    tenantId: string,
+    user: AuthenticatedUser,
+    logs: { id: string; entityType: string; entityId: string }[],
+  ): Promise<Map<string, RestoreRefusal>> {
+    const out = new Map<string, RestoreRefusal>();
+    for (const log of logs) {
+      try {
+        const said = await this.dryRestore(tenantId, log, user);
+        if (said.reason !== null) out.set(log.id, said as RestoreRefusal);
+      } catch (e) {
+        // One odd old row must not take the whole journal down: that entry
+        // simply offers nothing (review, 3 December 2026).
+        this.logger.warn(
+          `restore check failed for journal entry ${log.id}: ${String(e)}`,
+        );
+        out.set(log.id, { reason: 'refused' });
+      }
+    }
+    return out;
+  }
+
+  private readonly logger = new Logger(AuditRevertService.name);
 
   /**
    * What each kind of record allows back, and how it is applied.
@@ -320,6 +378,12 @@ export class AuditRevertService {
   ): Promise<{
     supported: boolean;
     reason?: string;
+    /**
+     * A deletion the restore's own rules refuse: the refusal as the restore
+     * itself would send it, so the app words it with its facts (a date, a
+     * name) by the same table as any other refusal.
+     */
+    refusal?: { status: number; body: unknown };
     fields: { field: string; from: unknown; to: unknown }[];
     changedAfter: number;
   }> {
@@ -327,6 +391,16 @@ export class AuditRevertService {
     const log = await this.entry(tenantId, id);
     const rule = this.revertable[log.entityType];
 
+    if (log.action === 'DELETE') {
+      const { reason, refusal } = await this.restorePlan(tenantId, log, user);
+      return {
+        supported: reason === null,
+        ...(reason ? { reason } : {}),
+        ...(refusal ? { refusal } : {}),
+        fields: [],
+        changedAfter: 0,
+      };
+    }
     if (log.action !== 'UPDATE') {
       return {
         supported: false,
@@ -446,10 +520,115 @@ export class AuditRevertService {
       );
     }
     const log = await this.entry(tenantId, id);
+    if (log.action === 'DELETE') {
+      await this.restorers()[log.entityType](tenantId, log.entityId, user);
+      return;
+    }
     const rule = this.revertable[log.entityType];
     const dto: Record<string, unknown> = {};
     for (const f of plan.fields) dto[f.field] = f.to;
     await rule.apply(tenantId, log.entityId, dto, user);
+  }
+
+  /**
+   * «Вернуть» on a deletion (3 December 2026, undo R-03): each kind through
+   * its own restore — the strip's — with its rights and rules.
+   *
+   * Two of them (tasks, service groups) check no rights of their own: their
+   * controllers carry the role guard. Here assertMayAsk (administrator
+   * only) stands in for it — loosen that, and give those two their check.
+   * Each must call stopIfDryRun before its first write: the journal list
+   * dry-runs them on every load (restore-dry-run.spec.ts).
+   */
+  private restorers(): Record<
+    string,
+    (
+      t: string,
+      id: string,
+      u: AuthenticatedUser,
+      o?: RestoreOptions,
+    ) => Promise<unknown>
+  > {
+    return {
+      elder_task: (t, id, _u, o) => this.tasks.restoreTask(t, id, o),
+      meeting_announcement: (_t, id, u, o) =>
+        this.announcements.restore(u, id, o),
+      special_event: (t, id, u, o) => this.specialEvents.restore(t, id, u, o),
+      service_report: (t, id, u, o) =>
+        this.serviceReports.restoreReport(t, u, id, o),
+      talk_exchange: (t, id, u, o) => this.talkExchange.restore(t, id, u, o),
+      visiting_speaker: (t, id, u, o) =>
+        this.visitingSpeakers.restore(t, id, u, o),
+      external_congregation: (t, id, u, o) =>
+        this.externalCongregations.restore(t, id, u, o),
+      service_group: (t, id, _u, o) => this.serviceGroups.restore(t, id, o),
+      absence: (t, id, u, o) => this.absences.restore(t, id, u, o),
+      co_visit_item: (t, id, u, o) => this.coVisitItems.restore(t, id, u, o),
+      pioneer_meeting: (t, id, u, o) =>
+        this.pioneerMeetings.restore(t, u, id, o),
+    };
+  }
+
+  /**
+   * Null when the restore would go ahead, otherwise why not. Only the last
+   * entry of its row brings it back, and only while the row is kept; then
+   * the restore itself is asked, dry — its own checks, nothing written.
+   */
+  private async restorePlan(
+    tenantId: string,
+    log: AuditLog,
+    user: AuthenticatedUser,
+  ): Promise<{
+    reason: string | null;
+    refusal?: { status: number; body: unknown };
+  }> {
+    const no = (reason: string) => ({ reason });
+    const restore = this.restorers()[log.entityType];
+    const table = JOURNAL_RESTORABLE[log.entityType];
+    if (!restore || !table) return no('entityNotSupported');
+    const [latest] = await this.logRepo.manager.query<{ id: string }[]>(
+      `SELECT id FROM audit_logs
+        WHERE congregation_id = $1 AND entity_type = $2 AND entity_id = $3
+          AND action IN ('CREATE', 'UPDATE', 'DELETE', 'RESTORE')
+        ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [tenantId, log.entityType, log.entityId],
+    );
+    if (latest?.id !== log.id) return no('notLatest');
+    const kept = await this.logRepo.manager.query<unknown[]>(
+      `SELECT 1 FROM "${table}" WHERE id = $1 AND congregation_id = $2 AND deleted_at IS NOT NULL`,
+      [log.entityId, tenantId],
+    );
+    if (kept.length === 0) return no('gone');
+    return this.dryRestore(tenantId, log, user);
+  }
+
+  /** The restore itself, stopped before its first write. */
+  private async dryRestore(
+    tenantId: string,
+    log: { entityType: string; entityId: string },
+    user: AuthenticatedUser,
+  ): Promise<{
+    reason: string | null;
+    refusal?: { status: number; body: unknown };
+  }> {
+    const restore = this.restorers()[log.entityType];
+    if (!restore) return { reason: 'entityNotSupported' };
+    try {
+      await restore(tenantId, log.entityId, user, { dryRun: true });
+      // Returned without reaching its write: nothing to bring back.
+      return { reason: 'gone' };
+    } catch (e) {
+      if (e instanceof RestoreDryRun) return { reason: null };
+      if (e instanceof HttpException) {
+        const body = e.getResponse() as { code?: string } | string;
+        return {
+          reason:
+            typeof body === 'object' && body?.code ? body.code : 'refused',
+          refusal: { status: e.getStatus(), body },
+        };
+      }
+      throw e;
+    }
   }
 
   private parse(json: string | null): Record<string, unknown> {

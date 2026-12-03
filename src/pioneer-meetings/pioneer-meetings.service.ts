@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import { assertAssignable } from '../common/inactive';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Between, In, IsNull, LessThanOrEqual, Not, Repository } from 'typeorm';
@@ -762,6 +763,7 @@ export class PioneerMeetingsService {
     tenantId: string,
     user: AuthenticatedUser,
     id: string,
+    opts?: RestoreOptions,
   ): Promise<PioneerMeetingDetail> {
     await this.assertManage(tenantId, user);
     const m = await this.meetings.findOne({
@@ -793,6 +795,7 @@ export class PioneerMeetingsService {
         );
       }
     }
+    stopIfDryRun(opts);
     const done = await this.meetings
       .createQueryBuilder()
       .update()

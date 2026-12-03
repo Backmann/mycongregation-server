@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import { assertAssignable } from '../common/inactive';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Not, Repository } from 'typeorm';
@@ -617,6 +618,12 @@ export class CoVisitItemsService {
   private async assertVisitEditable(
     congregationId: string,
     specialEventId: string,
+    /**
+     * Write the refusal to the journal. Off for the journal's own dry run
+     * (3 December 2026): asking «could this come back?» is nobody's attempt,
+     * and every page load wrote a new «refused» line.
+     */
+    journal = true,
   ): Promise<void> {
     const event = await this.eventsRepo.findOne({
       where: { id: specialEventId, congregationId },
@@ -626,13 +633,14 @@ export class CoVisitItemsService {
     const over = event.endDate ?? event.date;
     if (over >= (await this.clock.todayFor(congregationId))) return;
 
-    await this.auditLog.logEvent({
-      tenantId: congregationId,
-      entityType: 'co_visit_item',
-      entityId: specialEventId,
-      action: 'DENY',
-      detail: { reason: 'past_visit_frozen', visitEnded: over },
-    });
+    if (journal)
+      await this.auditLog.logEvent({
+        tenantId: congregationId,
+        entityType: 'co_visit_item',
+        entityId: specialEventId,
+        action: 'DENY',
+        detail: { reason: 'past_visit_frozen', visitEnded: over },
+      });
     throw new ConflictException(
       refusal(
         'CO_VISIT_PAST_LOCKED',
@@ -1095,6 +1103,7 @@ export class CoVisitItemsService {
     congregationId: string,
     id: string,
     user: AuthenticatedUser,
+    opts?: RestoreOptions,
   ): Promise<void> {
     const item = await this.repo.findOne({
       where: { id, congregationId },
@@ -1104,7 +1113,12 @@ export class CoVisitItemsService {
     if (!item.deletedAt) return;
     await this.assertMayTouch(congregationId, user, [item.kind]);
     // Putting something back is a change to the record too.
-    await this.assertVisitEditable(congregationId, item.specialEventId);
+    await this.assertVisitEditable(
+      congregationId,
+      item.specialEventId,
+      !opts?.dryRun,
+    );
+    stopIfDryRun(opts);
     await this.repo.restore({ id, congregationId });
     await this.auditLog.logEvent({
       tenantId: congregationId,

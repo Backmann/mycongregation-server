@@ -16,6 +16,13 @@ import { ExternalCongregationsModule } from '../external-congregations/external-
 import { SpecialEventsModule } from '../special-events/special-events.module';
 import { PioneerSchoolModule } from '../pioneer-school/pioneer-school.module';
 import { CoVisitItemsModule } from '../co-visit-items/co-visit-items.module';
+import { TasksModule } from '../tasks/tasks.module';
+import { AnnouncementsModule } from '../announcements/announcements.module';
+import { ServiceReportsModule } from '../service-reports/service-reports.module';
+import { TalkExchangeModule } from '../talk-exchange/talk-exchange.module';
+import { VisitingSpeakersModule } from '../visiting-speakers/visiting-speakers.module';
+import { PioneerMeetingsModule } from '../pioneer-meetings/pioneer-meetings.module';
+import { AuditLogModule } from '../audit-log/audit-log.module';
 import { AuditRevertService } from './audit-revert.service';
 import { AuditRevertController } from './audit-revert.controller';
 
@@ -43,6 +50,14 @@ import { AuditRevertController } from './audit-revert.controller';
     SpecialEventsModule,
     PioneerSchoolModule,
     CoVisitItemsModule,
+    TasksModule,
+    AnnouncementsModule,
+    ServiceReportsModule,
+    TalkExchangeModule,
+    VisitingSpeakersModule,
+    PioneerMeetingsModule,
+    // Lends the journal list the restore check (3 December 2026).
+    AuditLogModule,
   ],
   controllers: [AuditRevertController],
   providers: [AuditRevertService],

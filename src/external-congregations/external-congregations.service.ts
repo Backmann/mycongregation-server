@@ -2,6 +2,7 @@ import {
   congregationWithoutContacts,
   readsDirectoryContacts,
 } from '../common/directory-privacy';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import {
   ForbiddenException,
   Injectable,
@@ -200,6 +201,7 @@ export class ExternalCongregationsService {
     tenantId: string,
     id: string,
     user: AuthenticatedUser,
+    opts?: RestoreOptions,
   ): Promise<ExternalCongregation> {
     await this.assertCanWrite(user);
     const row = await this.repo.findOne({
@@ -208,6 +210,7 @@ export class ExternalCongregationsService {
     });
     if (!row) throw new NotFoundException('Congregation not found');
     if (!row.deletedAt) return row;
+    stopIfDryRun(opts);
     const done = await this.repo
       .createQueryBuilder()
       .update()

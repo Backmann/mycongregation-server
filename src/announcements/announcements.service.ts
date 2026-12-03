@@ -1,4 +1,5 @@
 import { isUniqueViolation, unDelete } from '../common/un-delete';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import {
   BadRequestException,
   ConflictException,
@@ -141,6 +142,15 @@ export function assertMonday(week: string): string {
 
 @Injectable()
 export class AnnouncementsService {
+  private static backAlready(): ConflictException {
+    return new ConflictException(
+      refusal(
+        'ANNOUNCEMENT_BACK_ALREADY',
+        'The same announcement is there again already.',
+      ),
+    );
+  }
+
   constructor(
     @InjectRepository(MeetingAnnouncement)
     private readonly repo: Repository<MeetingAnnouncement>,
@@ -672,6 +682,7 @@ export class AnnouncementsService {
   async restore(
     user: AuthenticatedUser,
     id: string,
+    opts?: RestoreOptions,
   ): Promise<AnnouncementView> {
     await this.assertWriter(user);
     const a = await this.repo.findOne({
@@ -684,19 +695,23 @@ export class AnnouncementsService {
       );
     }
     if (a.deletedAt) {
+      // The guidelines put the same item there again since: it stands. Asked
+      // before the write too (3 December 2026), so the journal's dry run says
+      // no before the button rather than after it; the write still catches a
+      // race below.
+      if (a.sourceKey) {
+        const again = await this.repo.count({
+          where: { congregationId: a.congregationId, sourceKey: a.sourceKey },
+        });
+        if (again > 0) throw AnnouncementsService.backAlready();
+      }
+      stopIfDryRun(opts);
       let back = false;
       try {
         back = await unDelete(this.repo, a.id, user.congregationId);
       } catch (e) {
         // The guidelines put the same item there again since: it stands.
-        if (isUniqueViolation(e)) {
-          throw new ConflictException(
-            refusal(
-              'ANNOUNCEMENT_BACK_ALREADY',
-              'The same announcement is there again already.',
-            ),
-          );
-        }
+        if (isUniqueViolation(e)) throw AnnouncementsService.backAlready();
         throw e;
       }
       if (back && a.byRule && a.sourceKey) {

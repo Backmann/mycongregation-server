@@ -100,6 +100,13 @@ describe('AuditRevertService', () => {
       unused,
       unused,
       unused,
+      // The deletions' restorers (undo R-03): tasks … pioneer meetings.
+      unused,
+      unused,
+      unused,
+      unused,
+      unused,
+      unused,
     );
   });
 
@@ -203,11 +210,22 @@ describe('AuditRevertService', () => {
   });
 
   it('refuses anything that was not an edit', async () => {
-    logRepo.findOne = jest.fn(async () => entry({ action: 'DELETE' }));
+    logRepo.findOne = jest.fn(async () => entry({ action: 'CREATE' }));
 
     const plan = await service.preview('cong-1', 'log-1', admin);
 
     expect(plan.reason).toBe('notAnEdit');
+  });
+
+  it('a deletion of a kind the journal does not bring back says so', async () => {
+    // Undo R-03 (3 December 2026): eleven kinds come back from the journal;
+    // an assignment comes back by the strip only.
+    logRepo.findOne = jest.fn(async () => entry({ action: 'DELETE' }));
+
+    const plan = await service.preview('cong-1', 'log-1', admin);
+
+    expect(plan.supported).toBe(false);
+    expect(plan.reason).toBe('entityNotSupported');
   });
 
   it('refuses an entry whose contents were erased on request', async () => {
