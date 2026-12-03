@@ -148,4 +148,23 @@ describe('AuthService.resendInvite', () => {
     // twice and lost the letter, not enough to bury a mailbox.
     expect(sendInvitation).toHaveBeenCalledTimes(3);
   });
+
+  it('three an hour for one name, thirty from one address (3 December 2026)', async () => {
+    const waitingUser = {
+      id: 'u1',
+      email: 'a@b.c',
+      isActive: true,
+      passwordHash: null,
+    };
+    const { service, sendInvitation } = build(waitingUser);
+    for (let i = 0; i < 4; i++) await service.resendInvite('a@b.c', '1.1.1.1');
+    expect(sendInvitation).toHaveBeenCalledTimes(3);
+
+    sendInvitation.mockClear();
+    for (let i = 0; i < 31; i++) {
+      await service.resendInvite(`name${i}`, '2.2.2.2');
+    }
+    // Thirty names were looked for from that address; the thirty-first not.
+    expect(sendInvitation).toHaveBeenCalledTimes(30);
+  });
 });
