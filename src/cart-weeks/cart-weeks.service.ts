@@ -826,16 +826,19 @@ export class CartWeeksService {
       if (back === ids.length && weekBack) return;
       // Or a week for that Monday, or a day at that place and date, made
       // since: nothing was written.
+      if (err.constraint === 'uq_cart_week_congregation_week') {
+        throw new ConflictException(
+          refusal(
+            'CART_WEEK_TAKEN',
+            'A week has been made for this Monday since; it stands',
+          ),
+        );
+      }
       throw new ConflictException(
-        err.constraint === 'uq_cart_week_congregation_week'
-          ? refusal(
-              'CART_WEEK_TAKEN',
-              'A week has been made for this Monday since; it stands',
-            )
-          : refusal(
-              'CART_DAY_TAKEN',
-              'Something has been set up there since; it stands',
-            ),
+        refusal(
+          'CART_DAY_TAKEN',
+          'Something has been set up there since; it stands',
+        ),
       );
     }
   }
