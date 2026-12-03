@@ -206,6 +206,9 @@ export interface RecutView {
  * Remarks are about borders only; they are deleted with the proposal and
  * once it is applied — the decision stays, the discussion does not.
  */
+/** How long after a removal «Отменить» may bring a proposal back. */
+const RECUT_UNDO_MS = 10 * 60 * 1000;
+
 @Injectable()
 export class TerritoryRecutService {
   private readonly logger = new Logger(TerritoryRecutService.name);
@@ -1208,7 +1211,23 @@ export class TerritoryRecutService {
     });
     if (!p) throw new NotFoundException('Proposal not found');
     if (!p.deletedAt) return this.view(user);
+    // Right after the removal only, as an address «не посещать»: the draft
+    // moves on (a measure, a decision, territories given out), and a
+    // proposal brought back much later would not have moved with it.
+    if (Date.now() - p.deletedAt.getTime() > RECUT_UNDO_MS) {
+      throw new ConflictException(
+        refusal(
+          'TERRITORY_RECUT_UNDO_EXPIRED',
+          'Too long since the removal; draw the proposal again instead.',
+        ),
+      );
+    }
     await this.dataSource.transaction(async (m) => {
+      // The same lock as drawing one: a territory in two proposals never.
+      await m.query(
+        `SELECT id FROM territory_recuts WHERE id = $1 FOR UPDATE`,
+        [p.recutId],
+      );
       if (p.state === 'open') {
         const ts = await m.find(Territory, {
           where: {
@@ -1226,6 +1245,37 @@ export class TerritoryRecutService {
           );
         }
         await this.mustBeOnlyHere(m, p.recutId, ts, p.id);
+        // A cut's new numbers, unless taken since by another proposal.
+        if (p.kind === 'cut') {
+          await this.mustBeFreeNumbers(
+            m,
+            tenantId,
+            p.recutId,
+            p.numbers ?? [],
+            p.id,
+          );
+        }
+        // A join holds back only what is not out: one given out meanwhile
+        // is let go, as the hand-over would have let it go.
+        if (p.holdIds.length) {
+          const out = await m.query<{ id: string }[]>(
+            `SELECT territory_id AS id FROM territory_assignments
+              WHERE congregation_id = $1 AND territory_id = ANY($2::uuid[])
+                AND returned_on IS NULL AND deleted_at IS NULL`,
+            [tenantId, p.holdIds],
+          );
+          const given = new Set(out.map((o) => o.id));
+          const kept = p.holdIds.filter((t) => !given.has(t));
+          if (kept.length !== p.holdIds.length) {
+            await m.update(
+              TerritoryRecutProposal,
+              { id: p.id },
+              {
+                holdIds: kept,
+              },
+            );
+          }
+        }
       }
       const done = await m
         .createQueryBuilder()
@@ -1306,7 +1356,16 @@ export class TerritoryRecutService {
     const r = recut
       ? await m.update(
           TerritoryRecutProposal,
-          { recutId: recut.id, state: 'open', approvedAt: IsNull(), queue },
+          // Living ones only: an update reads removed rows too, and a kept
+          // one brought back must not come back approved unseen (review
+          // of undo stage 3).
+          {
+            recutId: recut.id,
+            state: 'open',
+            approvedAt: IsNull(),
+            queue,
+            deletedAt: IsNull(),
+          },
           { approvedAt: new Date(), reopenedAt: null },
         )
       : { affected: 0 };

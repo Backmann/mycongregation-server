@@ -203,6 +203,109 @@ describe('undo stage 3: re-cutting proposals and businesses (real database)', ()
     ]);
   });
 
+  it('a decision taken while it was removed does not come back with it; nor a hold on a territory given out since', async () => {
+    const made = await h.as('keeper').post('/territory-recut/proposals', {
+      kind: 'merge',
+      territoryIds: [ids.S1, ids.S2],
+      keepId: ids.S1,
+    });
+    expect([made.status, made.body.code]).toEqual([201, undefined]);
+    const [{ id }] = (await view()).proposals;
+    await h.as('keeper').delete(`/territory-recut/proposals/${id}`);
+    expect(
+      (await h.as('overseer').post('/territory-recut/approve', { queue: 1 }))
+        .status,
+    ).toBeLessThan(300);
+    const [kept] = await h.sql<{ approved_at: Date | null }>(
+      `SELECT approved_at FROM territory_recut_proposals WHERE id = $1`,
+      [id],
+    );
+    expect(kept.approved_at).toBeNull();
+
+    // Approved and holding S2; S2 given out while it is removed.
+    await h.sql(
+      `UPDATE territory_recut_proposals SET approved_at = now(), hold_ids = $2 WHERE id = $1`,
+      [id, [ids.S2]],
+    );
+    const pub = await h.addPublisher({ firstName: 'Второй', lastName: 'Тест' });
+    expect(
+      (
+        await h
+          .as('keeper')
+          .post(`/territories/${ids.S2}/assign`, { publisherId: pub })
+      ).status,
+    ).toBe(201);
+    expect(
+      (await h.as('keeper').post(`/territory-recut/proposals/${id}/restore`))
+        .status,
+    ).toBeLessThan(300);
+    const [back] = await h.sql<{ hold_ids: string[] }>(
+      `SELECT hold_ids FROM territory_recut_proposals WHERE id = $1`,
+      [id],
+    );
+    expect(back.hold_ids).toEqual([]);
+    await h.sql(`DELETE FROM territory_assignments WHERE territory_id = $1`, [
+      ids.S2,
+    ]);
+    await h.as('keeper').delete(`/territory-recut/proposals/${id}`);
+  });
+
+  it('a cut whose new number another proposal took meanwhile stays removed; and only right after the removal', async () => {
+    const cut = await h.as('keeper').post('/territory-recut/proposals', {
+      kind: 'cut',
+      territoryIds: [ids.S1],
+      lines: [
+        {
+          points: [
+            [7.035, 50.99],
+            [7.035, 51.02],
+          ],
+        },
+      ],
+      keep: 0,
+      numbers: ['S1a'],
+    });
+    expect([cut.status, cut.body.code]).toEqual([201, undefined]);
+    const [{ id }] = (await view()).proposals;
+    await h.as('keeper').delete(`/territory-recut/proposals/${id}`);
+    const other = await h.as('keeper').post('/territory-recut/proposals', {
+      kind: 'cut',
+      territoryIds: [ids.S3],
+      lines: [
+        {
+          points: [
+            [7.055, 50.99],
+            [7.055, 51.02],
+          ],
+        },
+      ],
+      keep: 0,
+      numbers: ['S1a'],
+    });
+    expect([other.status, other.body.code]).toEqual([201, undefined]);
+    const taken = await h
+      .as('keeper')
+      .post(`/territory-recut/proposals/${id}/restore`);
+    expect([taken.status, taken.body.code]).toEqual([
+      409,
+      'TERRITORY_NUMBER_TWICE',
+    ]);
+    const [{ id: otherId }] = (await view()).proposals;
+    await h.as('keeper').delete(`/territory-recut/proposals/${otherId}`);
+
+    await h.sql(
+      `UPDATE territory_recut_proposals SET deleted_at = now() - interval '11 minutes' WHERE id = $1`,
+      [id],
+    );
+    const late = await h
+      .as('keeper')
+      .post(`/territory-recut/proposals/${id}/restore`);
+    expect([late.status, late.body.code]).toEqual([
+      409,
+      'TERRITORY_RECUT_UNDO_EXPIRED',
+    ]);
+  });
+
   it('a business taken off the list comes back; refused when the place is listed again', async () => {
     const add = await h
       .as('keeper')

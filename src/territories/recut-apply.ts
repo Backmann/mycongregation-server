@@ -138,7 +138,8 @@ export async function mustNotBeHeldBack(
   await m.query(
     `UPDATE territory_recut_proposals SET hold_ids = array_remove(hold_ids, $2)
       WHERE congregation_id = $1 AND $2 = ANY(hold_ids)
-      -- Kept ones too (deleted_at set): brought back, they must not hold it.`,
+      -- Kept ones too (deleted_at set); one brought back lets go of what
+      -- is out meanwhile on its own (recut restore).`,
     [tenantId, territoryId],
   );
 }
