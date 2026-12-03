@@ -355,6 +355,17 @@ export class ConductRunsService {
     let run = 0;
     try {
       await this.runs.manager.transaction(async (m) => {
+        // A device left on the screen sends its empty run right after the
+        // wipe (3 December 2026, the stand): a row with nothing begun in it
+        // is no run started since — it gives way.
+        await m.query(
+          `DELETE FROM conduct_live
+            WHERE congregation_id = $1 AND week_start_date = $2
+              AND event_type = $3 AND room = $4 AND deleted_at IS NULL
+              AND state->>'startedAt' IS NULL
+              AND state->>'meetingStartedAt' IS NULL`,
+          [user.congregationId, week, kind, MAIN_ROOM],
+        );
         const back = (table: typeof ConductRun | typeof ConductLive) =>
           m
             .createQueryBuilder()

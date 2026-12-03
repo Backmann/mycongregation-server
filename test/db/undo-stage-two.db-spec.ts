@@ -279,6 +279,30 @@ describe('undoing a deletion: stage 2 (real database)', () => {
       expect(await kept('conduct_runs', fresh)).toBe(false);
     });
 
+    it('an empty run a device sent right after the wipe gives way', async () => {
+      const [{ id: live }] = await h.sql<{ id: string }>(
+        `INSERT INTO conduct_live (congregation_id, week_start_date, event_type, state, epoch, controller_user_id, controller_seen_at)
+         SELECT $1, $2, 'midweek', '{"v":1,"startedAt":1764740000000,"meetingStartedAt":1764740000000}', 1, id, now()
+           FROM users WHERE role = 'admin' LIMIT 1 RETURNING id`,
+        [congregationId, week],
+      );
+      const w = await wipe();
+      await h.sql(
+        `INSERT INTO conduct_live (congregation_id, week_start_date, event_type, state, epoch, controller_user_id, controller_seen_at)
+         SELECT $1, $2, 'midweek', '{"v":1,"startedAt":null,"meetingStartedAt":null}', 2, id, now()
+           FROM users WHERE role = 'admin' LIMIT 1`,
+        [congregationId, week],
+      );
+      const back = await restore(w.wipedAt);
+      expect(back.status).toBe(200);
+      expect(back.body).toMatchObject({ run: true });
+      expect(await kept('conduct_live', live)).toBe(false);
+      await h.sql(`DELETE FROM conduct_live`);
+      // What the case before left: one kept old run, the fresh one living.
+      await h.sql(`DELETE FROM conduct_runs WHERE deleted_at IS NULL`);
+      await seed();
+    });
+
     it('a second «Отменить» never brings back an earlier wipe of the week', async () => {
       // From the case before: one kept (old) and one living (fresh).
       const w = await wipe();
