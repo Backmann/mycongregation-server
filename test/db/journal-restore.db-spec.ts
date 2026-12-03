@@ -136,6 +136,7 @@ describe('journal: bringing back a deletion (real database)', () => {
     expect(await plan(log)).toMatchObject({
       supported: false,
       reason: 'TASK_RAISED_AGAIN',
+      refusal: { status: 409, body: { code: 'TASK_RAISED_AGAIN' } },
     });
     expect((await page('&restorable=1')).map((e) => e.id)).toContain(log);
     expect(

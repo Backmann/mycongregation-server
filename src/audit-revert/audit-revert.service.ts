@@ -335,6 +335,12 @@ export class AuditRevertService {
   ): Promise<{
     supported: boolean;
     reason?: string;
+    /**
+     * A deletion the restore's own rules refuse: the refusal as the restore
+     * itself would send it, so the app words it with its facts (a date, a
+     * name) by the same table as any other refusal.
+     */
+    refusal?: { status: number; body: unknown };
     fields: { field: string; from: unknown; to: unknown }[];
     changedAfter: number;
   }> {
@@ -343,10 +349,11 @@ export class AuditRevertService {
     const rule = this.revertable[log.entityType];
 
     if (log.action === 'DELETE') {
-      const reason = await this.restorePlan(tenantId, log, user);
+      const { reason, refusal } = await this.restorePlan(tenantId, log, user);
       return {
         supported: reason === null,
         ...(reason ? { reason } : {}),
+        ...(refusal ? { refusal } : {}),
         fields: [],
         changedAfter: 0,
       };
@@ -522,10 +529,14 @@ export class AuditRevertService {
     tenantId: string,
     log: AuditLog,
     user: AuthenticatedUser,
-  ): Promise<string | null> {
+  ): Promise<{
+    reason: string | null;
+    refusal?: { status: number; body: unknown };
+  }> {
+    const no = (reason: string) => ({ reason });
     const restore = this.restorers()[log.entityType];
     const table = JOURNAL_RESTORABLE[log.entityType];
-    if (!restore || !table) return 'entityNotSupported';
+    if (!restore || !table) return no('entityNotSupported');
     const [latest] = await this.logRepo.manager.query<{ id: string }[]>(
       `SELECT id FROM audit_logs
         WHERE congregation_id = $1 AND entity_type = $2 AND entity_id = $3
@@ -533,21 +544,25 @@ export class AuditRevertService {
         ORDER BY created_at DESC LIMIT 1`,
       [tenantId, log.entityType, log.entityId],
     );
-    if (latest?.id !== log.id) return 'notLatest';
+    if (latest?.id !== log.id) return no('notLatest');
     const kept = await this.logRepo.manager.query<unknown[]>(
       `SELECT 1 FROM "${table}" WHERE id = $1 AND congregation_id = $2 AND deleted_at IS NOT NULL`,
       [log.entityId, tenantId],
     );
-    if (kept.length === 0) return 'gone';
+    if (kept.length === 0) return no('gone');
     try {
       await restore(tenantId, log.entityId, user, { dryRun: true });
       // Returned without reaching its write: nothing to bring back.
-      return 'gone';
+      return no('gone');
     } catch (e) {
-      if (e instanceof RestoreDryRun) return null;
+      if (e instanceof RestoreDryRun) return { reason: null };
       if (e instanceof HttpException) {
         const body = e.getResponse() as { code?: string } | string;
-        return typeof body === 'object' && body?.code ? body.code : 'refused';
+        return {
+          reason:
+            typeof body === 'object' && body?.code ? body.code : 'refused',
+          refusal: { status: e.getStatus(), body },
+        };
       }
       throw e;
     }
