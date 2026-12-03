@@ -436,7 +436,8 @@ export class AuditLogService {
    * day it is let go (1 December 2026) — it holds who stood where and the
    * place's note, and an entry for a whole place names nobody as its
    * subject, so an erasure request would not find it. The entry itself,
-   * and its plain facts, stay for the journal's year.
+   * and its plain facts, stay for the journal's year. A deleted day or week
+   * of the stand's layout keeps its snapshot the same way (3 December 2026).
    */
   async forgetDutySnapshots(): Promise<number> {
     const result = await this.auditRepo
@@ -444,7 +445,7 @@ export class AuditLogService {
       .update()
       .set({ beforeJson: null })
       .where(
-        `entity_type IN ('duty', 'pioneer_school_duty')
+        `entity_type IN ('duty', 'pioneer_school_duty', 'cart_day', 'cart_week')
          AND action IN ('DELETE', 'RESTORE')
          AND before_json IS NOT NULL AND created_at < now() - interval '1 day'`,
       )
