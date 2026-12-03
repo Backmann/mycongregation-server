@@ -293,10 +293,40 @@ describe('undoing a deletion: stage 2 (real database)', () => {
            FROM users WHERE role = 'admin' LIMIT 1`,
         [congregationId, week],
       );
+      // A rehearsal on the stage is neither wiped nor given way.
+      const [{ id: rehearsal }] = await h.sql<{ id: string }>(
+        `INSERT INTO conduct_live (congregation_id, week_start_date, event_type, state, epoch, controller_user_id, controller_seen_at, practice)
+         SELECT $1, $2, 'midweek', '{}', 1, id, now(), true
+           FROM users WHERE role = 'admin' LIMIT 1 RETURNING id`,
+        [congregationId, week],
+      );
+      // A stale moment gives nothing back and takes nothing away.
+      const stale = await restore('2020-01-01T00:00:00.000Z');
+      expect(stale.body).toMatchObject({ result: false, run: false });
+      expect(
+        await h.sql(
+          `SELECT 1 FROM conduct_live WHERE deleted_at IS NULL AND practice = false`,
+        ),
+      ).toHaveLength(1);
       const back = await restore(w.wipedAt);
       expect(back.status).toBe(200);
       expect(back.body).toMatchObject({ run: true });
       expect(await kept('conduct_live', live)).toBe(false);
+      expect(
+        await h.sql(
+          `SELECT 1 FROM conduct_live WHERE id = $1 AND deleted_at IS NULL`,
+          [rehearsal],
+        ),
+      ).toHaveLength(1);
+      // Wiped again: the rehearsal stays, it is not the meeting's run.
+      const again = await wipe();
+      expect(
+        await h.sql(
+          `SELECT 1 FROM conduct_live WHERE id = $1 AND deleted_at IS NULL`,
+          [rehearsal],
+        ),
+      ).toHaveLength(1);
+      expect((await restore(again.wipedAt)).status).toBe(200);
       await h.sql(`DELETE FROM conduct_live`);
       // What the case before left: one kept old run, the fresh one living.
       await h.sql(`DELETE FROM conduct_runs WHERE deleted_at IS NULL`);

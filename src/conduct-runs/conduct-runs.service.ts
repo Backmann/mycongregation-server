@@ -294,6 +294,9 @@ export class ConductRunsService {
       .where(where)
       // Only the living: an earlier wipe of the week keeps its own moment.
       .andWhere('deleted_at IS NULL')
+      // The meeting's run, not a rehearsal on the stage: a real start ends
+      // a rehearsal by itself (conduct-live), a wipe is not one.
+      .andWhere('practice = false')
       .execute();
     // «Это была проба»: what that week taught the forecast goes too.
     await this.teach(() =>
@@ -358,24 +361,42 @@ export class ConductRunsService {
         // A device left on the screen sends its empty run right after the
         // wipe (3 December 2026, the stand): a row with nothing begun in it
         // is no run started since — it gives way.
+        // Only when that wipe left a run of the meeting to give back.
         await m.query(
           `DELETE FROM conduct_live
             WHERE congregation_id = $1 AND week_start_date = $2
               AND event_type = $3 AND room = $4 AND deleted_at IS NULL
+              AND practice = false
               AND state->>'startedAt' IS NULL
-              AND state->>'meetingStartedAt' IS NULL`,
-          [user.congregationId, week, kind, MAIN_ROOM],
+              AND state->>'meetingStartedAt' IS NULL
+              AND EXISTS (
+                SELECT 1 FROM conduct_live w
+                 WHERE w.congregation_id = $1 AND w.week_start_date = $2
+                   AND w.event_type = $3 AND w.room = $4
+                   AND w.practice = false AND w.deleted_at = $5)`,
+          [user.congregationId, week, kind, MAIN_ROOM, at],
         );
-        const back = (table: typeof ConductRun | typeof ConductLive) =>
-          m
-            .createQueryBuilder()
-            .update(table)
-            .set({ deletedAt: null })
-            .where(where)
-            .andWhere('deleted_at = :at', { at })
-            .execute();
-        result = (await back(ConductRun)).affected ?? 0;
-        run = (await back(ConductLive)).affected ?? 0;
+        result =
+          (
+            await m
+              .createQueryBuilder()
+              .update(ConductRun)
+              .set({ deletedAt: null })
+              .where(where)
+              .andWhere('deleted_at = :at', { at })
+              .execute()
+          ).affected ?? 0;
+        run =
+          (
+            await m
+              .createQueryBuilder()
+              .update(ConductLive)
+              .set({ deletedAt: null })
+              .where(where)
+              .andWhere('deleted_at = :at', { at })
+              .andWhere('practice = false')
+              .execute()
+          ).affected ?? 0;
       });
     } catch (e) {
       if (isUniqueViolation(e)) {
