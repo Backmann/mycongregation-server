@@ -149,6 +149,15 @@ export class TerritoryRecutController {
     return this.recut.remove(user, id);
   }
 
+  /** «Отменить» after removing a proposal (undo stage 3). */
+  @Post('proposals/:id/restore')
+  restore(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.recut.restore(user, id);
+  }
+
   @Put('proposals/:id/remark')
   remark(
     @CurrentUser() user: AuthenticatedUser,

@@ -1,3 +1,4 @@
+import { isUniqueViolation } from '../common/un-delete';
 import {
   BadRequestException,
   ConflictException,
@@ -320,7 +321,8 @@ export class TerritoryBusinessesService {
     const t = await this.territories.findOne({
       where: { id: b.territoryId, congregationId: user.congregationId },
     });
-    await this.businesses.delete({ id: b.id });
+    // Kept, with its visit marks, for «Отменить» (undo R-11, stage 3).
+    await this.businesses.softDelete({ id: b.id });
     await this.audit.logFact({
       tenantId: user.congregationId,
       entityType: 'territory',
@@ -330,6 +332,80 @@ export class TerritoryBusinessesService {
       detail: { number: t?.number ?? '', businessRemoved: b.name },
     });
     return { removed: true };
+  }
+
+  /**
+   * «Отменить» after taking a business off the list: the very row, with
+   * its marks. Not onto a territory put away or no longer a business one,
+   * not when the map's same place is on the list again, not past the
+   * list's limit. Twice is once.
+   */
+  async restore(user: AuthenticatedUser, id: string) {
+    await this.access.mustKeep(user);
+    const b = await this.businesses.findOne({
+      where: { id, congregationId: user.congregationId },
+      withDeleted: true,
+    });
+    if (!b) throw new NotFoundException('Business not found');
+    if (!b.deletedAt) return { restored: false };
+    const t = await this.businessTerritory(user, b.territoryId);
+    if (b.osmId) {
+      const again = await this.businesses.count({
+        where: { territoryId: t.id, osmId: b.osmId },
+      });
+      if (again > 0) {
+        throw new ConflictException(
+          refusal(
+            'TERRITORY_BUSINESS_BACK_ALREADY',
+            'The same place is on the list again.',
+          ),
+        );
+      }
+    }
+    const already = await this.businesses.count({
+      where: { territoryId: t.id },
+    });
+    if (already + 1 > MAX_BUSINESSES) {
+      throw new BadRequestException(
+        refusal('TERRITORY_BUSINESSES_MANY', 'Too many businesses.', {
+          max: MAX_BUSINESSES,
+        }),
+      );
+    }
+    let done: { affected?: number | null };
+    try {
+      done = await this.businesses
+        .createQueryBuilder()
+        .update()
+        .set({ deletedAt: null })
+        .where('id = :id AND congregation_id = :c AND deleted_at IS NOT NULL', {
+          id: b.id,
+          c: user.congregationId,
+        })
+        .execute();
+    } catch (e) {
+      // Listed again from the map between the check and now.
+      if (isUniqueViolation(e)) {
+        throw new ConflictException(
+          refusal(
+            'TERRITORY_BUSINESS_BACK_ALREADY',
+            'The same place is on the list again.',
+          ),
+        );
+      }
+      throw e;
+    }
+    if (done.affected) {
+      await this.audit.logFact({
+        tenantId: user.congregationId,
+        entityType: 'territory',
+        entityId: b.territoryId,
+        action: 'UPDATE',
+        actorUserId: user.id,
+        detail: { number: t.number, businessRestored: b.name },
+      });
+    }
+    return { restored: !!done.affected };
   }
 
   // ------------------------------------------------------------- marks ---

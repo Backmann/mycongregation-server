@@ -1358,9 +1358,12 @@ export class TerritoryAssignmentsService {
     await this.assignments.manager.transaction(async (m) => {
       if (from && from.createdAt < a.createdAt) {
         for (const [key, table] of MARK_TABLES) {
+          // Kept rows too (a removed division): the update below moves
+          // them, so «Отменить» must move them back (review, stage 3).
           const rows = await m.find(table, {
             where: { assignmentId: a.id },
             select: { id: true },
+            withDeleted: true,
           });
           moved[key] = rows.map((r) => r.id);
           await m.update(

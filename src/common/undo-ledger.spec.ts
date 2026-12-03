@@ -45,9 +45,6 @@ const NO_UNDO: Record<string, string> = {
   'meeting-attendance DELETE': 'undo stage 3: the count is typed again',
   'cart DELETE days/:id': 'undo stage 3',
   'cart-weeks DELETE :id': 'undo stage 3: a draft week',
-  'territories DELETE businesses/:id': 'undo stage 3',
-  'territories DELETE divisions/:id': 'undo stage 3: made again in one tap',
-  'territory-recut DELETE proposals/:id': 'undo stage 3',
 };
 
 function controllers(dir: string, out: string[] = []): string[] {

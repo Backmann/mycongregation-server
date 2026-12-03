@@ -753,6 +753,15 @@ export class TerritoriesController {
     return this.splits.remove(user, id);
   }
 
+  /** «Отменить» after taking the day's division away (undo stage 3). */
+  @Post('divisions/:id/restore')
+  restoreDivision(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.splits.restore(user, id);
+  }
+
   /** A street of a pair that has not started, taken into another part. */
   @Put('divisions/:id/take')
   takeStreet(
@@ -854,6 +863,15 @@ export class TerritoriesController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.businesses.remove(user, id);
+  }
+
+  /** «Отменить» after taking a business off the list (undo stage 3). */
+  @Post('businesses/:id/restore')
+  businessRestore(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.businesses.restore(user, id);
   }
 
   @Put('businesses/:id/mark')
