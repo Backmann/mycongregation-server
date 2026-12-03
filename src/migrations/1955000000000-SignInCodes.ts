@@ -19,6 +19,7 @@ export class SignInCodes1955000000000 implements MigrationInterface {
         "used_at" TIMESTAMP WITH TIME ZONE,
         "used_platform" character varying(20),
         "used_kind" character varying(20),
+        "used_session_id" uuid,
         "cancelled_at" TIMESTAMP WITH TIME ZONE,
         "created_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
         CONSTRAINT "PK_sign_in_codes" PRIMARY KEY ("id"),

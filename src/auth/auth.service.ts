@@ -660,8 +660,16 @@ export class AuthService {
    * Lets a person in whose sign-in code was just spent (SignInCodeService):
    * the same new sign-in, stamped the same way, as a password would give.
    */
+  /**
+   * A sign-in by a code from another device: the same door as every other,
+   * and the chain it began, so the device that showed the code can end it.
+   */
   async signInByCode(user: User, client?: ClientInfo) {
-    return this.letIn(user, client);
+    const tokens = await this.letIn(user, client);
+    const payload = this.jwtService.decode<{ fid?: string } | null>(
+      tokens.accessToken,
+    );
+    return { tokens, sessionId: payload?.fid ?? null };
   }
 
   private async letIn(user: User, client?: ClientInfo) {

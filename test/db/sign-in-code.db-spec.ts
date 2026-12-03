@@ -191,9 +191,12 @@ describe('sign-in on another device by code (real database)', () => {
   });
 
   it('a sign-in is ended from another device; only one’s own', async () => {
-    const { code } = await make();
+    const { id, code } = await make();
     const inn = await redeem(code, 'platform=windows; kind=browser');
     expect(inn.status).toBe(200);
+    // The showing device is told which sign-in its code made.
+    const made = (await h.as('kod.brat').get(`/auth/sign-in-codes/${id}`))
+      .body as { sessionId: string | null };
     const places = (await h.as('kod.brat').get('/auth/sessions')).body as {
       id: string;
       platform: string;
@@ -203,6 +206,7 @@ describe('sign-in on another device by code (real database)', () => {
       (p) => p.platform === 'windows' && p.kind === 'browser',
     );
     expect(windows).toBeDefined();
+    expect(made.sessionId).toBe(windows!.id);
     expect(
       (await h.as('kod.other').delete(`/auth/sessions/${windows!.id}`)).status,
     ).toBe(404);

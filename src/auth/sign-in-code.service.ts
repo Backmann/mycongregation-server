@@ -79,6 +79,8 @@ export interface SignInCodeStatus {
   usedAt: string | null;
   usedPlatform: string | null;
   usedKind: string | null;
+  /** The sign-in the code made — for «Выйти там». */
+  sessionId: string | null;
 }
 
 const PLATFORM_WORDS: Record<string, Record<SupportedLanguage, string>> = {
@@ -253,7 +255,8 @@ export class SignInCodeService {
       )
       .execute();
     if (!spent.affected) throw SignInCodeService.old();
-    const tokens = await this.auth.signInByCode(user, client);
+    const { tokens, sessionId } = await this.auth.signInByCode(user, client);
+    await this.codes.update({ id: row.id }, { usedSessionId: sessionId });
     this.logger.log(
       `sign-in code used by ${user.loginName ?? user.id} on ${client?.platform ?? '?'}/${client?.kind ?? '?'}`,
     );
@@ -352,6 +355,7 @@ export class SignInCodeService {
         usedAt: null,
         usedPlatform: null,
         usedKind: null,
+        usedSessionId: null,
         cancelledAt: null,
       }),
     );
@@ -448,6 +452,8 @@ export class SignInCodeService {
       usedAt: row.usedAt ? row.usedAt.toISOString() : null,
       usedPlatform: row.usedPlatform,
       usedKind: row.usedKind,
+      // Only while that sign-in can still be ended is it worth offering.
+      sessionId: row.usedSessionId,
     };
   }
 }

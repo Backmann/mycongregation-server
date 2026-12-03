@@ -69,6 +69,13 @@ export class SignInCode {
   @Column({ type: 'varchar', length: 20, nullable: true })
   usedKind!: string | null;
 
+  /**
+   * The sign-in the code made (its chain, `refresh_sessions.family_id`): the
+   * device that showed the code can end it at once — «Это не вы? Выйти там».
+   */
+  @Column({ type: 'uuid', nullable: true })
+  usedSessionId!: string | null;
+
   @Column({ type: 'timestamptz', nullable: true })
   cancelledAt!: Date | null;
 
