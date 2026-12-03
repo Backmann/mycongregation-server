@@ -209,11 +209,11 @@ const STRINGS: Record<Lang, Strings> = {
       title: 'Выдан код входа',
       intro:
         'Администратор собрания выдал код, которым можно войти в вашу учётную запись на другом устройстве. Код действует до {{time}} и один раз. Пароль не менялся.',
-      lead: 'Если вы просили об этом — всё в порядке: введите код на новом устройстве, как подскажет администратор.',
+      lead: 'Если вы просили об этом — всё в порядке. Если не просили — откройте приложение: «Профиль» → «Где вы вошли» → «Выйти там» у незнакомого устройства, и сообщите старейшинам.',
       button: 'Открыть приложение',
       validity: '',
       ignore:
-        'Если вы ни о чём не просили — откройте приложение, «Профиль» → «Где вы вошли», нажмите «Выйти там» у незнакомого устройства и сообщите старейшинам.',
+        'Это письмо приходит всякий раз, когда для вашей учётной записи выдают код входа.',
     },
     passwordSet: {
       subject: 'Вам задали новый пароль — mycongregation.org',
@@ -313,11 +313,11 @@ const STRINGS: Record<Lang, Strings> = {
       title: 'A sign-in code was made',
       intro:
         'The congregation administrator made a code that signs in to your account on another device. It works until {{time}} and only once. Your password has not changed.',
-      lead: 'If you asked for this, all is well: type the code on the new device as the administrator shows you.',
+      lead: 'If you asked for this, all is well. If you did not, open the app: “Profile” → “Where you are signed in” → “Sign out there” beside any device you do not know, and tell the elders.',
       button: 'Open the app',
       validity: '',
       ignore:
-        'If you asked for nothing like this, open the app, “Profile” → “Where you are signed in”, choose “Sign out there” beside any device you do not know, and tell the elders.',
+        'This email comes every time a sign-in code is made for your account.',
     },
     passwordSet: {
       subject: 'A new password was set for you — mycongregation.org',
@@ -418,11 +418,11 @@ const STRINGS: Record<Lang, Strings> = {
       title: 'Anmeldecode erstellt',
       intro:
         'Der Versammlungsadministrator hat einen Code erstellt, mit dem man sich auf einem anderen Gerät in Ihrem Konto anmelden kann. Er gilt bis {{time}} und nur einmal. Ihr Passwort wurde nicht geändert.',
-      lead: 'Wenn Sie darum gebeten haben, ist alles in Ordnung: Geben Sie den Code auf dem neuen Gerät ein, wie der Administrator es Ihnen zeigt.',
+      lead: 'Wenn Sie darum gebeten haben, ist alles in Ordnung. Wenn nicht: Öffnen Sie die App, „Profil“ → „Wo Sie angemeldet sind“ → „Dort abmelden“ bei einem unbekannten Gerät, und sagen Sie es den Ältesten.',
       button: 'App öffnen',
       validity: '',
       ignore:
-        'Wenn Sie um nichts dergleichen gebeten haben: Öffnen Sie die App, „Profil“ → „Wo Sie angemeldet sind“, tippen Sie bei einem unbekannten Gerät auf „Dort abmelden“ und sagen Sie es den Ältesten.',
+        'Diese E-Mail kommt jedes Mal, wenn für Ihr Konto ein Anmeldecode erstellt wird.',
     },
     passwordSet: {
       subject: 'Für Sie wurde ein neues Passwort gesetzt — mycongregation.org',
@@ -690,7 +690,7 @@ ${this.nameBox(s, extra.loginName)}
     m: Message,
     link: string,
     extra: LetterExtras = {},
-    show: { eachDevice?: boolean } = {},
+    show: { eachDevice?: boolean; askWhoInvited?: boolean } = {},
   ): string {
     const p = MailService.P;
     const small = MailService.SMALL;
@@ -704,7 +704,7 @@ ${this.nameBox(s, extra.loginName)}
 ${link ? this.button(link, m.button) : ''}
 ${link ? `<p style="${small}word-break:break-all;text-align:center;margin:0 0 14px;">${link}</p>` : ''}
 ${show.eachDevice === false ? '' : `<p style="${small}margin:0 0 10px;line-height:1.55;">${s.eachDevice}</p>`}
-<p style="${small}margin:0 0 12px;line-height:1.55;">${s.askWhoInvited}</p>`;
+${show.askWhoInvited === false ? '' : `<p style="${small}margin:0 0 12px;line-height:1.55;">${s.askWhoInvited}</p>`}`;
     return this.shell(s, m.title, body, [m.ignore, s.footerAuto]);
   }
 
@@ -713,7 +713,7 @@ ${show.eachDevice === false ? '' : `<p style="${small}margin:0 0 10px;line-heigh
     m: Message,
     link: string,
     extra: LetterExtras = {},
-    show: { eachDevice?: boolean } = {},
+    show: { eachDevice?: boolean; askWhoInvited?: boolean } = {},
   ): string {
     return [
       extra.recipientName
@@ -729,7 +729,7 @@ ${show.eachDevice === false ? '' : `<p style="${small}margin:0 0 10px;line-heigh
       ...(link ? ['', `${m.button}:`, link] : []),
       '',
       ...(show.eachDevice === false ? [] : [s.eachDevice]),
-      s.askWhoInvited,
+      ...(show.askWhoInvited === false ? [] : [s.askWhoInvited]),
       '',
       m.ignore,
       s.footerAuto,
@@ -861,8 +861,14 @@ ${show.eachDevice === false ? '' : `<p style="${small}margin:0 0 10px;line-heigh
       const sent = await this.deliver(
         to,
         m.subject,
-        this.renderHtml(s, m, link, plain, { eachDevice: false }),
-        this.renderText(s, m, link, plain, { eachDevice: false }),
+        this.renderHtml(s, m, link, plain, {
+          eachDevice: false,
+          askWhoInvited: false,
+        }),
+        this.renderText(s, m, link, plain, {
+          eachDevice: false,
+          askWhoInvited: false,
+        }),
       );
       if (sent) this.logger.log(`sign-in-code notice sent to ${to}`);
     } catch (err) {

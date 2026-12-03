@@ -332,7 +332,7 @@ export class AuthController {
    * The stage screen's menu opens with its digits (common/stage.ts). Asked
    * of the server, not checked on the device, and few tries: four digits are
    * guessed in half an hour by a script otherwise. The count is the
-   * service's, per screen and of wrong digits only (AuthService.takeStagePinTry)
+   * service's, per screen and of wrong digits only (UsersService.takeStagePinTry)
    * — the decorator that stood here was never read (3 December 2026).
    */
   @Post('stage/unlock')
@@ -342,7 +342,7 @@ export class AuthController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: StageUnlockDto,
   ): Promise<{ ok: true }> {
-    const ticket = this.authService.takeStagePinTry(user.id);
+    const ticket = this.usersService.takeStagePinTry(user.id);
     if (ticket === null) {
       throw new HttpException(
         { code: 'RATE_LIMITED' },
@@ -354,7 +354,7 @@ export class AuthController {
         refusal('STAGE_PIN_WRONG', 'These are not the digits of this screen.'),
       );
     }
-    this.authService.giveBackStagePinTry(user.id, ticket);
+    this.usersService.giveBackStagePinTry(user.id, ticket);
     return { ok: true };
   }
 

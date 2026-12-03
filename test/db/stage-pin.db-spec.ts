@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { Harness, PASSWORD, startHarness } from './harness';
-import { AuthService } from '../../src/auth/auth.service';
+import { UsersService } from '../../src/users/users.service';
 
 /**
  * The stage screen's menu digits can no longer be run through by a script
@@ -53,7 +53,7 @@ describe('stage menu digits: wrong ones are counted per screen (real database)',
   });
 
   it('a burst sent at once gets no more than five wrong tries compared', async () => {
-    const auth = h.app.get(AuthService);
+    const auth = h.app.get(UsersService);
     (
       auth as unknown as { stagePinWrong: Map<string, number[]> }
     ).stagePinWrong.delete(stageId);
@@ -70,7 +70,7 @@ describe('stage menu digits: wrong ones are counted per screen (real database)',
   });
 
   it('twenty wrong in an hour, spread out, also make it wait', async () => {
-    const auth = h.app.get(AuthService);
+    const auth = h.app.get(UsersService);
     const wrong = (auth as unknown as { stagePinWrong: Map<string, number[]> })
       .stagePinWrong;
     // Twenty, each more than a minute ago: the minute is clear, the hour not.
@@ -83,5 +83,18 @@ describe('stage menu digits: wrong ones are counted per screen (real database)',
     // Nineteen: the right digits open again.
     wrong.set(stageId, wrong.get(stageId)!.slice(1));
     expect((await unlock('4321')).status).toBe(200);
+  });
+
+  it('new digits from an administrator open a locked screen at once', async () => {
+    for (let i = 0; i < 5; i++) await unlock('0000');
+    expect((await unlock('4321')).status).toBe(429);
+    expect(
+      (
+        await h
+          .as('admin')
+          .patch(`/users/${stageId}/stage`, { stagePin: '5678' })
+      ).status,
+    ).toBe(200);
+    expect((await unlock('5678')).status).toBe(200);
   });
 });

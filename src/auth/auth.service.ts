@@ -136,48 +136,6 @@ export class AuthService {
 
   /** Sliding-window in-memory limiter for login; key -> recent times. */
   private readonly loginAttempts = new Map<string, number[]>();
-  /**
-   * Wrong digits for a stage screen's menu, per screen (3 December 2026).
-   * Four digits are 10 000 choices, and until now nothing but the global
-   * 300 a minute stood in the way: a script found them in half an hour. Five
-   * wrong a minute and twenty an hour — a person mistyping never gets near
-   * that. Right digits do not count.
-   */
-  private readonly stagePinWrong = new Map<string, number[]>();
-
-  /**
-   * Takes a place for one try BEFORE the digits are compared (bcrypt takes
-   * a while): counting only afterwards let a burst sent at once all pass the
-   * check together — 43 of 50 got through in the review of 3 December 2026.
-   * Returns the place, or null when the screen must wait.
-   */
-  takeStagePinTry(userId: string): number | null {
-    const now = Date.now();
-    const HOUR = 60 * 60 * 1000;
-    const recent = (this.stagePinWrong.get(userId) ?? []).filter(
-      (t) => now - t < HOUR,
-    );
-    const lastMinute = recent.filter((t) => now - t < 60 * 1000).length;
-    if (lastMinute >= 5 || recent.length >= 20) {
-      this.stagePinWrong.set(userId, recent);
-      return null;
-    }
-    let ticket = now;
-    while (recent.includes(ticket)) ticket += 0.001;
-    recent.push(ticket);
-    this.stagePinWrong.set(userId, recent);
-    return ticket;
-  }
-
-  /** The right digits: the place taken is given back. */
-  giveBackStagePinTry(userId: string, ticket: number): void {
-    const list = this.stagePinWrong.get(userId);
-    if (!list) return;
-    const at = list.indexOf(ticket);
-    if (at >= 0) list.splice(at, 1);
-    if (list.length === 0) this.stagePinWrong.delete(userId);
-  }
-
   private allowLogin(key: string, limit: number, windowMs: number): boolean {
     const now = Date.now();
     const recent = (this.loginAttempts.get(key) ?? []).filter(

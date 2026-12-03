@@ -38,6 +38,8 @@ describe('the letter about a sign-in code made by an administrator', () => {
       // Nothing that sends him to a name and a password (review, 3 Dec).
       expect(part).not.toContain('sidorova.vera');
       expect(part).not.toMatch(/тем же именем|same name|gleichen Namen/);
+      // Not an invitation: nobody «invited» him.
+      expect(part).not.toMatch(/пригласил|invited|eingeladen/);
       expect(part).not.toContain('{{time}}');
       expect(part).not.toMatch(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/);
     }
