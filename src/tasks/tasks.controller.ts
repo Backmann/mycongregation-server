@@ -24,8 +24,13 @@ import {
   Max,
   MaxLength,
   Min,
+  ArrayMaxSize,
+  ValidateIf,
+  ValidateNested,
 } from 'class-validator';
-import { TasksService, taskForResponse } from './tasks.service';
+import { Type } from 'class-transformer';
+import { ResponsibilityType } from '../common/enums/responsibility-type.enum';
+import { TasksService } from './tasks.service';
 import { InactiveHoldsService } from './inactive-holds.service';
 import { PossibleDuplicateService } from './possible-duplicate.service';
 import { AdminNotElderService } from './admin-not-elder.service';
@@ -70,7 +75,53 @@ export class UpsertMeetingDto {
   @IsOptional() @IsUUID() closingPrayerPublisherId?: string | null;
 }
 
+/**
+ * One recipient of a task (R-12): a brother, a responsibility, a service
+ * group, the service committee, the body of elders. Each carries the one id
+ * its kind needs.
+ */
+export class TaskRecipientDto {
+  @IsIn([
+    'publisher',
+    'responsibility',
+    'service_group',
+    'service_committee',
+    'body_of_elders',
+  ])
+  kind!:
+    | 'publisher'
+    | 'responsibility'
+    | 'service_group'
+    | 'service_committee'
+    | 'body_of_elders';
+
+  @ValidateIf((r: TaskRecipientDto) => r.kind === 'publisher')
+  @IsUUID()
+  publisherId?: string;
+
+  @ValidateIf((r: TaskRecipientDto) => r.kind === 'responsibility')
+  @IsIn(Object.values(ResponsibilityType))
+  responsibility?: string;
+
+  @ValidateIf((r: TaskRecipientDto) => r.kind === 'service_group')
+  @IsUUID()
+  serviceGroupId?: string;
+}
+
 export class UpsertTaskDto {
+  /**
+   * Whom it is for, all kinds in one list (R-12). When sent it decides, and
+   * the two fields above are written from it; an app that sends only those
+   * keeps working as before.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(60)
+  @ValidateNested({ each: true })
+  @Type(() => TaskRecipientDto)
+  recipients?: TaskRecipientDto[];
+  /** One is enough, or each marks his own (R-12). */
+  @IsOptional() @IsIn(['any', 'each']) completion?: 'any' | 'each';
   @IsOptional() @IsString() @MaxLength(300) title?: string;
   @IsOptional() @IsString() @MaxLength(8000) details?: string | null;
   @IsOptional() @IsIn(AREAS) area?: string;
@@ -294,13 +345,14 @@ export class TasksController {
     @Body() dto: UpsertTaskDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return taskForResponse(
-      await this.service.createTask(
-        tenantId,
-        { ...dto, title: dto.title as string } as never,
-        user?.id ?? null,
-      ),
+    const saved = await this.service.createTask(
+      tenantId,
+      { ...dto, title: dto.title as string } as never,
+      user?.id ?? null,
     );
+    // The task as the list shows it — whom it reaches included — so the form
+    // refills from the same shape it was opened with.
+    return this.service.view(tenantId, saved.id);
   }
 
   @Patch(':id')
@@ -310,14 +362,13 @@ export class TasksController {
     @Body() dto: UpsertTaskDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return taskForResponse(
-      await this.service.updateTask(
-        tenantId,
-        id,
-        dto as never,
-        user?.id ?? null,
-      ),
+    const saved = await this.service.updateTask(
+      tenantId,
+      id,
+      dto as never,
+      user?.id ?? null,
     );
+    return this.service.view(tenantId, saved.id);
   }
 
   @Delete(':id')

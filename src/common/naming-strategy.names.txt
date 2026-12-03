@@ -359,9 +359,20 @@ column elder_task_calendar_log.congregation_id
 column elder_task_calendar_log.created_at
 column elder_task_calendar_log.kind
 column elder_task_calendar_log.period
+column elder_task_marks.by_user_id
+column elder_task_marks.done_at
+column elder_task_marks.publisher_id
+column elder_task_marks.task_id
+column elder_task_recipients.id
+column elder_task_recipients.kind
+column elder_task_recipients.position
+column elder_task_recipients.responsibility_type
+column elder_task_recipients.service_group_id
+column elder_task_recipients.task_id
 column elder_tasks.area
 column elder_tasks.assignee_kind
 column elder_tasks.assignee_publisher_id
+column elder_tasks.completion
 column elder_tasks.congregation_id
 column elder_tasks.created_at
 column elder_tasks.created_by_id
@@ -1338,6 +1349,8 @@ index duties.IDX_f65d97d03cb73a30268ae9911c (congregation_id,week_start_date,eve
 index duty_places.IDX_0ef258daa43fc07c8651714f3b (congregation_id,meeting_kind)
 index elder_task_assignees.IDX_4a9d21636a153860eb0f803afd (publisher_id)
 index elder_task_assignees.IDX_930c35e56a69e50aec4ab6705c (task_id)
+index elder_task_marks.IDX_elder_task_marks_publisher (publisher_id)
+index elder_task_recipients.IDX_elder_task_recipients_task (task_id)
 index elder_tasks.IDX_e1cc01a3a887dd52d8fa0a40b3 (congregation_id,status)
 index elder_tasks.IDX_edbd460b996ec139ec24343dfe (congregation_id,elders_meeting_id)
 index elders_meetings.IDX_60fdb8c6d45b4ffa7d65b9d8a5 (congregation_id,date)
@@ -1476,6 +1489,8 @@ pk duties.PK_f35c74c0ad8c80299ca5d511f95
 pk duty_places.PK_6b0cba5206822d30cb67d3584f7
 pk elder_task_assignees.PK_70c436355f25103ee79bf95a908
 pk elder_task_calendar_log.PK_4ee18184b55158024ac60a94d22
+pk elder_task_marks.PK_elder_task_marks
+pk elder_task_recipients.PK_elder_task_recipients
 pk elder_tasks.PK_5b4277b430de6cf7afdcbbea6f7
 pk elders_meetings.PK_7228e21bd3a63be11485e417e87
 pk external_congregations.PK_19c3f625afa6ec95cc79002e3b1
@@ -1583,6 +1598,8 @@ table duties
 table duty_places
 table elder_task_assignees
 table elder_task_calendar_log
+table elder_task_marks
+table elder_task_recipients
 table elder_tasks
 table elders_meetings
 table external_congregations

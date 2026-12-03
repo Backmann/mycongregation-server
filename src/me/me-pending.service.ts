@@ -128,6 +128,8 @@ export class MePendingService {
     const horizon = addDaysISO(today, TASK_HORIZON_DAYS);
     for (const task of myTasks) {
       if (!task.dueDate) continue;
+      // His part is done; the others' is theirs (R-12).
+      if (task.myDone) continue;
       if (task.dueDate > horizon) continue;
       items.push({
         kind: 'task',

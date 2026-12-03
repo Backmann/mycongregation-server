@@ -1,5 +1,7 @@
 import {
+  BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -9,11 +11,22 @@ import { assertLiving } from '../common/un-delete';
 import { Hall } from '../entities/hall.entity';
 import { assertAssignable } from '../common/inactive';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
-import { ElderTask } from '../entities/elder-task.entity';
+import { EntityManager, In, Repository } from 'typeorm';
+import { ElderTask, TaskCompletion } from '../entities/elder-task.entity';
+import {
+  ElderTaskRecipient,
+  TaskRecipientKind,
+} from '../entities/elder-task-recipient.entity';
+import { ElderTaskMark } from '../entities/elder-task-mark.entity';
+import { ServiceGroup } from '../entities/service-group.entity';
+import { Gender } from '../common/enums/gender.enum';
 import { EldersMeeting } from '../entities/elders-meeting.entity';
 import { Publisher } from '../entities/publisher.entity';
-import { TaskAddresseesService } from './task-addressees.service';
+import {
+  ResolvedRecipient,
+  ResolvedTask,
+  TaskAddresseesService,
+} from './task-addressees.service';
 import { TaskRemindersService } from './task-reminders.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { CongregationClock } from '../common/congregation-clock.service';
@@ -83,9 +96,51 @@ export interface MeetingInput {
 
 export interface TaskInput extends Partial<ElderTask> {
   assigneePublisherIds?: string[];
+  /**
+   * Whom it is for, every kind in one list (R-12). When given it decides;
+   * the old fields are then written from it, so nothing that reads them
+   * breaks. When absent the old fields decide, as they always have, and
+   * the rows stay as they are.
+   */
+  recipients?: RecipientInput[];
+  completion?: TaskCompletion;
   dueInDays?: number;
   dueInMonths?: number;
 }
+
+/** One recipient as the form sends it. */
+export interface RecipientInput {
+  kind: 'publisher' | TaskRecipientKind;
+  publisherId?: string;
+  responsibility?: string;
+  serviceGroupId?: string;
+}
+
+/** A recipient as the screens get it: who, and whom that reaches today. */
+export type RecipientView =
+  | { kind: 'publisher'; publisher: TaskPerson }
+  | {
+      kind: TaskRecipientKind;
+      responsibility?: string;
+      serviceGroupId?: string;
+      /** A group's name. */
+      name?: string | null;
+      members: TaskPerson[];
+      /** Nobody holds it today; the service committee stands in. */
+      vacant: boolean;
+    };
+
+/** The list's view of a task — what every screen of tasks reads. */
+export type TaskView = Omit<ElderTask, 'assignees'> & {
+  assignees: TaskPerson[];
+  members: TaskPerson[];
+  recipients: RecipientView[];
+  /** «Сделано» of each person, oldest first; only of those it is for now. */
+  marks: { publisherId: string; at: string }[];
+  /** For «each»: how many of those it is for have marked. */
+  progress: { done: number; of: number };
+  doneByName: string | null;
+};
 
 /**
  * A period becomes a date at the moment of writing, and stays an ordinary
@@ -346,57 +401,268 @@ export class TasksService {
   async listTasks(
     congregationId: string,
     status?: 'open' | 'done',
-  ): Promise<(ElderTask & { members: TaskPerson[] })[]> {
+  ): Promise<TaskView[]> {
     const rows = await this.tasks.find({
       where: { congregationId, ...(status ? { status } : {}) },
       relations: { assignees: true },
       order: { dueDate: 'ASC', createdAt: 'DESC' },
     });
+    return this.present(congregationId, rows);
+  }
 
-    // Both bodies are read once, not per task.
-    const committee = rows.some((r) => r.assigneeKind === 'service_committee')
-      ? await this.addressees.membersOfKind(congregationId, 'service_committee')
-      : [];
-    const body = rows.some((r) => r.assigneeKind === 'body_of_elders')
-      ? await this.addressees.membersOfKind(congregationId, 'body_of_elders')
-      : [];
-
+  /**
+   * Tasks as the screens read them, with WHOM each reaches worked out.
+   *
+   * The bodies, responsibilities and groups carry no stored names, so the
+   * screen cannot tell whether a task is «mine» without asking who holds them
+   * today. Resolving it here means one lookup per recipient for the whole page
+   * instead of one per card, and means the app never has to know the rule.
+   *
+   * People leave this method as a name and nothing else (31 October 2026).
+   * Whole cards used to go out — birth and baptism dates, phone, address —
+   * and `/me/tasks` hands this list to ANY brother on a task, a ministerial
+   * servant included, about every other brother on it.
+   */
+  private async present(
+    congregationId: string,
+    rows: ElderTask[],
+  ): Promise<TaskView[]> {
+    const resolved = await this.addressees.resolve(congregationId, rows);
+    const marks = await this.addressees.marksOf(rows.map((r) => r.id));
     // Who closed each finished task. The columns were filled from the day the
     // module shipped and never left the server, so a done card could only say
     // «Просрочено на 8 дней» — true of the deadline, useless about the work.
     const closerNames = await this.namesOfClosers(congregationId, rows);
 
-    // People leave this method as a name and nothing else (31 October 2026).
-    // Whole cards used to go out — birth and baptism dates, phone, address —
-    // and `/me/tasks` hands this list to ANY brother on a task, a ministerial
-    // servant included, about every other brother on it. The screens use the
-    // id and the name; nothing more crosses.
-    const named = namesOnly;
-    const committeeNamed = named(committee);
-    const bodyNamed = named(body);
-
-    return rows.map((task) => ({
-      ...task,
-      assignees: named(task.assignees ?? []),
-      doneByName: task.doneById
-        ? (closerNames.get(task.doneById) ?? null)
-        : null,
-      members:
-        task.assigneeKind === 'service_committee'
-          ? committeeNamed
-          : task.assigneeKind === 'body_of_elders'
-            ? bodyNamed
-            : named(task.assignees ?? []),
-    })) as unknown as (ElderTask & { members: TaskPerson[] })[];
+    return resolved.map(({ task, recipients, members }) => {
+      const on = new Set(members.map((m) => m.id));
+      const counted = (marks.get(task.id) ?? []).filter((x) =>
+        on.has(x.publisherId),
+      );
+      return {
+        ...task,
+        assignees: namesOnly(task.assignees ?? []),
+        doneByName: task.doneById
+          ? (closerNames.get(task.doneById) ?? null)
+          : null,
+        members: namesOnly(members),
+        recipients: recipients.map(recipientView),
+        marks: counted.map((x) => ({
+          publisherId: x.publisherId,
+          at: x.doneAt.toISOString(),
+        })),
+        progress: { done: counted.length, of: members.length },
+      };
+    });
   }
 
   /** Every open task this brother is on, however it was addressed. */
   async myTasks(
     congregationId: string,
     publisherId: string,
-  ): Promise<ElderTask[]> {
+  ): Promise<(TaskView & { myDone: boolean })[]> {
     const all = await this.listTasks(congregationId, 'open');
-    return all.filter((t) => t.members.some((m) => m.id === publisherId));
+    return all
+      .filter((t) => t.members.some((m) => m.id === publisherId))
+      .map((t) => ({ ...t, myDone: hasMarked(t, publisherId) }));
+  }
+
+  // ---- «Сделано» from the one who does it (R-12) ------------------------
+
+  /**
+   * The doer says it is done.
+   *
+   * One is enough: the task closes, under his name. Each marks his own: his
+   * mark is kept, and the task closes when everybody it is for today has
+   * marked. Only somebody the task reaches may say so — anybody else is
+   * refused here, not merely not shown a button.
+   *
+   * The task row is locked while this runs: two last marks at once would each
+   * count the other as missing, and the task would stay open with everybody
+   * done.
+   *
+   * Whom it is for is read BEFORE the transaction, not inside it: the
+   * resolver asks through the ordinary repositories, each wanting a
+   * connection of its own, and a burst of marks — each holding one connection
+   * and waiting for a second — emptied the pool and stopped the whole server
+   * (found by this module's own test, 3 December 2026).
+   */
+  async markDone(
+    congregationId: string,
+    id: string,
+    publisherId: string,
+    userId: string,
+  ): Promise<TaskView & { myDone: boolean }> {
+    const members = await this.membersFor(congregationId, id, publisherId);
+    const outcome = await this.tasks.manager.transaction(async (m) => {
+      const task = await this.locked(m, congregationId, id);
+      if (task.status !== 'open') {
+        throw new ConflictException(
+          refusal('TASK_CLOSED', 'This task is already done.'),
+        );
+      }
+      const before = await this.markIds(m, id);
+      await m
+        .createQueryBuilder()
+        .insert()
+        .into(ElderTaskMark)
+        .values({ taskId: id, publisherId, byUserId: userId })
+        .orIgnore()
+        .execute();
+      const after = await this.markIds(m, id);
+
+      const marked = new Set(after);
+      const closes =
+        task.completion !== 'each' || members.every((p) => marked.has(p));
+      if (closes) {
+        task.status = 'done';
+        task.doneAt = new Date();
+        task.doneById = userId;
+        await m.getRepository(ElderTask).save(task);
+      }
+      return { task, before, after, closed: closes };
+    });
+    await this.noteMarks(outcome.task, outcome.before, outcome.after, userId, {
+      closed: outcome.closed,
+    });
+    return this.mine(congregationId, id, publisherId);
+  }
+
+  /**
+   * «Отменить» after «Сделано»: his mark goes, and if it was his mark that
+   * closed the task, the task opens again. A task the body closed stays
+   * closed — that was not his to undo.
+   */
+  async unmarkDone(
+    congregationId: string,
+    id: string,
+    publisherId: string,
+    userId: string,
+  ): Promise<TaskView & { myDone: boolean }> {
+    await this.membersFor(congregationId, id, publisherId);
+    const outcome = await this.tasks.manager.transaction(async (m) => {
+      const task = await this.locked(m, congregationId, id);
+      const before = await this.markIds(m, id);
+      await m.getRepository(ElderTaskMark).delete({ taskId: id, publisherId });
+      const after = await this.markIds(m, id);
+      const reopens =
+        task.status === 'done' &&
+        task.doneById === userId &&
+        before.includes(publisherId);
+      if (reopens) {
+        task.status = 'open';
+        task.doneAt = null;
+        task.doneById = null;
+        await m.getRepository(ElderTask).save(task);
+      }
+      return { task, before, after, reopened: reopens };
+    });
+    await this.noteMarks(outcome.task, outcome.before, outcome.after, userId, {
+      reopened: outcome.reopened,
+    });
+    return this.mine(congregationId, id, publisherId);
+  }
+
+  /**
+   * Everybody the task is for today (their card ids) — and a refusal unless
+   * this person is among them.
+   */
+  private async membersFor(
+    congregationId: string,
+    id: string,
+    publisherId: string,
+  ): Promise<string[]> {
+    const task = await this.tasks.findOne({
+      where: { id, congregationId },
+      relations: { assignees: true },
+    });
+    if (!task) throw new NotFoundException('Task not found');
+    const [resolved] = await this.addressees.resolve(congregationId, [task]);
+    const ids = resolved.members.map((p) => p.id);
+    if (!ids.includes(publisherId)) {
+      throw new ForbiddenException(
+        refusal('NOT_ON_TASK', 'This task is not yours to mark.'),
+      );
+    }
+    return ids;
+  }
+
+  /** The task row, locked for the rest of the transaction. */
+  private async locked(
+    m: EntityManager,
+    congregationId: string,
+    id: string,
+  ): Promise<ElderTask> {
+    const task = await m.getRepository(ElderTask).findOne({
+      where: { id, congregationId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!task) throw new NotFoundException('Task not found');
+    return task;
+  }
+
+  private async markIds(m: EntityManager, taskId: string): Promise<string[]> {
+    const rows = await m
+      .getRepository(ElderTaskMark)
+      .find({ where: { taskId }, select: { publisherId: true } });
+    return rows.map((r) => r.publisherId).sort();
+  }
+
+  /** One task as the list shows it. */
+  async view(congregationId: string, id: string): Promise<TaskView> {
+    const row = await this.tasks.findOne({
+      where: { id, congregationId },
+      relations: { assignees: true },
+    });
+    if (!row) throw new NotFoundException('Task not found');
+    const [view] = await this.present(congregationId, [row]);
+    return view;
+  }
+
+  /** One task in the doer's view, whatever its state now. */
+  private async mine(
+    congregationId: string,
+    id: string,
+    publisherId: string,
+  ): Promise<TaskView & { myDone: boolean }> {
+    const view = await this.view(congregationId, id);
+    return { ...view, myDone: hasMarked(view, publisherId) };
+  }
+
+  /** The journal line for a mark: who marked — never the words. */
+  private async noteMarks(
+    task: ElderTask,
+    before: string[],
+    after: string[],
+    userId: string,
+    change: { closed?: boolean; reopened?: boolean },
+  ): Promise<void> {
+    const marksMoved = JSON.stringify(before) !== JSON.stringify(after);
+    const statusMoved = !!change.closed || !!change.reopened;
+    if (!marksMoved && !statusMoved) return;
+    const fields = [
+      ...(marksMoved ? ['marks'] : []),
+      ...(statusMoved ? ['status'] : []),
+    ];
+    try {
+      await this.auditLog.logRawUpdate({
+        tenantId: task.congregationId,
+        entityType: 'elder_task',
+        entityId: task.id,
+        actorUserId: userId,
+        changedFields: fields,
+        before: {
+          ...(marksMoved ? { marks: before } : {}),
+          ...(statusMoved ? { status: change.closed ? 'open' : 'done' } : {}),
+        },
+        after: {
+          ...(marksMoved ? { marks: after } : {}),
+          ...(statusMoved ? { status: task.status } : {}),
+        },
+      });
+    } catch {
+      // A journal that fails must never take the work down with it.
+    }
   }
 
   async createTask(
@@ -404,6 +670,8 @@ export class TasksService {
     dto: TaskInput & { title: string },
     userId: string | null,
   ): Promise<ElderTask> {
+    const plan = await this.planRecipients(congregationId, dto, []);
+    if (plan) Object.assign(dto, plan.legacy);
     await assertAssignable(this.tasks.manager, congregationId, [
       ...(dto.assigneePublisherIds ?? []),
       dto.assigneePublisherId,
@@ -428,11 +696,18 @@ export class TasksService {
       kindPeriod: dto.kindPeriod ?? null,
       eldersMeetingId: dto.eldersMeetingId ?? null,
       status: 'open',
+      completion: dto.completion ?? 'any',
       createdById: userId,
     });
     entity.assignees = await this.resolveNamed(congregationId, dto);
-    const saved = await this.tasks.save(entity);
-    await this.note('create', saved, null);
+    const saved = plan
+      ? await this.tasks.manager.transaction(async (m) => {
+          const row = await m.getRepository(ElderTask).save(entity);
+          await this.writeRows(m, row.id, plan.rows);
+          return row;
+        })
+      : await this.tasks.save(entity);
+    await this.note('create', saved, null, undefined, plan?.keys);
     // Told at once. Otherwise the first a brother hears of a task is the day
     // before it is due, which is not notice but a rush.
     void this.reminders.announceAssignment(saved).catch(() => undefined);
@@ -470,6 +745,13 @@ export class TasksService {
       relations: { assignees: true },
     });
     if (!entity) throw new NotFoundException('Task not found');
+    const rowsBefore = await this.rowKeys(entity.id);
+    const plan = await this.planRecipients(
+      congregationId,
+      dto,
+      (entity.assignees ?? []).map((a) => a.id),
+    );
+    if (plan) Object.assign(dto, plan.legacy);
     await assertAssignable(
       this.tasks.manager,
       congregationId,
@@ -479,9 +761,11 @@ export class TasksService {
         entity.assigneePublisherId,
       ],
     );
-    const before = journalShape(entity);
+    const before = journalShape(entity, plan ? rowsBefore : undefined);
+    const whomBefore = whomKey(entity, rowsBefore);
 
     if (dto.title !== undefined) entity.title = dto.title;
+    if (dto.completion !== undefined) entity.completion = dto.completion;
     if (dto.details !== undefined) entity.details = dto.details ?? null;
     if (dto.area !== undefined) entity.area = dto.area;
     if (dto.assigneeKind !== undefined) {
@@ -519,9 +803,142 @@ export class TasksService {
       entity.doneById = dto.status === 'done' ? userId : null;
     }
 
-    const saved = await this.tasks.save(entity);
-    await this.note('update', saved, before, userId);
+    const saved = plan
+      ? await this.tasks.manager.transaction(async (m) => {
+          const row = await m.getRepository(ElderTask).save(entity);
+          await this.writeRows(m, row.id, plan.rows);
+          return row;
+        })
+      : await this.tasks.save(entity);
+    const rowsAfter = plan ? plan.keys : rowsBefore;
+    await this.note(
+      'update',
+      saved,
+      before,
+      userId,
+      plan ? rowsAfter : undefined,
+    );
+    // Somebody added to an open task hears of it now, not the day before it
+    // is due. Those already told are not told again: the notice is keyed per
+    // task and person.
+    if (saved.status === 'open' && whomKey(saved, rowsAfter) !== whomBefore) {
+      void this.reminders.announceAssignment(saved).catch(() => undefined);
+    }
     return saved;
+  }
+
+  /**
+   * The form's «Кому» turned into what is stored (R-12).
+   *
+   * The named brothers stay in `elder_task_assignees`; a lone committee or
+   * body stays in `assignee_kind`, exactly as the app has always written it —
+   * so a reader that knows only the old fields still reads the common cases
+   * right. Everything else becomes rows.
+   *
+   * Refused: a sister (R-11: «Пока только братьям»), a card that cannot be
+   * given a task, a group of another congregation, a responsibility that does
+   * not exist (the DTO), a list that names nobody twice is fine — it is one.
+   */
+  private async planRecipients(
+    congregationId: string,
+    dto: TaskInput,
+    heldIds: string[],
+  ): Promise<RecipientPlan | null> {
+    if (dto.recipients === undefined) return null;
+    const named: string[] = [];
+    const rest: RowInput[] = [];
+    const seen = new Set<string>();
+    for (const r of dto.recipients) {
+      const key = inputKey(r);
+      if (!key || seen.has(key)) {
+        if (!key) {
+          throw new BadRequestException(
+            refusal('INVALID_FIELD', 'A recipient is missing its id.', {
+              fields: [{ field: 'recipients', rules: ['isUuid'] }],
+            }),
+          );
+        }
+        continue;
+      }
+      seen.add(key);
+      if (r.kind === 'publisher') named.push(r.publisherId!);
+      else
+        rest.push({
+          kind: r.kind,
+          responsibilityType:
+            r.kind === 'responsibility' ? r.responsibility! : null,
+          serviceGroupId: r.kind === 'service_group' ? r.serviceGroupId! : null,
+        });
+    }
+
+    const fresh = named.filter((id) => !heldIds.includes(id));
+    if (fresh.length) {
+      const sisters = await this.publishers.count({
+        where: { congregationId, id: In(fresh), gender: Gender.SISTER },
+      });
+      if (sisters > 0) {
+        // R-11: «Пока только братьям». The app offers brothers only; the
+        // words name no standing, like every refusal of a person here.
+        throw new BadRequestException(
+          refusal(
+            'PERSON_NOT_ASSIGNABLE',
+            'This person cannot be given a task at the moment.',
+          ),
+        );
+      }
+    }
+    const groupIds = rest
+      .map((r) => r.serviceGroupId)
+      .filter((x): x is string => !!x);
+    if (groupIds.length) {
+      const found = await this.tasks.manager.getRepository(ServiceGroup).count({
+        where: { congregationId, id: In(groupIds) },
+      });
+      if (found < new Set(groupIds).size) {
+        throw new BadRequestException(
+          refusal('NO_SUCH_GROUP', 'That service group is not here.'),
+        );
+      }
+    }
+
+    const lone =
+      named.length === 0 &&
+      rest.length === 1 &&
+      (rest[0].kind === 'service_committee' ||
+        rest[0].kind === 'body_of_elders')
+        ? (rest[0].kind as 'service_committee' | 'body_of_elders')
+        : null;
+    const rows = lone ? [] : rest;
+    return {
+      legacy: {
+        assigneeKind: lone ?? 'people',
+        assigneePublisherIds: lone ? [] : named,
+      },
+      rows,
+      keys: rows.map(rowKey).sort(),
+    };
+  }
+
+  /** The rows of a task replaced by these, in this order. */
+  private async writeRows(
+    m: EntityManager,
+    taskId: string,
+    rows: RowInput[],
+  ): Promise<void> {
+    const repo = m.getRepository(ElderTaskRecipient);
+    await repo.delete({ taskId });
+    if (rows.length === 0) return;
+    await repo.insert(rows.map((r, position) => ({ ...r, taskId, position })));
+  }
+
+  /** The rows of a task as the journal names them. */
+  private async rowKeys(taskId: string): Promise<string[]> {
+    const m = this.tasks.manager;
+    if (typeof m?.getRepository !== 'function') return [];
+    const rows = await m
+      .getRepository(ElderTaskRecipient)
+      .find({ where: { taskId } });
+    return rows.map(rowKey).sort();
   }
 
   async removeTask(congregationId: string, id: string): Promise<void> {
@@ -641,8 +1058,9 @@ export class TasksService {
     task: ElderTask,
     before: TaskJournalShape | null,
     userId?: string | null,
+    rows?: string[],
   ): Promise<void> {
-    const after = journalShape(task);
+    const after = journalShape(task, rows);
     try {
       if (action === 'create') {
         await this.auditLog.logCreate({
@@ -818,6 +1236,14 @@ export interface TaskHistoryEntry {
 }
 
 interface TaskJournalShape {
+  /**
+   * Responsibilities, groups and bodies beyond the old column, as keys —
+   * «r:secretary», «g:<group id>» (R-12). Only when they were read or
+   * written: an edit of the deadline alone must not look like a change of
+   * whom.
+   */
+  recipients?: string[];
+  completion: string;
   kind: string | null;
   area: string;
   assigneeKind: string;
@@ -827,9 +1253,11 @@ interface TaskJournalShape {
   status: string;
 }
 
-function journalShape(t: ElderTask): TaskJournalShape {
+function journalShape(t: ElderTask, rows?: string[]): TaskJournalShape {
   const named = (t.assignees ?? []).map((p) => p.id);
   return {
+    ...(rows ? { recipients: rows } : {}),
+    completion: t.completion ?? 'any',
     kind: t.kind ?? null,
     area: t.area,
     assigneeKind: t.assigneeKind,
@@ -847,3 +1275,76 @@ function journalShape(t: ElderTask): TaskJournalShape {
     status: t.status,
   };
 }
+
+/** What `planRecipients` decided. */
+interface RecipientPlan {
+  legacy: Pick<TaskInput, 'assigneeKind' | 'assigneePublisherIds'>;
+  rows: RowInput[];
+  keys: string[];
+}
+
+type RowInput = Pick<
+  ElderTaskRecipient,
+  'kind' | 'responsibilityType' | 'serviceGroupId'
+>;
+
+function rowKey(r: RowInput): string {
+  if (r.kind === 'responsibility') return `r:${r.responsibilityType}`;
+  if (r.kind === 'service_group') return `g:${r.serviceGroupId}`;
+  return r.kind;
+}
+
+/** A recipient from the form as one key; null when its id is missing. */
+function inputKey(r: RecipientInput): string | null {
+  switch (r.kind) {
+    case 'publisher':
+      return r.publisherId ? `p:${r.publisherId}` : null;
+    case 'responsibility':
+      return r.responsibility ? `r:${r.responsibility}` : null;
+    case 'service_group':
+      return r.serviceGroupId ? `g:${r.serviceGroupId}` : null;
+    default:
+      return r.kind;
+  }
+}
+
+/** Whom a task is for, as one string — to tell whether it changed. */
+function whomKey(t: ElderTask, rows: string[]): string {
+  return JSON.stringify([
+    t.assigneeKind,
+    (t.assignees ?? []).map((p) => p.id).sort(),
+    rows,
+  ]);
+}
+
+/**
+ * Has this person done his part. Where one is enough, a mark counts only
+ * while the task is closed: the body may reopen it, and then it is open for
+ * everybody again.
+ */
+function hasMarked(
+  t: Pick<TaskView, 'completion' | 'status' | 'marks'>,
+  publisherId: string,
+): boolean {
+  const marked = t.marks.some((x) => x.publisherId === publisherId);
+  return t.completion === 'each' ? marked : marked && t.status === 'done';
+}
+
+function recipientView(r: ResolvedRecipient): RecipientView {
+  if (r.kind === 'publisher') {
+    return { kind: 'publisher', publisher: namesOnly([r.publisher])[0] };
+  }
+  return {
+    kind: r.kind,
+    ...(r.kind === 'responsibility'
+      ? { responsibility: r.responsibility }
+      : {}),
+    ...(r.kind === 'service_group'
+      ? { serviceGroupId: r.serviceGroupId, name: r.name ?? null }
+      : {}),
+    members: namesOnly(r.people),
+    vacant: r.vacant,
+  };
+}
+
+export type { ResolvedTask };

@@ -463,6 +463,11 @@ export const REFUSAL_CODES = [
   'EVENT_KINDS_ONLY',
   // «15 часов подсобным» on a campaign: an elder's decision.
   'EVENT_REDUCED_HOURS_ELDERS',
+  // ---- tasks done by the doer himself (R-12, 3 December 2026) ----
+  // Somebody else's «Сделано» (one is enough) or the body closed it first.
+  'TASK_CLOSED',
+  // He is no longer among those it is for (the office changed hands).
+  'NOT_ON_TASK',
 ] as const;
 
 export type RefusalCode = (typeof REFUSAL_CODES)[number];

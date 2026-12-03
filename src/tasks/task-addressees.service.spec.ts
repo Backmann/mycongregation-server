@@ -172,6 +172,55 @@ describe('TaskAddresseesService', () => {
 });
 
 /**
+ * Each marks his own (R-12): who has marked his part is not woken up about
+ * it again; the others still are.
+ */
+describe('TaskAddresseesService.remindees — each his own', () => {
+  const people = [
+    { id: 'p1', userId: 'u1' },
+    { id: 'p2', userId: 'u2' },
+  ];
+  const build = (completion: 'any' | 'each') => {
+    const marks = {
+      find: jest.fn(async () => [{ taskId: 't1', publisherId: 'p1' }]),
+    };
+    const manager = {
+      getRepository: () => marks,
+    };
+    const service = new TaskAddresseesService(
+      { find: jest.fn(async () => []) } as never,
+      { find: jest.fn(async () => []) } as never,
+      { manager } as never,
+    );
+    // Rows: none; named brothers: the two.
+    (
+      service as unknown as { rowsOf: () => Promise<Map<string, unknown>> }
+    ).rowsOf = async () => new Map();
+    const task = {
+      id: 't1',
+      congregationId: 'c1',
+      assigneeKind: 'people',
+      assignees: people,
+      completion,
+      kind: null,
+    };
+    return { service, task };
+  };
+
+  it('leaves out who has marked his part', async () => {
+    const { service, task } = build('each');
+    const who = await service.remindees(task as never);
+    expect(who.map((p) => p.id)).toEqual(['p2']);
+  });
+
+  it('one is enough: everybody on it, as before', async () => {
+    const { service, task } = build('any');
+    const who = await service.remindees(task as never);
+    expect(who.map((p) => p.id)).toEqual(['p1', 'p2']);
+  });
+});
+
+/**
  * The list resolves whom each task reaches, so the screen never has to know
  * the rule and «мои» can be worked out without a lookup per card.
  */
@@ -186,7 +235,12 @@ describe('TasksService.myTasks', () => {
       { find: async () => rows } as never,
       {} as never,
       {} as never,
-      { membersOfKind: async () => [{ id: 'p-me' }] } as never,
+      // The real resolver: the body is everybody appointed an elder.
+      new TaskAddresseesService(
+        { find: async () => [] } as never,
+        { find: async () => [{ id: 'p-me' }] } as never,
+        {} as never,
+      ),
       { announceAssignment: async () => undefined } as never,
       {} as never,
       clockStub(),

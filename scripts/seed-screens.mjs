@@ -829,6 +829,20 @@ async function main() {
       ...extra,
     });
   }
+  // R-12: a task for a responsibility and a brother, each his own part; the
+  // admin (the secretary) has marked his — «1 из 2» on the list and in
+  // «Мои задачи».
+  const shared = await post('/tasks', {
+    title: 'Подготовить зал к конгрессу',
+    area: 'organisation',
+    dueDate: iso(addDays(CURRENT, 9)),
+    completion: 'each',
+    recipients: [
+      { kind: 'responsibility', responsibility: 'secretary' },
+      { kind: 'publisher', publisherId: byName('Борис') },
+    ],
+  });
+  await post(`/me/tasks/${shared.id}/done`);
   const finished = await post('/tasks', {
     title: 'Обновить список ключей от зала',
     area: 'organisation',

@@ -1,0 +1,406 @@
+import { Harness, startHarness } from './harness';
+
+/**
+ * Tasks for any work and anyone (R-12, 3 December 2026), against a real
+ * database: recipients of five kinds, read from today's assignments; the doer
+ * marks «Сделано» himself; one is enough, or each marks his own; the tasks
+ * written before read exactly as they did.
+ */
+describe('task recipients and the doer’s «Сделано» (real database)', () => {
+  let h: Harness;
+  let cong: string;
+  const card: Record<string, string> = {};
+  let group: string;
+
+  type View = {
+    id: string;
+    status: string;
+    assigneeKind: string;
+    completion: string;
+    assignees: { id: string }[];
+    members: { id: string }[];
+    recipients: {
+      kind: string;
+      vacant?: boolean;
+      members?: { id: string }[];
+      publisher?: { id: string };
+      name?: string | null;
+    }[];
+    progress: { done: number; of: number };
+    myDone?: boolean;
+    doneById: string | null;
+  };
+  const ids = (xs: { id: string }[]) => xs.map((x) => x.id).sort();
+  const responsibility = (type: string, userId: string) =>
+    h.sql(
+      `INSERT INTO responsibilities (congregation_id, type, user_id) VALUES ($1, $2, $3)`,
+      [cong, type, userId],
+    );
+  const person = async (
+    login: string,
+    over: Record<string, unknown> = {},
+    role: 'elder' | 'ministerial_servant' | 'publisher' = 'ministerial_servant',
+  ) => {
+    card[login] = await h.addPublisher({
+      firstName: login,
+      lastName: 'Тест',
+      baptismDate: '2001-01-01',
+      appointment: role === 'publisher' ? undefined : role,
+      ...over,
+    });
+    const user = await h.addUser({ login, role, publisherId: card[login] });
+    return user;
+  };
+  const create = async (body: Record<string, unknown>): Promise<View> => {
+    const r = await h.as('admin').post('/tasks', {
+      title: 'Задача',
+      area: 'other',
+      ...body,
+    });
+    expect(r.status).toBe(201);
+    return r.body as View;
+  };
+  const mine = async (who: string): Promise<View[]> => {
+    const r = await h.as(who).get('/me/tasks');
+    expect(r.status).toBe(200);
+    return r.body as View[];
+  };
+
+  beforeAll(async () => {
+    h = await startHarness();
+    [{ cong }] = await h.sql<{ cong: string }>(
+      `SELECT congregation_id AS cong FROM users LIMIT 1`,
+    );
+    // The committee: coordinator, secretary, service overseer.
+    await responsibility(
+      'body_coordinator',
+      await person('coordinator', {}, 'elder'),
+    );
+    await responsibility('secretary', await person('secretary', {}, 'elder'));
+    await responsibility(
+      'service_overseer',
+      await person('overseer', {}, 'elder'),
+    );
+    // An attendance recorder (a servant) and a sister holding the same office.
+    await responsibility('attendance_recorder', await person('recorder'));
+    await responsibility(
+      'attendance_recorder',
+      await person('sisterone', { gender: 'sister' }, 'publisher'),
+    );
+    // A group with an overseer and an assistant.
+    await person('groupover', {}, 'elder');
+    await person('groupassist');
+    const g = await h.as('admin').post('/service-groups', { name: 'Группа Т' });
+    expect(g.status).toBe(201);
+    group = g.body.id;
+    await h.sql(
+      `UPDATE service_groups SET overseer_publisher_id = $1, assistant_publisher_id = $2 WHERE id = $3`,
+      [card.groupover, card.groupassist, group],
+    );
+    await person('namedbro');
+    await person('stranger');
+  });
+  afterAll(async () => {
+    await h?.close();
+  });
+
+  it('a task written the old way reads as before: no rows, the same people', async () => {
+    const t = await create({
+      assigneeKind: 'people',
+      assigneePublisherIds: [card.namedbro],
+    });
+    expect(t.assigneeKind).toBe('people');
+    expect(t.completion).toBe('any');
+    expect(ids(t.members)).toEqual([card.namedbro]);
+    expect(t.recipients).toEqual([
+      {
+        kind: 'publisher',
+        publisher: expect.objectContaining({ id: card.namedbro }),
+      },
+    ]);
+    const rows = await h.sql(
+      `SELECT 1 FROM elder_task_recipients WHERE task_id = $1`,
+      [t.id],
+    );
+    expect(rows).toHaveLength(0);
+  });
+
+  it('five kinds at once, each read from today’s assignments; brothers only', async () => {
+    const t = await create({
+      recipients: [
+        { kind: 'publisher', publisherId: card.namedbro },
+        { kind: 'responsibility', responsibility: 'attendance_recorder' },
+        { kind: 'service_group', serviceGroupId: group },
+        { kind: 'service_committee' },
+      ],
+    });
+    // The old fields still say what an old reader can understand.
+    expect(t.assigneeKind).toBe('people');
+    expect(ids(t.assignees)).toEqual([card.namedbro]);
+    expect(t.recipients.map((r) => r.kind)).toEqual([
+      'publisher',
+      'responsibility',
+      'service_group',
+      'service_committee',
+    ]);
+    // The sister holding the same office is not reached through it (R-11).
+    expect(ids(t.recipients[1].members!)).toEqual([card.recorder]);
+    expect(t.recipients[2].name).toBe('Группа Т');
+    expect(ids(t.recipients[2].members!)).toEqual(
+      [card.groupover, card.groupassist].sort(),
+    );
+    expect(ids(t.members)).toEqual(
+      [
+        card.namedbro,
+        card.recorder,
+        card.groupover,
+        card.groupassist,
+        card.coordinator,
+        card.secretary,
+        card.overseer,
+      ].sort(),
+    );
+    expect(ids(t.members)).not.toContain(card.sisterone);
+
+    // The office changes hands: the task follows it, nobody edits it.
+    await h.sql(
+      `DELETE FROM responsibilities WHERE congregation_id = $1 AND type = 'attendance_recorder' AND user_id = (SELECT user_id FROM publishers WHERE id = $2)`,
+      [cong, card.recorder],
+    );
+    const after = (await mine('coordinator')).find((x) => x.id === t.id)!;
+    expect(after.recipients[1].vacant).toBe(true);
+    // Vacant: the service committee stands in.
+    expect(ids(after.recipients[1].members!)).toEqual(
+      [card.coordinator, card.secretary, card.overseer].sort(),
+    );
+    expect((await mine('recorder')).some((x) => x.id === t.id)).toBe(false);
+    await responsibility(
+      'attendance_recorder',
+      (
+        await h.sql<{ u: string }>(
+          `SELECT user_id AS u FROM publishers WHERE id = $1`,
+          [card.recorder],
+        )
+      )[0].u,
+    );
+  });
+
+  it('a lone committee is written the old way, so old readers see it', async () => {
+    const t = await create({ recipients: [{ kind: 'service_committee' }] });
+    expect(t.assigneeKind).toBe('service_committee');
+    const rows = await h.sql(
+      `SELECT 1 FROM elder_task_recipients WHERE task_id = $1`,
+      [t.id],
+    );
+    expect(rows).toHaveLength(0);
+  });
+
+  it('refuses a sister by name and a group that is not here', async () => {
+    const sister = await h.as('admin').post('/tasks', {
+      title: 'Задача',
+      recipients: [{ kind: 'publisher', publisherId: card.sisterone }],
+    });
+    expect(sister.status).toBe(400);
+    expect(sister.body.code).toBe('PERSON_NOT_ASSIGNABLE');
+    const nowhere = await h.as('admin').post('/tasks', {
+      title: 'Задача',
+      recipients: [
+        {
+          kind: 'service_group',
+          serviceGroupId: '00000000-0000-4000-8000-000000000000',
+        },
+      ],
+    });
+    expect(nowhere.status).toBe(400);
+    expect(nowhere.body.code).toBe('NO_SUCH_GROUP');
+    const bad = await h.as('admin').post('/tasks', {
+      title: 'Задача',
+      recipients: [{ kind: 'responsibility', responsibility: 'pope' }],
+    });
+    expect(bad.status).toBe(400);
+  });
+
+  it('an app that sends only the old fields keeps the rows it cannot see', async () => {
+    const t = await create({
+      recipients: [
+        { kind: 'publisher', publisherId: card.namedbro },
+        { kind: 'responsibility', responsibility: 'attendance_recorder' },
+      ],
+    });
+    // What the app on phones today sends with every save.
+    const r = await h.as('admin').patch(`/tasks/${t.id}`, {
+      title: 'Задача, правка',
+      assigneeKind: 'people',
+      assigneePublisherIds: [card.namedbro],
+    });
+    expect(r.status).toBe(200);
+    expect((r.body as View).recipients.map((x) => x.kind)).toEqual([
+      'publisher',
+      'responsibility',
+    ]);
+  });
+
+  it('one is enough: the doer closes it himself, and only he may take it back', async () => {
+    const t = await create({
+      recipients: [
+        { kind: 'service_group', serviceGroupId: group },
+        { kind: 'publisher', publisherId: card.namedbro },
+      ],
+    });
+    const stranger = await h.as('stranger').post(`/me/tasks/${t.id}/done`);
+    expect(stranger.status).toBe(403);
+    expect(stranger.body.code).toBe('NOT_ON_TASK');
+
+    const done = await h.as('groupassist').post(`/me/tasks/${t.id}/done`);
+    expect(done.status).toBe(200);
+    expect(done.body.status).toBe('done');
+    expect(done.body.myDone).toBe(true);
+
+    const second = await h.as('namedbro').post(`/me/tasks/${t.id}/done`);
+    expect(second.status).toBe(409);
+    expect(second.body.code).toBe('TASK_CLOSED');
+
+    // Somebody else's «Отменить» does not reopen what he did not close.
+    const notHis = await h.as('namedbro').delete(`/me/tasks/${t.id}/done`);
+    expect(notHis.status).toBe(200);
+    expect(notHis.body.status).toBe('done');
+
+    const back = await h.as('groupassist').delete(`/me/tasks/${t.id}/done`);
+    expect(back.status).toBe(200);
+    expect(back.body.status).toBe('open');
+    expect(back.body.myDone).toBe(false);
+
+    // The journal says a mark moved and the state with it — no words.
+    const history = await h.as('admin').get(`/tasks/${t.id}/history`);
+    const fields = (history.body as { fields: string[] }[]).flatMap(
+      (e) => e.fields,
+    );
+    expect(fields).toEqual(expect.arrayContaining(['marks', 'status']));
+  });
+
+  it('each marks his own: progress, Home, and the last mark closes it', async () => {
+    const t = await create({
+      completion: 'each',
+      dueDate: '2026-01-05',
+      recipients: [{ kind: 'service_group', serviceGroupId: group }],
+    });
+    expect(t.progress).toEqual({ done: 0, of: 2 });
+
+    const pendingBefore = await h.as('groupover').get('/me/pending');
+    expect(
+      (pendingBefore.body.items as { id?: string }[]).some(
+        (i) => i.id === t.id,
+      ),
+    ).toBe(true);
+
+    const one = await h.as('groupover').post(`/me/tasks/${t.id}/done`);
+    expect(one.status).toBe(200);
+    expect(one.body.status).toBe('open');
+    expect(one.body.myDone).toBe(true);
+    expect(one.body.progress).toEqual({ done: 1, of: 2 });
+
+    // His part is done: Home no longer asks him; it still asks the other.
+    const pendingGov = await h.as('groupover').get('/me/pending');
+    expect(
+      (pendingGov.body.items as { id?: string }[]).some((i) => i.id === t.id),
+    ).toBe(false);
+    const pendingGas = await h.as('groupassist').get('/me/pending');
+    expect(
+      (pendingGas.body.items as { id?: string }[]).some((i) => i.id === t.id),
+    ).toBe(true);
+
+    // Twice is once.
+    const again = await h.as('groupover').post(`/me/tasks/${t.id}/done`);
+    expect(again.body.progress).toEqual({ done: 1, of: 2 });
+
+    const last = await h.as('groupassist').post(`/me/tasks/${t.id}/done`);
+    expect(last.body.status).toBe('done');
+
+    // The last one's «Отменить» opens it again; the first one's mark stays.
+    const undo = await h.as('groupassist').delete(`/me/tasks/${t.id}/done`);
+    expect(undo.body.status).toBe('open');
+    expect(undo.body.progress).toEqual({ done: 1, of: 2 });
+  });
+
+  it('two last marks at the same moment still close it', async () => {
+    // Several tasks at once, so that without the lock the window is hit
+    // rather than hoped for.
+    const tasks = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        create({
+          completion: 'each',
+          recipients: [{ kind: 'service_group', serviceGroupId: group }],
+        }),
+      ),
+    );
+    const srv = h.app.getHttpServer() as import('http').Server;
+    if (!srv.listening) {
+      await new Promise<void>((done) => srv.listen(0, '127.0.0.1', done));
+    }
+    const all = await Promise.all(
+      tasks.flatMap((t) => [
+        h.as('groupover').post(`/me/tasks/${t.id}/done`),
+        h.as('groupassist').post(`/me/tasks/${t.id}/done`),
+      ]),
+    );
+    expect(all.every((r) => r.status === 200)).toBe(true);
+    const open = await h.sql(
+      `SELECT id FROM elder_tasks WHERE id = ANY($1::uuid[]) AND status <> 'done'`,
+      [tasks.map((t) => t.id)],
+    );
+    expect(open).toEqual([]);
+  });
+
+  it('a task the body closed stays closed when a doer takes his mark back', async () => {
+    const t = await create({
+      completion: 'each',
+      recipients: [{ kind: 'service_group', serviceGroupId: group }],
+    });
+    await h.as('groupover').post(`/me/tasks/${t.id}/done`);
+    const closed = await h
+      .as('admin')
+      .patch(`/tasks/${t.id}`, { status: 'done' });
+    expect(closed.status).toBe(200);
+    const undo = await h.as('groupover').delete(`/me/tasks/${t.id}/done`);
+    expect(undo.status).toBe(200);
+    expect(undo.body.status).toBe('done');
+    expect(undo.body.myDone).toBe(false);
+  });
+
+  it('somebody added later hears of it now; those already told are not told again', async () => {
+    const t = await create({
+      recipients: [{ kind: 'publisher', publisherId: card.groupover }],
+    });
+    const told = async () =>
+      (
+        await h.sql<{ login: string }>(
+          `SELECT u.login_name AS login FROM notification_outbox o
+             JOIN users u ON u.id = o.user_id
+            WHERE o.dedupe_key = $1 ORDER BY 1`,
+          [`task-assigned:${t.id}`],
+        )
+      ).map((r) => r.login);
+    // The notice is sent after the answer; give it a moment.
+    const settle = () => new Promise((r) => setTimeout(r, 300));
+    await settle();
+    expect(await told()).toEqual(['groupover']);
+    const r = await h.as('admin').patch(`/tasks/${t.id}`, {
+      recipients: [
+        { kind: 'publisher', publisherId: card.groupover },
+        { kind: 'responsibility', responsibility: 'attendance_recorder' },
+      ],
+    });
+    expect(r.status).toBe(200);
+    await settle();
+    expect(await told()).toEqual(['groupover', 'recorder']);
+  });
+
+  it('a task nobody asked of you cannot be marked, and an unknown one is not found', async () => {
+    const missing = await h
+      .as('groupover')
+      .post(`/me/tasks/00000000-0000-4000-8000-000000000000/done`);
+    expect(missing.status).toBe(404);
+    const notAnId = await h.as('groupover').post(`/me/tasks/nonsense/done`);
+    expect(notAnId.status).toBe(400);
+  });
+});

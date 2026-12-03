@@ -1,9 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, IsNull, Not, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, Not, Repository } from 'typeorm';
 import { Publisher } from '../entities/publisher.entity';
 import { Responsibility } from '../entities/responsibility.entity';
 import { ElderTask } from '../entities/elder-task.entity';
+import {
+  ElderTaskRecipient,
+  TaskRecipientKind,
+} from '../entities/elder-task-recipient.entity';
+import { ElderTaskMark } from '../entities/elder-task-mark.entity';
+import { ServiceGroup } from '../entities/service-group.entity';
+import { Gender } from '../common/enums/gender.enum';
+import { isInactive } from '../common/inactive';
 import { ResponsibilityType } from '../common/enums/responsibility-type.enum';
 import { PublisherAppointment } from '../common/enums/publisher-appointment.enum';
 
@@ -94,16 +102,205 @@ export class TaskAddresseesService {
 
   /** Whom this task reaches, whichever way it was addressed. */
   async membersOf(task: ElderTask): Promise<Publisher[]> {
-    if (task.assigneeKind === 'service_committee') {
-      return this.byResponsibility(
-        task.congregationId,
-        TaskAddresseesService.SERVICE_COMMITTEE,
-      );
+    const [one] = await this.resolve(task.congregationId, [task]);
+    return one?.members ?? [];
+  }
+
+  // ---- Recipients of any kind (R-12, 3 December 2026) -----------------
+
+  /**
+   * The manager behind the repositories. Specs that build this service by
+   * hand give it plain objects; there are no recipient rows in them, and the
+   * tasks read exactly as they did before the table existed.
+   */
+  private get manager(): EntityManager | null {
+    const m = (this.tasks as { manager?: EntityManager }).manager;
+    return typeof m?.getRepository === 'function' ? m : null;
+  }
+
+  /** The recipient rows of these tasks — one query for a whole page. */
+  private async rowsOf(
+    taskIds: string[],
+  ): Promise<Map<string, ElderTaskRecipient[]>> {
+    const out = new Map<string, ElderTaskRecipient[]>();
+    const m = this.manager;
+    if (!m || taskIds.length === 0) return out;
+    const rows = await m.getRepository(ElderTaskRecipient).find({
+      where: { taskId: In(taskIds) },
+      order: { position: 'ASC' },
+    });
+    for (const r of rows) {
+      const list = out.get(r.taskId) ?? [];
+      list.push(r);
+      out.set(r.taskId, list);
     }
-    if (task.assigneeKind === 'body_of_elders') {
-      return this.elders(task.congregationId);
+    return out;
+  }
+
+  /** The «Сделано» of each person on these tasks — one query. */
+  async marksOf(taskIds: string[]): Promise<Map<string, ElderTaskMark[]>> {
+    const out = new Map<string, ElderTaskMark[]>();
+    const m = this.manager;
+    if (!m || taskIds.length === 0) return out;
+    const rows = await m.getRepository(ElderTaskMark).find({
+      where: { taskId: In(taskIds) },
+      order: { doneAt: 'ASC' },
+    });
+    for (const r of rows) {
+      const list = out.get(r.taskId) ?? [];
+      list.push(r);
+      out.set(r.taskId, list);
     }
-    return task.assignees ?? [];
+    return out;
+  }
+
+  /**
+   * Named brothers of tasks read without them. Every reader that matters
+   * loads them; one that did not used to reach nobody, silently.
+   */
+  private async namedOf(tasks: ElderTask[]): Promise<void> {
+    const bare = tasks.filter((t) => t.assignees === undefined);
+    const m = this.manager;
+    if (bare.length === 0 || !m) return;
+    const links: { task_id: string; publisher_id: string }[] = await m
+      .createQueryBuilder()
+      .select(['a.task_id AS task_id', 'a.publisher_id AS publisher_id'])
+      .from('elder_task_assignees', 'a')
+      .where('a.task_id IN (:...ids)', { ids: bare.map((t) => t.id) })
+      .getRawMany();
+    const ids = [...new Set(links.map((l) => l.publisher_id))];
+    const cards = ids.length
+      ? await this.publishers.find({ where: { id: In(ids) } })
+      : [];
+    const byId = new Map(cards.map((c) => [c.id, c]));
+    for (const t of bare) {
+      t.assignees = links
+        .filter((l) => l.task_id === t.id)
+        .map((l) => byId.get(l.publisher_id))
+        .filter((p): p is Publisher => !!p);
+    }
+  }
+
+  /**
+   * Whom each task is for, recipient by recipient, and everybody it reaches.
+   *
+   * One shape for old and new: the named brothers, then the body the old
+   * column names (committee or elders), then the rows. Each distinct
+   * recipient is looked up once for the whole call — a page of forty tasks
+   * for «the body» asks for the body once.
+   *
+   * A responsibility or a group that nobody holds today is not a task for
+   * nobody: the service committee sees it, and the recipient says it is
+   * vacant (R-12). Only brothers, and only those who may be given a task
+   * (R-11): a sister holding a responsibility, or a brother not serving at
+   * present, is not reached through it.
+   */
+  async resolve(
+    congregationId: string,
+    tasks: ElderTask[],
+  ): Promise<ResolvedTask[]> {
+    if (tasks.length === 0) return [];
+    await this.namedOf(tasks);
+    const rows = await this.rowsOf(tasks.map((t) => t.id));
+
+    const memo = new Map<string, Promise<Holders>>();
+    const once = (key: string, find: () => Promise<Holders>) => {
+      let p = memo.get(key);
+      if (!p) {
+        p = find();
+        memo.set(key, p);
+      }
+      return p;
+    };
+    const committee = () =>
+      once('committee', async () => ({
+        people: await this.byResponsibility(
+          congregationId,
+          TaskAddresseesService.SERVICE_COMMITTEE,
+        ),
+        vacant: false,
+      }));
+    const coverIfEmpty = async (people: Publisher[]): Promise<Holders> =>
+      people.length > 0
+        ? { people, vacant: false }
+        : { people: (await committee()).people, vacant: true };
+
+    const holders = (spec: RecipientSpec): Promise<Holders> => {
+      switch (spec.kind) {
+        case 'service_committee':
+          return committee();
+        case 'body_of_elders':
+          return once('body', async () => ({
+            people: await this.elders(congregationId),
+            vacant: false,
+          }));
+        case 'responsibility':
+          return once(`r:${spec.responsibility}`, async () =>
+            coverIfEmpty(
+              mayDo(
+                await this.byResponsibility(congregationId, [
+                  spec.responsibility as ResponsibilityType,
+                ]),
+              ),
+            ),
+          );
+        case 'service_group':
+          return once(`g:${spec.serviceGroupId}`, async () => {
+            const group = await this.groupOf(
+              congregationId,
+              spec.serviceGroupId,
+            );
+            const ids = [
+              group?.overseerPublisherId,
+              group?.assistantPublisherId,
+            ].filter((x): x is string => !!x);
+            const people = ids.length
+              ? await this.publishers.find({
+                  where: { congregationId, id: In(ids) },
+                })
+              : [];
+            // Overseer first, then the assistant — as the group page shows.
+            people.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+            return {
+              ...(await coverIfEmpty(mayDo(people))),
+              name: group?.name ?? null,
+            };
+          });
+        case 'publisher':
+          return Promise.resolve({ people: [spec.publisher], vacant: false });
+      }
+    };
+
+    return Promise.all(
+      tasks.map(async (task) => {
+        const specs = recipientSpecs(task, rows.get(task.id) ?? []);
+        const recipients: ResolvedRecipient[] = [];
+        const members: Publisher[] = [];
+        const seen = new Set<string>();
+        for (const spec of specs) {
+          const h = await holders(spec);
+          recipients.push({ ...spec, ...h });
+          for (const p of h.people) {
+            if (seen.has(p.id)) continue;
+            seen.add(p.id);
+            members.push(p);
+          }
+        }
+        return { task, recipients, members };
+      }),
+    );
+  }
+
+  /** A group of this congregation, still in use; null otherwise. */
+  private async groupOf(
+    congregationId: string,
+    id: string,
+  ): Promise<ServiceGroup | null> {
+    const m = this.manager;
+    if (!m) return null;
+    return m.getRepository(ServiceGroup).findOne({
+      where: { id, congregationId },
+    });
   }
 
   /**
@@ -143,7 +340,7 @@ export class TaskAddresseesService {
       if (secretary.length > 0) return secretary;
     }
 
-    const assigned = await this.membersOf(task);
+    const assigned = await this.stillToMark(task, await this.membersOf(task));
     if (assigned.length > 0) return assigned;
 
     const coordinators = await this.byResponsibility(
@@ -152,6 +349,22 @@ export class TaskAddresseesService {
     );
     if (coordinators.length > 0) return coordinators;
     return this.elders(task.congregationId);
+  }
+
+  /**
+   * Of these people, those who have not yet said «Сделано» — when each must
+   * (R-12). Who has marked his part is not woken up about it again; when
+   * everybody has and the task is still open (somebody reopened it), the
+   * reminder falls to the coordinator like any task nobody holds.
+   */
+  private async stillToMark(
+    task: ElderTask,
+    people: Publisher[],
+  ): Promise<Publisher[]> {
+    if (task.completion !== 'each') return people;
+    const marks = (await this.marksOf([task.id])).get(task.id) ?? [];
+    const done = new Set(marks.map((x) => x.publisherId));
+    return people.filter((p) => !done.has(p.id));
   }
 
   /**
@@ -198,4 +411,84 @@ export class TaskAddresseesService {
     const didPrevious = previous?.assignees?.some((p) => p.id === publisherId);
     return didPrevious ? 'didPrevious' : null;
   }
+}
+
+/** Whom a task is for, before anybody is looked up. */
+export type RecipientSpec =
+  | { kind: 'publisher'; publisher: Publisher }
+  | { kind: 'responsibility'; responsibility: string }
+  | { kind: 'service_group'; serviceGroupId: string }
+  | { kind: 'service_committee' }
+  | { kind: 'body_of_elders' };
+
+interface Holders {
+  people: Publisher[];
+  /** Nobody holds it today: the committee stands in (R-12). */
+  vacant: boolean;
+  /** A group's name, for the screens. */
+  name?: string | null;
+}
+
+export type ResolvedRecipient = RecipientSpec & Holders;
+
+export interface ResolvedTask {
+  task: ElderTask;
+  recipients: ResolvedRecipient[];
+  /** Everybody it reaches, once each, in the order of the recipients. */
+  members: Publisher[];
+}
+
+/**
+ * Only brothers who may be given a task (R-11): a sister holding a
+ * responsibility, a card taken off the list, or a brother not serving at
+ * present is not reached through an office.
+ */
+function mayDo(people: Publisher[]): Publisher[] {
+  return people.filter(
+    (p) => p.gender === Gender.BROTHER && !p.removedAt && !isInactive(p),
+  );
+}
+
+/**
+ * A task's recipients in the order they are shown: the named brothers, then
+ * the body the old column names, then the rows. A body named by both the old
+ * column and a row is one recipient.
+ */
+export function recipientSpecs(
+  task: Pick<ElderTask, 'assigneeKind' | 'assignees'>,
+  rows: Pick<
+    ElderTaskRecipient,
+    'kind' | 'responsibilityType' | 'serviceGroupId'
+  >[],
+): RecipientSpec[] {
+  const out: RecipientSpec[] = (task.assignees ?? []).map((publisher) => ({
+    kind: 'publisher' as const,
+    publisher,
+  }));
+  const seen = new Set<string>();
+  const add = (spec: RecipientSpec, key: string) => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(spec);
+  };
+  if (task.assigneeKind === 'service_committee') {
+    add({ kind: 'service_committee' }, 'service_committee');
+  }
+  if (task.assigneeKind === 'body_of_elders') {
+    add({ kind: 'body_of_elders' }, 'body_of_elders');
+  }
+  for (const r of rows) {
+    const kind: TaskRecipientKind = r.kind;
+    if (kind === 'responsibility' && r.responsibilityType) {
+      add(
+        { kind, responsibility: r.responsibilityType },
+        `r:${r.responsibilityType}`,
+      );
+    } else if (kind === 'service_group' && r.serviceGroupId) {
+      add({ kind, serviceGroupId: r.serviceGroupId }, `g:${r.serviceGroupId}`);
+    } else if (kind === 'service_committee' || kind === 'body_of_elders') {
+      add({ kind }, kind);
+    }
+  }
+  return out;
 }
