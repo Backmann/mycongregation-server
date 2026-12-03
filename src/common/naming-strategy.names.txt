@@ -1014,6 +1014,7 @@ column territory_business_visits.state
 column territory_businesses.congregation_id
 column territory_businesses.created_at
 column territory_businesses.created_by_user_id
+column territory_businesses.deleted_at
 column territory_businesses.id
 column territory_businesses.kind
 column territory_businesses.lat
@@ -1037,6 +1038,7 @@ column territory_recut_proposals.approved_at
 column territory_recut_proposals.base
 column territory_recut_proposals.congregation_id
 column territory_recut_proposals.created_at
+column territory_recut_proposals.deleted_at
 column territory_recut_proposals.hold_ids
 column territory_recut_proposals.id
 column territory_recut_proposals.keep
@@ -1096,6 +1098,7 @@ column territory_splits.assignment_id
 column territory_splits.congregation_id
 column territory_splits.created_at
 column territory_splits.day
+column territory_splits.deleted_at
 column territory_splits.id
 column territory_splits.left_out
 column territory_splits.made_by_user_id

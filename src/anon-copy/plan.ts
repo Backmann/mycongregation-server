@@ -483,7 +483,7 @@ export const PLAN: Record<string, TablePlan> = {
   map_places: copy('congregation_id osm_id kind name lon lat'),
   /** A business territory's list: shops and offices, never people. */
   territory_businesses: copy(`id congregation_id territory_id osm_id name kind
-    lon lat created_by_user_id created_at updated_at`),
+    lon lat created_by_user_id created_at updated_at deleted_at`),
   /** Marks while a territory is out: only a state and a day. */
   territory_business_visits: copy(
     'id congregation_id business_id assignment_id state on_date',
@@ -503,14 +503,15 @@ export const PLAN: Record<string, TablePlan> = {
   ),
   territory_recut_proposals: copy(`id congregation_id recut_id kind
     territory_ids base lines suggested_lines keep numbers keep_id queue state
-    approved_at lines_changed_at reopened_at applied_at hold_ids created_at updated_at`),
+    approved_at lines_changed_at reopened_at applied_at hold_ids created_at updated_at
+    deleted_at`),
   /** A remark is a person's own words: a numbered stand-in. */
   territory_recut_remarks: table(
     copy('id congregation_id proposal_id user_id ok created_at updated_at'),
     { text: 'label:Замечание' },
   ),
   territory_splits: copy(`id congregation_id territory_id assignment_id day
-    parts left_out made_by_user_id created_at mode start`),
+    parts left_out made_by_user_id created_at mode start deleted_at`),
   /** «Street walked» while a territory is out: houses and a time, no person. */
   territory_street_marks: copy(
     'id congregation_id assignment_id street_key homes marked_at',

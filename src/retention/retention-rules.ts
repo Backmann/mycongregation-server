@@ -40,6 +40,9 @@ import { SpecialEvent } from '../entities/special-event.entity';
 import { TalkExchange } from '../entities/talk-exchange.entity';
 import { TerritoryRequest } from '../entities/territory-request.entity';
 import { TerritoryAssignment } from '../entities/territory-assignment.entity';
+import { TerritoryBusiness } from '../entities/territory-business.entity';
+import { TerritorySplit } from '../entities/territory-split.entity';
+import { TerritoryRecutProposal } from '../entities/territory-recut.entity';
 import {
   anonymiseNamesBefore,
   countLinesBefore,
@@ -215,6 +218,12 @@ const ERASED_NOW: ReadonlySet<string> = new Set([
   'special-events',
   'talk-exchange',
   'visiting-speakers',
+  // Undo stage 3 (3 December 2026): a business's marks are its own
+  // (CASCADE); nothing points at a division; a proposal's remarks go with
+  // it (CASCADE).
+  'territory-businesses',
+  'territory-splits',
+  'territory-recut-proposals',
 ]);
 
 /**
@@ -255,6 +264,10 @@ const SHORT_KEEP: Readonly<
   'conduct-live': {
     keep: { days: 1 },
     basis: 'Стёртая проба ведения встречи; день — только ради «Отменить»',
+  },
+  'territory-splits': {
+    keep: { days: 1 },
+    basis: 'Деление участка на день, снятое; день — только ради «Отменить»',
   },
   'territory-lines': {
     keep: { days: 1 },
@@ -597,6 +610,9 @@ export const RETENTION_RULES: RetentionRule[] = [
       [TalkExchange, 'talk-exchange'],
       [TerritoryNoCall, 'territory-no-calls'],
       [TerritoryAssignment, 'territory-lines'],
+      [TerritoryBusiness, 'territory-businesses'],
+      [TerritorySplit, 'territory-splits'],
+      [TerritoryRecutProposal, 'territory-recut-proposals'],
       [MeetingAnnouncement, 'announcements'],
       [Hall, 'halls'],
       [CircuitOverseer, 'circuit-overseers'],

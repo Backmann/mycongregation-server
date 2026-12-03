@@ -656,7 +656,10 @@ describe('territory divisions between groups (real database)', () => {
       expect(removed.status).toBe(200);
       expect((removed.body as Division).split).toBeNull();
       expect((removed.body as Division).walked).toBe(10);
-      expect(await h.sql(`SELECT id FROM territory_splits`)).toEqual([]);
+      // Kept a day for «Отменить» (undo stage 3), out of every reading.
+      expect(
+        await h.sql(`SELECT id FROM territory_splits WHERE deleted_at IS NULL`),
+      ).toEqual([]);
       expect((await h.as(null).get(`/territory-parts/${token}`)).status).toBe(
         404,
       );

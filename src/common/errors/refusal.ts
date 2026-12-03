@@ -405,6 +405,9 @@ export const REFUSAL_CODES = [
   // a territory divided between groups (13 November 2026)
   'TERRITORY_SPLIT_EXISTS',
   'TERRITORY_SPLIT_NOT_YOURS',
+  // «Отменить» refused (undo stage 3, 3 December 2026)
+  'TERRITORY_BUSINESS_BACK_ALREADY',
+  'TERRITORY_RECUT_GONE',
   'TERRITORY_NO_STREETS',
   'TERRITORY_ALL_WALKED',
   'TERRITORY_SPLIT_BUSINESS',

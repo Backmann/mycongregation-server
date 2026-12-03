@@ -1179,8 +1179,9 @@ export class TerritoryRecutService {
       where: { id, congregationId: tenantId },
     });
     if (!p) throw new NotFoundException('Proposal not found');
-    // Its remarks go with it (ON DELETE CASCADE).
-    await this.dataSource.manager.delete(TerritoryRecutProposal, { id });
+    // Kept with its remarks for «Отменить» (undo R-11, stage 3); erased
+    // with them by the retention rules.
+    await this.dataSource.manager.softDelete(TerritoryRecutProposal, { id });
     await this.audit.logFact({
       tenantId,
       entityType: 'territory',
@@ -1188,6 +1189,63 @@ export class TerritoryRecutService {
       action: 'DELETE',
       actorUserId: user.id,
       detail: { recut: 'proposal', kind: p.kind },
+    });
+    return this.view(user);
+  }
+
+  /**
+   * «Отменить» after removing a proposal: the very proposal, with the
+   * brothers' remarks. An open one only while its territories are all
+   * still there and in no other open proposal of the draft; an applied one
+   * (history) whenever. Twice is once.
+   */
+  async restore(user: AuthenticatedUser, id: string) {
+    await this.mustEdit(user);
+    const tenantId = user.congregationId;
+    const p = await this.dataSource.manager.findOne(TerritoryRecutProposal, {
+      where: { id, congregationId: tenantId },
+      withDeleted: true,
+    });
+    if (!p) throw new NotFoundException('Proposal not found');
+    if (!p.deletedAt) return this.view(user);
+    await this.dataSource.transaction(async (m) => {
+      if (p.state === 'open') {
+        const ts = await m.find(Territory, {
+          where: {
+            id: In(p.territoryIds),
+            congregationId: tenantId,
+            archivedAt: IsNull(),
+          },
+        });
+        if (ts.length !== p.territoryIds.length) {
+          throw new ConflictException(
+            refusal(
+              'TERRITORY_RECUT_GONE',
+              'A territory of this proposal is no longer there.',
+            ),
+          );
+        }
+        await this.mustBeOnlyHere(m, p.recutId, ts, p.id);
+      }
+      const done = await m
+        .createQueryBuilder()
+        .update(TerritoryRecutProposal)
+        .set({ deletedAt: null })
+        .where('id = :id AND congregation_id = :c AND deleted_at IS NOT NULL', {
+          id: p.id,
+          c: tenantId,
+        })
+        .execute();
+      if (done.affected) {
+        await this.audit.logFact({
+          tenantId,
+          entityType: 'territory',
+          entityId: tenantId,
+          action: 'RESTORE',
+          actorUserId: user.id,
+          detail: { recut: 'proposal', kind: p.kind },
+        });
+      }
     });
     return this.view(user);
   }

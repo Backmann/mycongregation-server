@@ -94,7 +94,7 @@ export async function awaitingRecut(
   const rows = await m.query<{ id: string }[]>(
     `SELECT DISTINCT unnest(territory_ids)::text AS id
        FROM territory_recut_proposals
-      WHERE congregation_id = $1 AND state = 'open'
+      WHERE congregation_id = $1 AND state = 'open' AND deleted_at IS NULL
         AND approved_at IS NOT NULL AND territory_ids && $2::uuid[]
         -- One of its territories put away meanwhile: it can never be
         -- applied, and must not hold anything back (review, 17 November).
@@ -123,7 +123,7 @@ export async function mustNotBeHeldBack(
 ): Promise<void> {
   const rows = await m.query<{ id: string }[]>(
     `SELECT id FROM territory_recut_proposals
-      WHERE congregation_id = $1 AND state = 'open'
+      WHERE congregation_id = $1 AND state = 'open' AND deleted_at IS NULL
         AND approved_at IS NOT NULL AND $2 = ANY(hold_ids)`,
     [tenantId, territoryId],
   );
@@ -137,7 +137,8 @@ export async function mustNotBeHeldBack(
   }
   await m.query(
     `UPDATE territory_recut_proposals SET hold_ids = array_remove(hold_ids, $2)
-      WHERE congregation_id = $1 AND $2 = ANY(hold_ids)`,
+      WHERE congregation_id = $1 AND $2 = ANY(hold_ids)
+      -- Kept ones too (deleted_at set): brought back, they must not hold it.`,
     [tenantId, territoryId],
   );
 }

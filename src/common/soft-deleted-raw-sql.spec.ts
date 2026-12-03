@@ -32,6 +32,10 @@ const TABLES = [
   'meeting_settings',
   'conduct_runs',
   'conduct_live',
+  // Undo stage 3 (3 December 2026).
+  'territory_businesses',
+  'territory_splits',
+  'territory_recut_proposals',
 ];
 const SRC = join(__dirname, '..');
 const NOT_READERS = [/^migrations\//, /\.spec\.ts$/, /^anon-copy\/plan\.ts$/];

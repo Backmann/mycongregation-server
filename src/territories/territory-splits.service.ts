@@ -1,3 +1,4 @@
+import { isUniqueViolation } from '../common/un-delete';
 import {
   ConflictException,
   ForbiddenException,
@@ -488,7 +489,9 @@ export class TerritorySplitsService {
         refusal('TERRITORY_SPLIT_NOT_YOURS', 'Someone else divided it.'),
       );
     }
-    await this.splits.delete({ id: split.id });
+    // Kept a day, for «Отменить» (undo R-11, stage 3): who walks what,
+    // and the streets taken from one part into another.
+    await this.splits.softDelete({ id: split.id });
     await this.audit.logFact({
       tenantId: user.congregationId,
       entityType: 'territory',
@@ -497,6 +500,71 @@ export class TerritorySplitsService {
       actorUserId: user.id,
       detail: { split: 'removed' },
     });
+    return this.ofToday(user, s.t.id);
+  }
+
+  /**
+   * «Отменить» after taking the day's division away: the very division,
+   * while it is still that day and that assignment, and the territory has
+   * not been divided again since. Twice is once.
+   */
+  async restore(user: AuthenticatedUser, splitId: string) {
+    const split = await this.splits.findOne({
+      where: { id: splitId, congregationId: user.congregationId },
+      withDeleted: true,
+    });
+    if (!split) throw new NotFoundException('Division not found');
+    const s = await this.seen(user, split.territoryId);
+    if (!split.deletedAt) return this.ofToday(user, s.t.id);
+    if (
+      split.assignmentId !== s.a.id ||
+      split.day !== (await this.today(user.congregationId))
+    ) {
+      throw new NotFoundException('Division not found');
+    }
+    if (!this.mayRedo(user, s, split)) {
+      throw new ForbiddenException(
+        refusal('TERRITORY_SPLIT_NOT_YOURS', 'Someone else divided it.'),
+      );
+    }
+    const again = await this.splits.count({
+      where: { assignmentId: split.assignmentId, day: split.day },
+    });
+    if (again > 0) {
+      throw new ConflictException(
+        refusal('TERRITORY_SPLIT_EXISTS', 'The territory is divided today.'),
+      );
+    }
+    let done: { affected?: number | null };
+    try {
+      done = await this.splits
+        .createQueryBuilder()
+        .update()
+        .set({ deletedAt: null })
+        .where('id = :id AND congregation_id = :c AND deleted_at IS NOT NULL', {
+          id: split.id,
+          c: user.congregationId,
+        })
+        .execute();
+    } catch (e) {
+      // Divided again between the check and now (UQ_territory_splits_day).
+      if (isUniqueViolation(e)) {
+        throw new ConflictException(
+          refusal('TERRITORY_SPLIT_EXISTS', 'The territory is divided today.'),
+        );
+      }
+      throw e;
+    }
+    if (done.affected) {
+      await this.audit.logFact({
+        tenantId: user.congregationId,
+        entityType: 'territory',
+        entityId: s.t.id,
+        action: 'UPDATE',
+        actorUserId: user.id,
+        detail: { split: 'restored' },
+      });
+    }
     return this.ofToday(user, s.t.id);
   }
 

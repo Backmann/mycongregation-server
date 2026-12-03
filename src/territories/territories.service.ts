@@ -358,7 +358,7 @@ export class TerritoriesService {
     >(
       `SELECT keep_id, territory_ids, applied_at FROM territory_recut_proposals
         WHERE congregation_id = $1 AND state = 'applied' AND kind = 'merge'
-          AND keep_id IS NOT NULL`,
+          AND keep_id IS NOT NULL AND deleted_at IS NULL`,
       [tenantId],
     );
     const zone = (
