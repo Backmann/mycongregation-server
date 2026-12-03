@@ -895,6 +895,19 @@ column service_reports.submitted_at
 column service_reports.submitted_by_id
 column service_reports.submitted_on_behalf_of
 column service_reports.updated_at
+column sign_in_codes.cancelled_at
+column sign_in_codes.code_hash
+column sign_in_codes.congregation_id
+column sign_in_codes.created_at
+column sign_in_codes.expires_at
+column sign_in_codes.id
+column sign_in_codes.issued_by_id
+column sign_in_codes.issued_session_id
+column sign_in_codes.used_at
+column sign_in_codes.used_kind
+column sign_in_codes.used_platform
+column sign_in_codes.used_session_id
+column sign_in_codes.user_id
 column songs.created_at
 column songs.duration_sec
 column songs.id
@@ -1261,6 +1274,8 @@ fk service_reports.FK_30cb8eb7325ab83d657f3ce4f70 (submitted_by_id)
 fk service_reports.FK_73e651c4752f39b8fa3d48e1f84 (congregation_id)
 fk service_reports.FK_74bb4678ceff5f5128cdfddc2bf (publisher_id)
 fk service_reports.FK_769fc9f5a4ecf4ea2469450f03d (last_edited_by_id)
+fk sign_in_codes.FK_sign_in_codes_congregation (congregation_id)
+fk sign_in_codes.FK_sign_in_codes_user (user_id)
 fk special_events.FK_664143bd1309e2487ba8cad0ff6 (congregation_id)
 fk talk_exchange.FK_38e91405632ba81f4e622cdb924 (public_talk_id)
 fk talk_exchange.FK_3dd08d04e085d8324589d0595ac (publisher_id)
@@ -1392,6 +1407,8 @@ index service_log_entries.IDX_e2b41e55bd6abada728529ed6e (user_id)
 index service_reports.IDX_73e651c4752f39b8fa3d48e1f8 (congregation_id)
 index service_reports.IDX_74bb4678ceff5f5128cdfddc2b (publisher_id)
 index service_reports.IDX_cef1b9122aba101f7e7f212373 (report_month)
+index sign_in_codes.IDX_sign_in_codes_code_hash (code_hash)
+index sign_in_codes.IDX_sign_in_codes_user_id (user_id)
 index songs.IDX_6b918c2533980572985f54e49d (is_active)
 index special_events.IDX_664143bd1309e2487ba8cad0ff (congregation_id)
 index special_events.IDX_b121f03d18bc386b58ed95a2a3 (date)
@@ -1509,6 +1526,7 @@ pk server_errors_daily.PK_server_errors_daily
 pk service_groups.PK_c541600efebc3f4fefd3d082ef3
 pk service_log_entries.PK_5c950006ed072e5e1b5dfb71945
 pk service_reports.PK_e5a32eeb2a4641510a3b9bbf844
+pk sign_in_codes.PK_sign_in_codes
 pk songs.PK_e504ce8ad2e291d3a1d8f1ea2f4
 pk special_events.PK_872fcb3effc72ddc6a289a6059b
 pk talk_exchange.PK_f35a2ad02bbd1576afd0433d445
@@ -1615,6 +1633,7 @@ table server_errors_daily
 table service_groups
 table service_log_entries
 table service_reports
+table sign_in_codes
 table songs
 table special_events
 table talk_exchange

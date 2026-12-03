@@ -75,6 +75,8 @@ describe('UsersService.signedInPlaces', () => {
 
     expect(await service.signedInPlaces('u1')).toEqual([
       {
+        // The sign-in itself, for «Выйти там» (3 December 2026).
+        id: 'f1',
         platform: 'android',
         kind: 'app',
         os: '34',

@@ -1,0 +1,33 @@
+import {
+  Controller,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import { Roles } from '../common/decorators/roles.decorator';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { UserRole } from '../common/enums/user-role.enum';
+import { CurrentUser } from './decorators/current-user.decorator';
+import type { AuthenticatedUser } from './decorators/current-user.decorator';
+import { SignInCodeService } from './sign-in-code.service';
+
+/**
+ * A sign-in code an administrator makes for somebody (3 December 2026): the
+ * way in for a person whose only phone is lost and who has no mailbox —
+ * without setting a new password for him.
+ */
+@Controller('users')
+@UseGuards(RolesGuard)
+@Roles(UserRole.ADMIN)
+export class SignInCodeAdminController {
+  constructor(private readonly signInCodes: SignInCodeService) {}
+
+  @Post(':id/sign-in-code')
+  create(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.signInCodes.createFor(admin, id);
+  }
+}

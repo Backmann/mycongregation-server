@@ -1,3 +1,4 @@
+import { endSessions } from './end-sessions';
 import { signInUser } from './session-user';
 import {
   BadRequestException,
@@ -12,7 +13,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, IsNull } from 'typeorm';
+import { DataSource } from 'typeorm';
 import { createHash } from 'crypto';
 import { MailService } from '../mail/mail.service';
 import { User } from '../entities/user.entity';
@@ -614,12 +615,9 @@ export class AuthService {
         { secret: this.config.get<string>('jwt.refreshSecret') },
       );
       if (payload?.sid) {
-        await this.dataSource
-          .getRepository(RefreshSession)
-          .update(
-            { id: payload.sid, revokedAt: IsNull() },
-            { revokedAt: new Date() },
-          );
+        await endSessions(this.dataSource.getRepository(RefreshSession), {
+          id: payload.sid,
+        });
       }
     } catch {
       // Invalid or expired token — nothing to revoke.
@@ -633,9 +631,9 @@ export class AuthService {
    * somebody out of the others.
    */
   private async revokeFamily(familyId: string): Promise<void> {
-    await this.dataSource
-      .getRepository(RefreshSession)
-      .update({ familyId, revokedAt: IsNull() }, { revokedAt: new Date() });
+    await endSessions(this.dataSource.getRepository(RefreshSession), {
+      familyId,
+    });
   }
 
   /**
@@ -647,6 +645,19 @@ export class AuthService {
    */
   private async revokeAllSessions(userId: string): Promise<void> {
     await this.usersService.revokeAllSessions(userId);
+  }
+
+  /**
+   * A sign-in by a code from another device (SignInCodeService): the same
+   * door as every other, stamped the same way, and the chain it began, so
+   * the device that showed the code can end it.
+   */
+  async signInByCode(user: User, client?: ClientInfo) {
+    const tokens = await this.letIn(user, client);
+    const payload = this.jwtService.decode<{ fid?: string } | null>(
+      tokens.accessToken,
+    );
+    return { tokens, sessionId: payload?.fid ?? null };
   }
 
   /**
