@@ -62,11 +62,11 @@ export function taskForResponse<T extends { assignees?: Publisher[] | null }>(
 export interface AgendaResult {
   meeting: EldersMeeting | null;
   /** Put on this meeting on purpose. */
-  onAgenda: ElderTask[];
+  onAgenda: TaskView[];
   /** Past its date and still open — nobody has to remember to look. */
-  overdue: ElderTask[];
+  overdue: TaskView[];
   /** Falls due before the meeting after this one, so it is worth raising now. */
-  dueSoon: ElderTask[];
+  dueSoon: TaskView[];
 }
 
 /**
@@ -1172,10 +1172,16 @@ export class TasksService {
         })
       : await this.nextMeeting(congregationId, today);
 
-    const open = await this.tasks.find({
-      where: { congregationId, status: 'open' },
-      order: { dueDate: 'ASC', createdAt: 'DESC' },
-    });
+    // With whom each reaches (R-12): the list to the meeting and its print
+    // name the people, not only the first named brother.
+    const open = await this.present(
+      congregationId,
+      await this.tasks.find({
+        where: { congregationId, status: 'open' },
+        relations: { assignees: true },
+        order: { dueDate: 'ASC', createdAt: 'DESC' },
+      }),
+    );
 
     const horizon = meeting
       ? await this.meetingAfter(congregationId, meeting.date)

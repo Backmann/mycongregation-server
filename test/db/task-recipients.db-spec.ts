@@ -395,6 +395,21 @@ describe('task recipients and the doer’s «Сделано» (real database)', 
     expect(await told()).toEqual(['groupover', 'recorder']);
   });
 
+  it('the list to the meeting names whom each task reaches', async () => {
+    const t = await create({
+      dueDate: '2026-01-06',
+      recipients: [{ kind: 'service_group', serviceGroupId: group }],
+    });
+    const r = await h.as('admin').get('/tasks/agenda');
+    expect(r.status).toBe(200);
+    const row = (r.body.overdue as View[]).find((x) => x.id === t.id);
+    expect(row).toBeDefined();
+    expect(row!.recipients.map((x) => x.kind)).toEqual(['service_group']);
+    expect(ids(row!.members)).toEqual(
+      [card.groupover, card.groupassist].sort(),
+    );
+  });
+
   it('a task nobody asked of you cannot be marked, and an unknown one is not found', async () => {
     const missing = await h
       .as('groupover')
