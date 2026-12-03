@@ -5,6 +5,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import { isInactive } from '../common/inactive';
 import { InjectRepository } from '@nestjs/typeorm';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -487,6 +488,7 @@ export class ServiceGroupsService {
   async restore(
     tenantId: string,
     id: string,
+    opts?: RestoreOptions,
   ): Promise<ServiceGroupWithLeaders> {
     const group = await this.findEntity(tenantId, id);
     if (!group.deletedAt) {
@@ -494,7 +496,16 @@ export class ServiceGroupsService {
         refusal('GROUP_NOT_REMOVED', 'Service group is not removed'),
       );
     }
+    stopIfDryRun(opts);
     await this.serviceGroupsRepo.restore(id);
+    // The journal says it came back (3 December 2026), as it said it went.
+    await this.auditLog.logEvent({
+      tenantId,
+      entityType: 'service_group',
+      entityId: id,
+      action: 'RESTORE',
+      detail: { name: group.name },
+    });
     return this.findOne(tenantId, id);
   }
 

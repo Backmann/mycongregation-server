@@ -1,4 +1,5 @@
 import { readsEldersOnly } from '../publishers/publisher-privacy';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import {
   BadRequestException,
   ConflictException,
@@ -1231,6 +1232,7 @@ export class ServiceReportsService {
     tenantId: string,
     user: AuthenticatedUser,
     reportId: string,
+    opts?: RestoreOptions,
   ): Promise<{ restored: true }> {
     const report = await this.reportsRepo.findOne({
       where: { id: reportId, congregationId: tenantId },
@@ -1259,6 +1261,7 @@ export class ServiceReportsService {
       );
     }
 
+    stopIfDryRun(opts);
     await this.reportsRepo.restore(report.id);
     await this.auditLogService.logEvent({
       tenantId,

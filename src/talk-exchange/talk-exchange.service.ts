@@ -2,6 +2,7 @@ import {
   exchangeWithoutPrivate,
   readsDirectoryContacts,
 } from '../common/directory-privacy';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import { assertAssignable } from '../common/inactive';
 import {
   loadWeekRulesContext,
@@ -704,6 +705,7 @@ export class TalkExchangeService {
     tenantId: string,
     id: string,
     user: AuthenticatedUser,
+    opts?: RestoreOptions,
   ): Promise<TalkExchangeResult> {
     await this.assertCanWrite(user);
     const row = await this.repo.findOne({
@@ -734,6 +736,7 @@ export class TalkExchangeService {
     // Another visit taken for that weekend since: refused in words, as a
     // new entry would be.
     await this.assertWeekFree(tenantId, row);
+    stopIfDryRun(opts);
     try {
       await this.repo.restore({ id, congregationId: tenantId });
     } catch (err) {

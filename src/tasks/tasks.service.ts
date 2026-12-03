@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import { refusal } from '../common/errors/refusal';
 import { assertLiving } from '../common/un-delete';
 import { Hall } from '../entities/hall.entity';
@@ -545,6 +546,7 @@ export class TasksService {
   async restoreTask(
     congregationId: string,
     id: string,
+    opts?: RestoreOptions,
   ): Promise<{ id: string; restored: boolean }> {
     const row = await this.tasks.findOne({
       where: { id, congregationId },
@@ -579,6 +581,7 @@ export class TasksService {
       congregationId,
       named.map((n) => n.id),
     );
+    stopIfDryRun(opts);
     let done: { affected?: number | null };
     try {
       done = await this.tasks

@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import { assertAssignable } from '../common/inactive';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Not, Repository } from 'typeorm';
@@ -1095,6 +1096,7 @@ export class CoVisitItemsService {
     congregationId: string,
     id: string,
     user: AuthenticatedUser,
+    opts?: RestoreOptions,
   ): Promise<void> {
     const item = await this.repo.findOne({
       where: { id, congregationId },
@@ -1105,6 +1107,7 @@ export class CoVisitItemsService {
     await this.assertMayTouch(congregationId, user, [item.kind]);
     // Putting something back is a change to the record too.
     await this.assertVisitEditable(congregationId, item.specialEventId);
+    stopIfDryRun(opts);
     await this.repo.restore({ id, congregationId });
     await this.auditLog.logEvent({
       tenantId: congregationId,

@@ -1,4 +1,5 @@
 import { Injectable, Optional } from '@nestjs/common';
+import { JOURNAL_RESTORABLE } from './journal-restorable';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Between, FindOptionsWhere, In, LessThan, Repository } from 'typeorm';
 import { AuditLog } from '../entities/audit-log.entity';
@@ -65,8 +66,15 @@ export interface JournalEntry {
   detail: Record<string, unknown> | null;
   /** True when the values were cleared at the subject's request. */
   redacted: boolean;
-  /** Whether this entry can be put back — see the revertable registry. */
+  /**
+   * Whether this entry can be put back — an edit by the revertable registry;
+   * a deletion (3 December 2026) when it is the last entry of its row and the
+   * row is still kept. Whether the restore's own rules let it is asked when
+   * the sheet opens (audit-revert preview).
+   */
   canRevert: boolean;
+  /** A deletion since taken back: when. Null otherwise. */
+  restoredAt: string | null;
   /** Which item this entry concerns; null when it cannot be resolved. */
   context: JournalContext | null;
 }
@@ -93,6 +101,8 @@ export interface JournalFilters {
   action?: string;
   from?: string;
   to?: string;
+  /** Only deletions «Вернуть» can still bring back. */
+  restorable?: string | boolean;
 }
 
 /**
@@ -162,6 +172,18 @@ export class JournalService {
     else if (types.length > 1) where.entityType = In(types);
     if (filters.actorUserId) where.actorUserId = filters.actorUserId;
     if (filters.action) where.action = filters.action;
+    const wantRestorable =
+      filters.restorable === true ||
+      filters.restorable === '1' ||
+      filters.restorable === 'true';
+    const deletions = await this.deletionStates(tenantId);
+    if (wantRestorable) {
+      const ids = [...deletions.restorable];
+      // None at all: an id no row has, so the page is honestly empty.
+      where.id = In(
+        ids.length ? ids : ['00000000-0000-0000-0000-000000000000'],
+      );
+    }
 
     // A cursor and a date range both narrow createdAt, so they have to be
     // combined rather than each overwriting the other.
@@ -244,17 +266,92 @@ export class JournalService {
         // Whether «вернуть как было» would work on this entry, decided here
         // rather than guessed at by the app. Offering a button that turns out
         // to say no is the thing we have spent a fortnight removing.
-        canRevert: isRevertable(
-          row.action,
-          row.entityType,
-          row.redactedAt !== null,
-          row.changedFields ?? [],
-        ),
+        canRevert:
+          row.action === 'DELETE'
+            ? deletions.restorable.has(row.id)
+            : isRevertable(
+                row.action,
+                row.entityType,
+                row.redactedAt !== null,
+                row.changedFields ?? [],
+              ),
+        restoredAt:
+          row.action === 'DELETE'
+            ? (deletions.restoredAt.get(row.id) ?? null)
+            : null,
         context: contexts.get(row.id) ?? null,
       })),
       nextCursor,
       names: Object.fromEntries(names),
     };
+  }
+
+  /**
+   * The deletions of the kinds «Вернуть» brings back (JOURNAL_RESTORABLE):
+   * which can still be brought back — the last entry of its row, the row
+   * still kept — and which were taken back since, and when. A few queries
+   * for the whole journal: deletions are rare (about fifty in 4½ months).
+   */
+  private async deletionStates(tenantId: string): Promise<{
+    restorable: Set<string>;
+    restoredAt: Map<string, string>;
+  }> {
+    const restorable = new Set<string>();
+    const restoredAt = new Map<string, string>();
+    const manager = this.auditRepo.manager;
+    if (typeof manager?.query !== 'function') return { restorable, restoredAt };
+    const types = Object.keys(JOURNAL_RESTORABLE);
+    const rows = (await manager.query(
+      `WITH d AS (
+         SELECT id, entity_type, entity_id, created_at FROM audit_logs
+          WHERE congregation_id = $1 AND action = 'DELETE'
+            AND entity_type = ANY($2::text[])
+       ), last AS (
+         SELECT DISTINCT ON (l.entity_type, l.entity_id)
+                l.entity_type, l.entity_id, l.id, l.action, l.created_at
+           FROM audit_logs l
+          WHERE l.congregation_id = $1 AND l.entity_type = ANY($2::text[])
+            AND l.action IN ('CREATE', 'UPDATE', 'DELETE', 'RESTORE')
+            AND (l.entity_type, l.entity_id) IN (SELECT entity_type, entity_id FROM d)
+          ORDER BY l.entity_type, l.entity_id, l.created_at DESC
+       )
+       SELECT d.id, d.entity_type AS type, d.entity_id AS "entityId",
+              last.id AS "lastId", last.action AS "lastAction",
+              last.created_at AS "lastAt",
+              (SELECT min(r.created_at) FROM audit_logs r
+                WHERE r.congregation_id = $1 AND r.entity_type = d.entity_type
+                  AND r.entity_id = d.entity_id AND r.action = 'RESTORE'
+                  AND r.created_at > d.created_at) AS "restoredAt"
+         FROM d JOIN last USING (entity_type, entity_id)`,
+      [tenantId, types],
+    )) as {
+      id: string;
+      type: string;
+      entityId: string;
+      lastId: string;
+      lastAction: string;
+      restoredAt: Date | null;
+    }[];
+    const candidates = new Map<string, { log: string; entityId: string }[]>();
+    for (const r of rows) {
+      if (r.restoredAt)
+        restoredAt.set(r.id, new Date(r.restoredAt).toISOString());
+      if (r.lastId !== r.id) continue;
+      const list = candidates.get(r.type) ?? [];
+      list.push({ log: r.id, entityId: r.entityId });
+      candidates.set(r.type, list);
+    }
+    for (const [type, list] of candidates) {
+      const table = JOURNAL_RESTORABLE[type];
+      const kept = (await manager.query(
+        `SELECT id FROM "${table}"
+          WHERE congregation_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NOT NULL`,
+        [tenantId, list.map((c) => c.entityId)],
+      )) as { id: string }[];
+      const keptIds = new Set(kept.map((k) => k.id));
+      for (const c of list) if (keptIds.has(c.entityId)) restorable.add(c.log);
+    }
+    return { restorable, restoredAt };
   }
 
   /**

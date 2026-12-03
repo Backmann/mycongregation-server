@@ -55,6 +55,11 @@ export class ListJournalDto {
   @IsOptional()
   @IsIn(['CREATE', 'UPDATE', 'DELETE', 'VIEW', 'DOWNLOAD', 'DENY'])
   action?: string;
+
+  /** Only deletions «Вернуть» can still bring back (undo R-03). */
+  @IsOptional()
+  @IsIn(['1', 'true'])
+  restorable?: string;
 }
 
 /**

@@ -1,4 +1,5 @@
 import { isUniqueViolation, unDelete } from '../common/un-delete';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import {
   BadRequestException,
   ConflictException,
@@ -672,6 +673,7 @@ export class AnnouncementsService {
   async restore(
     user: AuthenticatedUser,
     id: string,
+    opts?: RestoreOptions,
   ): Promise<AnnouncementView> {
     await this.assertWriter(user);
     const a = await this.repo.findOne({
@@ -684,6 +686,7 @@ export class AnnouncementsService {
       );
     }
     if (a.deletedAt) {
+      stopIfDryRun(opts);
       let back = false;
       try {
         back = await unDelete(this.repo, a.id, user.congregationId);
