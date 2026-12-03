@@ -1,0 +1,446 @@
+import { endSessions } from './end-sessions';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { RefreshSession } from '../entities/refresh-session.entity';
+import { SignInCode } from '../entities/sign-in-code.entity';
+import { User } from '../entities/user.entity';
+import { UserRole } from '../common/enums/user-role.enum';
+import { refusal } from '../common/errors/refusal';
+import { AuditLogService } from '../audit-log/audit-log.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import type { SupportedLanguage } from '../common/i18n/supported-languages';
+import type { AuthenticatedUser } from './decorators/current-user.decorator';
+import type { ClientInfo } from './read-client';
+import { AuthService } from './auth.service';
+import {
+  formatInviteCode,
+  hashInviteCode,
+  makeInviteCode,
+} from './invite-code';
+
+/** A code made on one's own device lives ten minutes. */
+export const SIGN_IN_CODE_MS = 10 * 60 * 1000;
+/** One an administrator hands over lives thirty: he may be explaining it. */
+export const SIGN_IN_CODE_BY_ADMIN_MS = 30 * 60 * 1000;
+/** Wrong codes from one address before it must wait. */
+const FAILURES_ALLOWED = 5;
+const FAILURE_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * Cyrillic letters that look like letters of the code. A brother typing on
+ * a Russian keyboard writes «К7ОМ-3ХРD» and means K7QM-3XPD's lookalikes;
+ * of the code's alphabet, these ten have twins that a person cannot tell
+ * apart on a screen (3 December 2026). О is left out on purpose: the
+ * alphabet has no O, so it is a mistake either way.
+ */
+const CYRILLIC_TWINS: Record<string, string> = {
+  А: 'A',
+  В: 'B',
+  Е: 'E',
+  К: 'K',
+  М: 'M',
+  Н: 'H',
+  Р: 'P',
+  С: 'C',
+  Т: 'T',
+  Х: 'X',
+  У: 'Y',
+  З: '3',
+};
+
+/**
+ * What was typed, as the code: any case, any spacing or dash, and the
+ * Cyrillic twins read as the Latin letters they look like.
+ */
+export function normalizeSignInCode(input: string): string {
+  return [...(input ?? '').toUpperCase()]
+    .map((ch) => CYRILLIC_TWINS[ch] ?? ch)
+    .join('')
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+export type SignInCodeState = 'waiting' | 'used' | 'expired' | 'cancelled';
+
+export interface SignInCodeStatus {
+  id: string;
+  state: SignInCodeState;
+  expiresAt: string;
+  usedAt: string | null;
+  usedPlatform: string | null;
+  usedKind: string | null;
+}
+
+const PLATFORM_WORDS: Record<string, Record<SupportedLanguage, string>> = {
+  android: { ru: 'Android', de: 'Android', en: 'Android' },
+  ios: { ru: 'iPhone или iPad', de: 'iPhone oder iPad', en: 'iPhone or iPad' },
+  windows: { ru: 'Windows', de: 'Windows', en: 'Windows' },
+  mac: { ru: 'Mac', de: 'Mac', en: 'Mac' },
+  other: { ru: 'устройство', de: 'Gerät', en: 'device' },
+};
+const KIND_WORDS: Record<string, Record<SupportedLanguage, string>> = {
+  app: { ru: 'приложение', de: 'App', en: 'app' },
+  browser: { ru: 'браузер', de: 'Browser', en: 'browser' },
+  homescreen: {
+    ru: 'значок на экране',
+    de: 'Symbol auf dem Startbildschirm',
+    en: 'home screen icon',
+  },
+};
+
+/** «Windows · браузер», in the reader's language. */
+export function placeWords(
+  platform: string | null,
+  kind: string | null,
+  lang: SupportedLanguage,
+): string {
+  const p = PLATFORM_WORDS[platform ?? 'other'] ?? PLATFORM_WORDS.other;
+  const k = kind ? KIND_WORDS[kind] : undefined;
+  return k ? `${p[lang]} · ${k[lang]}` : p[lang];
+}
+
+/**
+ * «Войти на другом устройстве» (Lionel, 3 December 2026): a person already
+ * signed in shows a code on that device, and types it — or points the new
+ * phone's camera at its QR — where he wants to be signed in. No password and
+ * no mailbox: nine of the 74 have no address, and a password set once on a
+ * phone is the thing people forget.
+ *
+ * The code is CHECKED before it is spent (`check`) and spent only where the
+ * person chooses (`redeem`): the page a camera opens asks «в браузере или в
+ * приложении?», and a code spent in the browser by the one who wanted the
+ * app would send him back for a second code.
+ */
+@Injectable()
+export class SignInCodeService {
+  private readonly logger = new Logger(SignInCodeService.name);
+  private readonly failures = new Map<string, number[]>();
+
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly auth: AuthService,
+    @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly auditLog?: AuditLogService,
+  ) {}
+
+  private get codes() {
+    return this.dataSource.getRepository(SignInCode);
+  }
+
+  /** A code for oneself, from a device one is signed in on. */
+  async create(
+    user: AuthenticatedUser,
+  ): Promise<{ id: string; code: string; expiresAt: string }> {
+    const account = await this.account(user.id, user.congregationId);
+    return this.issue(account, null, SIGN_IN_CODE_MS);
+  }
+
+  /**
+   * A code an administrator makes for somebody without his phone or a
+   * mailbox (the person sits beside him, or is on the phone). The password
+   * stays as it was; the journal says who made it, and the person is told.
+   */
+  async createFor(
+    admin: AuthenticatedUser,
+    userId: string,
+  ): Promise<{ id: string; code: string; expiresAt: string }> {
+    const account = await this.account(userId, admin.congregationId);
+    const made = await this.issue(account, admin.id, SIGN_IN_CODE_BY_ADMIN_MS);
+    await this.auditLog?.logFact({
+      tenantId: admin.congregationId,
+      entityType: 'user',
+      entityId: account.id,
+      action: 'UPDATE',
+      actorUserId: admin.id,
+      detail: { signInCode: 'issued' },
+    });
+    if (account.id !== admin.id) {
+      await this.notifications?.notify({
+        tenantId: admin.congregationId,
+        userIds: [account.id],
+        kind: 'sign_in',
+        urgent: true,
+        key: `sign-in-code:${made.id}`,
+        text: (lang) => ({
+          title: {
+            ru: 'Код для входа',
+            de: 'Anmeldecode',
+            en: 'Sign-in code',
+          }[lang],
+          body: {
+            ru: 'Администратор собрания выдал вам код для входа на новом устройстве. Если вы его не просили, сообщите ему.',
+            de: 'Der Administrator der Versammlung hat Ihnen einen Code für die Anmeldung auf einem neuen Gerät gegeben. Wenn Sie ihn nicht angefordert haben, sagen Sie es ihm.',
+            en: 'The congregation administrator gave you a code to sign in on a new device. If you did not ask for it, tell him.',
+          }[lang],
+        }),
+        data: { type: 'sign_in_new' },
+      });
+    }
+    return made;
+  }
+
+  /** How the code is doing — for the device that shows it. */
+  async status(user: AuthenticatedUser, id: string): Promise<SignInCodeStatus> {
+    const row = await this.codes.findOne({
+      where: { id, userId: user.id, congregationId: user.congregationId },
+    });
+    if (!row) throw new NotFoundException('Code not found');
+    return SignInCodeService.shape(row);
+  }
+
+  async cancel(user: AuthenticatedUser, id: string): Promise<SignInCodeStatus> {
+    const row = await this.codes.findOne({
+      where: { id, userId: user.id, congregationId: user.congregationId },
+    });
+    if (!row) throw new NotFoundException('Code not found');
+    if (!row.usedAt && !row.cancelledAt) {
+      row.cancelledAt = new Date();
+      await this.codes.save(row);
+    }
+    return SignInCodeService.shape(row);
+  }
+
+  /**
+   * Is this a code that would let one in — without spending it. The page a
+   * phone's camera opens asks this first, and only then «где войти?».
+   */
+  async check(code: string, ip: string): Promise<{ expiresAt: string }> {
+    this.mustNotBeGuessing(ip);
+    const row = await this.living(code, ip);
+    return { expiresAt: row.expiresAt.toISOString() };
+  }
+
+  /** Spends the code here, and signs this device in. */
+  async redeem(code: string, ip: string, client?: ClientInfo) {
+    this.mustNotBeGuessing(ip);
+    const row = await this.living(code, ip);
+    const user = await this.dataSource.getRepository(User).findOne({
+      where: { id: row.userId, congregationId: row.congregationId },
+    });
+    if (!user || !user.isActive || user.role === UserRole.STAGE) {
+      throw SignInCodeService.old();
+    }
+    // Spent once, by whoever is first: two devices typing the same code at
+    // the same moment do not both get in.
+    const spent = await this.codes
+      .createQueryBuilder()
+      .update()
+      .set({
+        usedAt: () => 'now()',
+        usedPlatform: client?.platform ?? null,
+        usedKind: client?.kind ?? null,
+      })
+      .where(
+        'id = :id AND used_at IS NULL AND cancelled_at IS NULL AND expires_at > now()',
+        { id: row.id },
+      )
+      .execute();
+    if (!spent.affected) throw SignInCodeService.old();
+    const tokens = await this.auth.signInByCode(user, client);
+    this.logger.log(
+      `sign-in code used by ${user.loginName ?? user.id} on ${client?.platform ?? '?'}/${client?.kind ?? '?'}`,
+    );
+    await this.notifications?.notify({
+      tenantId: user.congregationId,
+      userIds: [user.id],
+      kind: 'sign_in',
+      urgent: true,
+      key: `sign-in:${row.id}`,
+      text: (lang) => ({
+        title: { ru: 'Новый вход', de: 'Neue Anmeldung', en: 'New sign-in' }[
+          lang
+        ],
+        body: {
+          ru: `Выполнен вход: ${placeWords(client?.platform ?? null, client?.kind ?? null, lang)}. Если это не вы, выйдите там в «Где вы вошли».`,
+          de: `Angemeldet: ${placeWords(client?.platform ?? null, client?.kind ?? null, lang)}. Wenn Sie das nicht waren, melden Sie das Gerät unter „Wo Sie angemeldet sind“ ab.`,
+          en: `Signed in: ${placeWords(client?.platform ?? null, client?.kind ?? null, lang)}. If this was not you, sign it out under “Where you are signed in”.`,
+        }[lang],
+      }),
+      data: { type: 'sign_in_new' },
+    });
+    return tokens;
+  }
+
+  /**
+   * «Выйти там»: one of one's own sign-ins ended from another device. Until
+   * now the list only showed where one was in (3 December 2026).
+   */
+  async signOutPlace(user: AuthenticatedUser, familyId: string) {
+    const ended = await endSessions(
+      this.dataSource.getRepository(RefreshSession),
+      {
+        userId: user.id,
+        familyId,
+      },
+    );
+    if (!ended) throw new NotFoundException('Sign-in not found');
+    return { signedOut: true };
+  }
+
+  // ------------------------------------------------------------ inside ---
+
+  private async account(userId: string, congregationId: string) {
+    const account = await this.dataSource.getRepository(User).findOne({
+      where: { id: userId, congregationId },
+    });
+    if (!account) throw new NotFoundException('User not found');
+    if (!account.isActive) {
+      throw new ConflictException(
+        refusal('SIGN_IN_CODE_INACTIVE', 'This sign-in is switched off.'),
+      );
+    }
+    // The stage screen is set up on its own; it never takes a code.
+    if (account.role === UserRole.STAGE) {
+      throw new ForbiddenException(
+        refusal(
+          'SIGN_IN_CODE_STAGE',
+          'The stage screen is not signed in by code.',
+        ),
+      );
+    }
+    return account;
+  }
+
+  private async issue(
+    account: User,
+    issuedById: string | null,
+    lifetimeMs: number,
+  ): Promise<{ id: string; code: string; expiresAt: string }> {
+    // One living code per person: a new one ends the one before it, and
+    // codes a day old are let go altogether.
+    await this.codes
+      .createQueryBuilder()
+      .update()
+      .set({ cancelledAt: () => 'now()' })
+      .where(
+        'user_id = :u AND used_at IS NULL AND cancelled_at IS NULL AND expires_at > now()',
+        { u: account.id },
+      )
+      .execute();
+    await this.codes
+      .createQueryBuilder()
+      .delete()
+      .where("user_id = :u AND created_at < now() - interval '1 day'", {
+        u: account.id,
+      })
+      .execute();
+    const code = makeInviteCode();
+    const row = await this.codes.save(
+      this.codes.create({
+        congregationId: account.congregationId,
+        userId: account.id,
+        codeHash: hashInviteCode(code),
+        issuedById,
+        expiresAt: new Date(Date.now() + lifetimeMs),
+        usedAt: null,
+        usedPlatform: null,
+        usedKind: null,
+        cancelledAt: null,
+      }),
+    );
+    return {
+      id: row.id,
+      code: formatInviteCode(code),
+      expiresAt: row.expiresAt.toISOString(),
+    };
+  }
+
+  /**
+   * The row a code names, if it would still let one in. A code that never
+   * existed counts towards the wait (somebody may be guessing); a real code
+   * that is used, called off or too old does not — that is a person who
+   * typed yesterday's code, and he is told to make a new one instead.
+   */
+  private async living(code: string, ip: string): Promise<SignInCode> {
+    const clean = normalizeSignInCode(code);
+    const row =
+      clean.length === 8
+        ? await this.codes.findOne({
+            where: { codeHash: hashInviteCode(clean) },
+          })
+        : null;
+    if (!row) throw this.wrong(ip);
+    if (
+      row.usedAt ||
+      row.cancelledAt ||
+      row.expiresAt.getTime() <= Date.now()
+    ) {
+      throw SignInCodeService.old();
+    }
+    return row;
+  }
+
+  private static old(): BadRequestException {
+    return new BadRequestException(
+      refusal(
+        'SIGN_IN_CODE_OLD',
+        'This code has been used, called off or is too old; make a new one.',
+      ),
+    );
+  }
+
+  /** Five wrong codes from one address, then ten minutes' wait. */
+  private mustNotBeGuessing(ip: string): void {
+    const now = Date.now();
+    const recent = (this.failures.get(ip) ?? []).filter(
+      (t) => now - t < FAILURE_WINDOW_MS,
+    );
+    this.failures.set(ip, recent);
+    if (recent.length >= FAILURES_ALLOWED) {
+      throw new HttpException(
+        refusal('SIGN_IN_CODE_WAIT', 'Too many wrong codes; wait ten minutes.'),
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+  }
+
+  private wrong(ip: string): BadRequestException {
+    const list = this.failures.get(ip) ?? [];
+    list.push(Date.now());
+    this.failures.set(ip, list);
+    // Addresses that stopped guessing long ago are forgotten.
+    if (this.failures.size > 5000) {
+      const now = Date.now();
+      for (const [key, times] of this.failures) {
+        if (times.every((t) => now - t >= FAILURE_WINDOW_MS)) {
+          this.failures.delete(key);
+        }
+      }
+    }
+    this.logger.warn(`sign-in code refused from ${ip}`);
+    return new BadRequestException(
+      refusal(
+        'SIGN_IN_CODE_INVALID',
+        'There is no such code; check the letters.',
+      ),
+    );
+  }
+
+  private static shape(row: SignInCode): SignInCodeStatus {
+    const state: SignInCodeState = row.usedAt
+      ? 'used'
+      : row.cancelledAt
+        ? 'cancelled'
+        : row.expiresAt.getTime() <= Date.now()
+          ? 'expired'
+          : 'waiting';
+    return {
+      id: row.id,
+      state,
+      expiresAt: row.expiresAt.toISOString(),
+      usedAt: row.usedAt ? row.usedAt.toISOString() : null,
+      usedPlatform: row.usedPlatform,
+      usedKind: row.usedKind,
+    };
+  }
+}

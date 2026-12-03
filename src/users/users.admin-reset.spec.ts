@@ -46,9 +46,15 @@ describe('UsersService.resetPasswordByAdmin', () => {
       'admin-1',
     );
 
-    expect(sessionsUpdate).toHaveBeenCalledTimes(1);
-    const [where] = sessionsUpdate.mock.calls[0] as [{ userId: string }];
-    expect(where.userId).toBe('u1');
+    // Stamped and expired: an ended sign-in is not forgiven the replay
+    // minute a rotated one gets (3 December 2026).
+    expect(sessionsUpdate).toHaveBeenCalledTimes(2);
+    const calls = sessionsUpdate.mock.calls as [
+      { userId: string },
+      { revokedAt?: Date; expiresAt?: Date },
+    ][];
+    expect(calls.map(([where]) => where.userId)).toEqual(['u1', 'u1']);
+    expect(calls[1][1].expiresAt).toBeInstanceOf(Date);
   });
 
   it('tells the owner their password was changed, and by what name to sign in', async () => {

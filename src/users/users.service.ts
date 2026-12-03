@@ -1,3 +1,4 @@
+import { endSessions } from '../auth/end-sessions';
 import { deriveRoleFromAppointment } from '../publishers/derive-role';
 import {
   BadRequestException,
@@ -256,6 +257,8 @@ export function freshPassword(passwordHash: string) {
  * two words the session row keeps, and nothing that names a device.
  */
 export interface SignedInPlace {
+  /** The sign-in itself — what «Выйти там» ends (3 December 2026). */
+  id: string;
   /** android · ios · windows · mac · other — or null on a session older than the record. */
   platform: string | null;
   /** app · browser · homescreen. */
@@ -1317,6 +1320,7 @@ export class UsersService {
     for (const [familyId, { newest, since }] of chains) {
       if (newest.revokedAt || newest.expiresAt.getTime() <= now) continue;
       places.push({
+        id: familyId,
         platform: newest.clientPlatform,
         kind: newest.clientKind,
         os: newest.clientOs,
@@ -1362,10 +1366,7 @@ export class UsersService {
   }
 
   async revokeAllSessions(userId: string): Promise<void> {
-    await this.sessionsRepo.update(
-      { userId, revokedAt: IsNull() },
-      { revokedAt: new Date() },
-    );
+    await endSessions(this.sessionsRepo, { userId });
     // The calendar link goes with the sessions (7 November 2026): signing out
     // everywhere or a new password must leave whoever had the phone no way
     // into the person's agenda. Specs that build this service by hand give a

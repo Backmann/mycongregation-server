@@ -95,6 +95,8 @@ export const PLAN: Record<string, TablePlan> = {
   audit_logs: 'skip',
   /** Secrets. */
   refresh_sessions: 'skip',
+  /** A code to sign in on another device: ten minutes of life, nothing to copy. */
+  sign_in_codes: 'skip',
   /** Secret calendar links (7 November 2026). */
   calendar_feeds: 'skip',
   calendar_feed_retired: 'skip',

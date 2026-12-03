@@ -1,3 +1,4 @@
+import { endSessions } from './end-sessions';
 import { signInUser } from './session-user';
 import {
   BadRequestException,
@@ -12,7 +13,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, IsNull } from 'typeorm';
+import { DataSource } from 'typeorm';
 import { createHash } from 'crypto';
 import { MailService } from '../mail/mail.service';
 import { User } from '../entities/user.entity';
@@ -614,12 +615,9 @@ export class AuthService {
         { secret: this.config.get<string>('jwt.refreshSecret') },
       );
       if (payload?.sid) {
-        await this.dataSource
-          .getRepository(RefreshSession)
-          .update(
-            { id: payload.sid, revokedAt: IsNull() },
-            { revokedAt: new Date() },
-          );
+        await endSessions(this.dataSource.getRepository(RefreshSession), {
+          id: payload.sid,
+        });
       }
     } catch {
       // Invalid or expired token — nothing to revoke.
@@ -633,9 +631,9 @@ export class AuthService {
    * somebody out of the others.
    */
   private async revokeFamily(familyId: string): Promise<void> {
-    await this.dataSource
-      .getRepository(RefreshSession)
-      .update({ familyId, revokedAt: IsNull() }, { revokedAt: new Date() });
+    await endSessions(this.dataSource.getRepository(RefreshSession), {
+      familyId,
+    });
   }
 
   /**
@@ -658,6 +656,14 @@ export class AuthService {
    * meeting them with a row of dialogs. It is read BEFORE the stamp, from the
    * row the door already holds.
    */
+  /**
+   * Lets a person in whose sign-in code was just spent (SignInCodeService):
+   * the same new sign-in, stamped the same way, as a password would give.
+   */
+  async signInByCode(user: User, client?: ClientInfo) {
+    return this.letIn(user, client);
+  }
+
   private async letIn(user: User, client?: ClientInfo) {
     // «Never been in» is BOTH stamps empty. On a copy of the live data
     // (7 October 2026) one account had no entry stamped and had been using

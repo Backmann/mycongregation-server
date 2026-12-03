@@ -121,6 +121,12 @@ export const REFUSAL_CODES = [
   'LOGIN_NAME_TAKEN',
   'LOGIN_SHARED_EMAIL',
   'RATE_LIMITED',
+  // Sign-in on another device by code (3 December 2026).
+  'SIGN_IN_CODE_INVALID',
+  'SIGN_IN_CODE_OLD',
+  'SIGN_IN_CODE_WAIT',
+  'SIGN_IN_CODE_INACTIVE',
+  'SIGN_IN_CODE_STAGE',
   'WEAK_PASSWORD',
   'OWNER_PROTECTED',
   'OWN_ROLE',

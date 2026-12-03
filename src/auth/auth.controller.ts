@@ -3,8 +3,11 @@ import { Throttle } from '@nestjs/throttler';
 import {
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
+  Param,
+  ParseUUIDPipe,
   HttpCode,
   HttpStatus,
   Patch,
@@ -31,6 +34,8 @@ import {
 import { Public } from './decorators/public.decorator';
 import { StageAllowed } from '../common/stage';
 import { StageUnlockDto } from './dto/stage-unlock.dto';
+import { SignInCodeDto } from './dto/sign-in-code.dto';
+import { SignInCodeService } from './sign-in-code.service';
 import { refusal } from '../common/errors/refusal';
 import { CurrentUser } from './decorators/current-user.decorator';
 import type { AuthenticatedUser } from './decorators/current-user.decorator';
@@ -49,6 +54,7 @@ export class AuthController {
     private readonly authService: AuthService,
     private readonly usersService: UsersService,
     private readonly config: ConfigService,
+    private readonly signInCodes: SignInCodeService,
   ) {}
 
   private get cookieOpts() {
@@ -230,6 +236,73 @@ export class AuthController {
   @Get('sessions')
   sessions(@CurrentUser() user: AuthenticatedUser) {
     return this.usersService.signedInPlaces(user.id, user.sessionFamilyId);
+  }
+
+  /** «Выйти там»: one of one's own sign-ins ended from here. */
+  @Delete('sessions/:id')
+  signOutPlace(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.signInCodes.signOutPlace(user, id);
+  }
+
+  /**
+   * «Войти на другом устройстве» (3 December 2026): a code made here, to be
+   * typed or scanned where one wants to be signed in. Not on the stage
+   * screen — it has no @StageAllowed.
+   */
+  @Post('sign-in-codes')
+  createSignInCode(@CurrentUser() user: AuthenticatedUser) {
+    return this.signInCodes.create(user);
+  }
+
+  /** How the code shown here is doing: waiting, used (where), expired. */
+  @Get('sign-in-codes/:id')
+  signInCodeStatus(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.signInCodes.status(user, id);
+  }
+
+  @Delete('sign-in-codes/:id')
+  cancelSignInCode(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.signInCodes.cancel(user, id);
+  }
+
+  /**
+   * Would this code let one in — asked before it is spent, so the page a
+   * camera opens can ask «где войти?» first. Public by necessity, and five
+   * wrong codes from one address stop it for ten minutes (the service).
+   */
+  @Public()
+  @Throttle({ default: { limit: 20, ttl: 600000 } })
+  @HttpCode(HttpStatus.OK)
+  @Post('code/check')
+  checkSignInCode(@Body() dto: SignInCodeDto, @Req() req: Request) {
+    return this.signInCodes.check(dto.code, clientIp(req));
+  }
+
+  /** The code spent here: this device is signed in. */
+  @Public()
+  @Throttle({ default: { limit: 20, ttl: 600000 } })
+  @HttpCode(HttpStatus.OK)
+  @Post('code/redeem')
+  async redeemSignInCode(
+    @Body() dto: SignInCodeDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.signInCodes.redeem(
+      dto.code,
+      clientIp(req),
+      readClient(req.headers['user-agent'], req.headers[CLIENT_HEADER]),
+    );
+    return this.deliverTokens(req, res, result);
   }
 
   @Get('me')

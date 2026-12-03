@@ -36,6 +36,10 @@ const NO_UNDO: Record<string, string> = {
   'cart DELETE assignments/:id/mine': 'one’s own place, given up',
   'cart DELETE requests/:id': 'one’s own request, withdrawn',
   'territory-recut DELETE proposals/:id/remark': 'one’s own remark',
+  // Sign-in on another device (3 December 2026).
+  'auth DELETE sessions/:id':
+    'a sign-in ended from another device; signing in again is the way back',
+  'auth DELETE sign-in-codes/:id': 'a code called off; a new one is one tap',
   'aux-applications DELETE :id': 'one’s own application (undo stage 3)',
   'songs DELETE :id': 'a song deactivated, not erased',
   'public-talks DELETE :id': 'a talk retired, not erased',
