@@ -325,6 +325,19 @@ export class TasksController {
     return this.service.removeTask(tenantId, id);
   }
 
+  /**
+   * Who set the task and what changed since — read from the journal, which
+   * an elder who is not an administrator cannot open (3 December 2026). The
+   * journal carries no words of a task, so neither does this.
+   */
+  @Get(':id/history')
+  history(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.taskHistory(tenantId, id);
+  }
+
   /** «Отменить» after a delete: the same task comes back. */
   @Post(':id/restore')
   @HttpCode(200)
