@@ -212,7 +212,16 @@ export class JournalService {
       filters.restorable === true ||
       filters.restorable === '1' ||
       filters.restorable === 'true';
-    const deletions = await this.deletionStates(tenantId);
+    // Only what this page can show (review, 3 December 2026): no deletions
+    // for a page of views or edits, and only the sections asked for.
+    const deletions =
+      !filters.action || filters.action === 'DELETE'
+        ? await this.deletionStates(tenantId, types)
+        : {
+            restorable: new Set<string>(),
+            restoredAt: new Map(),
+            about: new Map(),
+          };
     const refusals = new Map<string, RestoreRefusal>();
     // The filter must not list what would say no: every candidate is asked
     // (they are few — about fifty deletions in 4½ months, most not kept).
@@ -343,7 +352,10 @@ export class JournalService {
    * still kept — and which were taken back since, and when. A few queries
    * for the whole journal: deletions are rare (about fifty in 4½ months).
    */
-  private async deletionStates(tenantId: string): Promise<{
+  private async deletionStates(
+    tenantId: string,
+    sections: string[] = [],
+  ): Promise<{
     restorable: Set<string>;
     restoredAt: Map<string, string>;
     /** What each restorable deletion is about. */
@@ -355,7 +367,10 @@ export class JournalService {
     const manager = this.auditRepo.manager;
     if (typeof manager?.query !== 'function')
       return { restorable, restoredAt, about };
-    const types = Object.keys(JOURNAL_RESTORABLE);
+    const types = Object.keys(JOURNAL_RESTORABLE).filter(
+      (t) => sections.length === 0 || sections.includes(t),
+    );
+    if (types.length === 0) return { restorable, restoredAt, about };
     const rows = (await manager.query(
       `WITH d AS (
          SELECT id, entity_type, entity_id, created_at FROM audit_logs
@@ -368,7 +383,7 @@ export class JournalService {
           WHERE l.congregation_id = $1 AND l.entity_type = ANY($2::text[])
             AND l.action IN ('CREATE', 'UPDATE', 'DELETE', 'RESTORE')
             AND (l.entity_type, l.entity_id) IN (SELECT entity_type, entity_id FROM d)
-          ORDER BY l.entity_type, l.entity_id, l.created_at DESC
+          ORDER BY l.entity_type, l.entity_id, l.created_at DESC, l.id DESC
        )
        SELECT d.id, d.entity_type AS type, d.entity_id AS "entityId",
               last.id AS "lastId", last.action AS "lastAction",

@@ -155,6 +155,84 @@ describe('journal: bringing back a deletion (real database)', () => {
     expect(row.deleted_at).not.toBeNull();
   });
 
+  it('asking writes nothing: a past visit refused on every load left a «DENY» line each time', async () => {
+    const [{ congregation_id: cong }] = await h.sql<{
+      congregation_id: string;
+    }>(`SELECT congregation_id FROM users LIMIT 1`);
+    const [{ id: visit }] = await h.sql<{ id: string }>(
+      `INSERT INTO special_events (congregation_id, title, date, type)
+       VALUES ($1, 'Визит', '2020-03-03', 'circuit_overseer_visit') RETURNING id`,
+      [cong],
+    );
+    const [{ id: item }] = await h.sql<{ id: string }>(
+      `INSERT INTO co_visit_items (congregation_id, special_event_id, kind, item_date, deleted_at)
+       VALUES ($1, $2, 'other', '2020-03-03', now()) RETURNING id`,
+      [cong, visit],
+    );
+    await h.sql(
+      `INSERT INTO audit_logs (congregation_id, entity_type, entity_id, action, changed_fields)
+       VALUES ($1, 'co_visit_item', $2, 'DELETE', '{}')`,
+      [cong, item],
+    );
+    const [log] = await deletionsOf(item);
+    const absenceId = await absence();
+    expect((await h.as('admin').delete(`/absences/${absenceId}`)).status).toBe(
+      204,
+    );
+    const count = async () =>
+      (
+        await h.sql<{ n: string }>(
+          `SELECT count(*)::text AS n FROM audit_logs WHERE congregation_id = $1`,
+          [cong],
+        )
+      )[0].n;
+    const before = await count();
+
+    expect(await plan(log)).toMatchObject({
+      supported: false,
+      reason: 'CO_VISIT_PAST_LOCKED',
+    });
+    const listed = await page('&restorable=1');
+    expect(listed.map((e) => e.id)).not.toContain(log);
+    expect((await page()).find((e) => e.id === log)).toMatchObject({
+      canRevert: false,
+      restoreRefusal: { reason: 'CO_VISIT_PAST_LOCKED' },
+    });
+    expect(await plan((await deletionsOf(absenceId))[0])).toMatchObject({
+      supported: true,
+    });
+
+    expect(await count()).toBe(before);
+    const [still] = await h.sql<{ deleted_at: Date | null }>(
+      `SELECT deleted_at FROM absences WHERE id = $1`,
+      [absenceId],
+    );
+    expect(still.deleted_at).not.toBeNull();
+  });
+
+  it('says no before the button when the guidelines put the same announcement back', async () => {
+    const [{ congregation_id: cong }] = await h.sql<{
+      congregation_id: string;
+    }>(`SELECT congregation_id FROM users LIMIT 1`);
+    const put = () =>
+      h.sql<{ id: string }>(
+        `INSERT INTO meeting_announcements (congregation_id, week_start_date, event_type, text, by_rule, source_key)
+         VALUES ($1, '2099-05-04', 'midweek', 'Объявление', true, 'probe.rule.midweek') RETURNING id`,
+        [cong],
+      );
+    const [{ id }] = await put();
+    expect(
+      (await h.as('admin').delete(`/announcements/${id}`)).status,
+    ).toBeLessThan(300);
+    const [log] = await deletionsOf(id);
+    expect(await plan(log)).toMatchObject({ supported: true });
+    await put();
+    expect(await plan(log)).toMatchObject({
+      supported: false,
+      reason: 'ANNOUNCEMENT_BACK_ALREADY',
+    });
+  });
+
   it('is for the administrator only', async () => {
     const id = await absence();
     expect((await h.as('admin').delete(`/absences/${id}`)).status).toBe(204);

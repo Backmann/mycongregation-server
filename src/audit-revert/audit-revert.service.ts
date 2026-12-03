@@ -4,6 +4,7 @@ import {
   HttpException,
   Injectable,
   NotFoundException,
+  Logger,
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -157,11 +158,22 @@ export class AuditRevertService implements OnModuleInit {
   ): Promise<Map<string, RestoreRefusal>> {
     const out = new Map<string, RestoreRefusal>();
     for (const log of logs) {
-      const said = await this.dryRestore(tenantId, log, user);
-      if (said.reason !== null) out.set(log.id, said as RestoreRefusal);
+      try {
+        const said = await this.dryRestore(tenantId, log, user);
+        if (said.reason !== null) out.set(log.id, said as RestoreRefusal);
+      } catch (e) {
+        // One odd old row must not take the whole journal down: that entry
+        // simply offers nothing (review, 3 December 2026).
+        this.logger.warn(
+          `restore check failed for journal entry ${log.id}: ${String(e)}`,
+        );
+        out.set(log.id, { reason: 'refused' });
+      }
     }
     return out;
   }
+
+  private readonly logger = new Logger(AuditRevertService.name);
 
   /**
    * What each kind of record allows back, and how it is applied.
@@ -521,6 +533,12 @@ export class AuditRevertService implements OnModuleInit {
   /**
    * «Вернуть» on a deletion (3 December 2026, undo R-03): each kind through
    * its own restore — the strip's — with its rights and rules.
+   *
+   * Two of them (tasks, service groups) check no rights of their own: their
+   * controllers carry the role guard. Here assertMayAsk (administrator
+   * only) stands in for it — loosen that, and give those two their check.
+   * Each must call stopIfDryRun before its first write: the journal list
+   * dry-runs them on every load (restore-dry-run.spec.ts).
    */
   private restorers(): Record<
     string,
@@ -572,7 +590,7 @@ export class AuditRevertService implements OnModuleInit {
       `SELECT id FROM audit_logs
         WHERE congregation_id = $1 AND entity_type = $2 AND entity_id = $3
           AND action IN ('CREATE', 'UPDATE', 'DELETE', 'RESTORE')
-        ORDER BY created_at DESC LIMIT 1`,
+        ORDER BY created_at DESC, id DESC LIMIT 1`,
       [tenantId, log.entityType, log.entityId],
     );
     if (latest?.id !== log.id) return no('notLatest');
