@@ -800,6 +800,41 @@ async function main() {
     });
   }
 
+  // 6b. Elders' tasks (3 December 2026): the list beside the chosen task on
+  // a wide screen needs something in each group — late, this week, later —
+  // and one done. The screens' clock is the Tuesday of the CURRENT week.
+  for (const [title, area, due, extra] of [
+    ['Отчёт о счетах в собрание', 'accounts', -3, {}],
+    [
+      'Проверить огнетушители',
+      'other',
+      4,
+      {
+        assigneeKind: 'people',
+        assigneePublisherIds: [byName('Борис')],
+        details: 'В зале и в библиотеке, отметка в журнале проверки.',
+      },
+    ],
+    [
+      'Посещение группы 3',
+      'ministry',
+      40,
+      { assigneeKind: 'service_committee' },
+    ],
+  ]) {
+    await post('/tasks', {
+      title,
+      area,
+      dueDate: iso(addDays(CURRENT, 1 + due)),
+      ...extra,
+    });
+  }
+  const finished = await post('/tasks', {
+    title: 'Обновить список ключей от зала',
+    area: 'organisation',
+  });
+  await patch(`/tasks/${finished.id}`, { status: 'done' });
+
   // 7. Two kinds of failure in the journal, so its screen is not empty.
   for (const message of [
     "TypeError: Cannot read properties of undefined (reading 'title')",

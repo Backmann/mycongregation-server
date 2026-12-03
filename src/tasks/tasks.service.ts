@@ -680,6 +680,51 @@ export class TasksService {
     }
   }
 
+  /**
+   * The task's own lines of the journal, newest first: what was done, when,
+   * by whom — a name for a person, nothing for the app itself — and which
+   * fields changed (never their words; the journal has none). Twelve at most:
+   * this is a line under the task, not the journal.
+   */
+  async taskHistory(
+    congregationId: string,
+    id: string,
+  ): Promise<TaskHistoryEntry[]> {
+    const task = await this.tasks.findOne({
+      where: { id, congregationId },
+      select: { id: true },
+    });
+    if (!task) throw new NotFoundException('Task not found');
+    const rows: {
+      action: string;
+      at: Date;
+      source: string;
+      fields: string[] | null;
+      name: string | null;
+      login: string | null;
+    }[] = await this.tasks.manager.query(
+      `SELECT a.action, a.created_at AS at, a.source,
+              a.changed_fields AS fields,
+              p.display_name AS name, u.login_name AS login
+         FROM audit_logs a
+         LEFT JOIN users u ON u.id = a.actor_user_id
+         LEFT JOIN publishers p ON p.user_id = u.id AND p.deleted_at IS NULL
+        WHERE a.congregation_id = $1
+          AND a.entity_type = 'elder_task'
+          AND a.entity_id = $2
+        ORDER BY a.created_at DESC
+        LIMIT 12`,
+      [congregationId, id],
+    );
+    return rows.map((r) => ({
+      action: r.action,
+      at: new Date(r.at).toISOString(),
+      by: r.source === 'system' ? null : (r.name ?? r.login ?? null),
+      byApp: r.source === 'system',
+      fields: r.action === 'UPDATE' ? (r.fields ?? []) : [],
+    }));
+  }
+
   // ---- The agenda -------------------------------------------------------
 
   /**
@@ -754,6 +799,16 @@ export class TasksService {
 }
 
 /** What the journal may know about a task — see `TasksService.note`. */
+export interface TaskHistoryEntry {
+  action: string;
+  at: string;
+  /** The person, by the name on his card; null for the app itself. */
+  by: string | null;
+  byApp: boolean;
+  /** For a change: which of the journalled fields moved. */
+  fields: string[];
+}
+
 interface TaskJournalShape {
   kind: string | null;
   area: string;
