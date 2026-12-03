@@ -293,6 +293,19 @@ describe('sign-in on another device by code (real database)', () => {
       expect((await check(made.body.code)).body.code).toBe('SIGN_IN_CODE_OLD');
     });
 
+    it('a code an administrator made for somebody outlives the administrator signing out', async () => {
+      const [{ id }] = await h.sql<{ id: string }>(
+        `SELECT id FROM users WHERE login_name = 'kod.sestra'`,
+      );
+      const desk = await device('dbtest-admin');
+      const made = await api()
+        .post(`/api/users/${id}/sign-in-code`)
+        .set('Authorization', `Bearer ${desk.access}`);
+      expect(made.status).toBe(201);
+      await api().post('/api/auth/logout').send({ refreshToken: desk.refresh });
+      expect((await check(made.body.code)).status).toBe(200);
+    });
+
     it('a new password ends every code the person had', async () => {
       const [{ id }] = await h.sql<{ id: string }>(
         `SELECT id FROM users WHERE login_name = 'kod.reset'`,

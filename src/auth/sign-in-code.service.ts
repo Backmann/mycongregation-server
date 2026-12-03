@@ -173,10 +173,14 @@ export class SignInCodeService {
         refusal('OWNER_PROTECTED', 'The owner account is protected'),
       );
     }
+    // A code made for somebody else is not tied to the administrator's own
+    // sign-in: he may make it at the hall's computer and sign out at once,
+    // and the person must still get in. It still ends with the person's own
+    // sign-ins (a new password ends them all), and the journal keeps it.
     const made = await this.issue(
       account,
       admin.id,
-      from,
+      account.id === admin.id ? from : null,
       SIGN_IN_CODE_BY_ADMIN_MS,
     );
     await this.auditLog?.logFact({
@@ -364,7 +368,7 @@ export class SignInCodeService {
   private async issue(
     account: User,
     issuedById: string | null,
-    issuedSessionId: string,
+    issuedSessionId: string | null,
     lifetimeMs: number,
   ): Promise<{ id: string; code: string; expiresAt: string }> {
     // One living code per person: a new one ends the one before it, and
