@@ -682,8 +682,10 @@ export class TasksService {
 
   /**
    * The task's own lines of the journal, newest first: what was done, when,
-   * by whom — a name for a person, nothing for the app itself — and which
-   * fields changed (never their words; the journal has none). Twelve at most:
+   * by whom — the name on the person's card in this congregation, nothing
+   * for the app itself or for an account with no card (never the login name,
+   * which may be an address) — and which fields changed (never their words;
+   * the journal has none). The last eleven changes and always the setting:
    * this is a line under the task, not the journal.
    */
   async taskHistory(
@@ -695,31 +697,37 @@ export class TasksService {
       select: { id: true },
     });
     if (!task) throw new NotFoundException('Task not found');
-    const rows: {
+    type Row = {
       action: string;
       at: Date;
       source: string;
       fields: string[] | null;
       name: string | null;
-      login: string | null;
-    }[] = await this.tasks.manager.query(
-      `SELECT a.action, a.created_at AS at, a.source,
-              a.changed_fields AS fields,
-              p.display_name AS name, u.login_name AS login
-         FROM audit_logs a
-         LEFT JOIN users u ON u.id = a.actor_user_id
-         LEFT JOIN publishers p ON p.user_id = u.id AND p.deleted_at IS NULL
-        WHERE a.congregation_id = $1
-          AND a.entity_type = 'elder_task'
-          AND a.entity_id = $2
-        ORDER BY a.created_at DESC
-        LIMIT 12`,
-      [congregationId, id],
-    );
+    };
+    const ask = (where: string, limit: number): Promise<Row[]> =>
+      this.tasks.manager.query(
+        `SELECT a.action, a.created_at AS at, a.source,
+                a.changed_fields AS fields, p.display_name AS name
+           FROM audit_logs a
+           LEFT JOIN publishers p
+             ON p.user_id = a.actor_user_id
+            AND p.congregation_id = a.congregation_id
+            AND p.deleted_at IS NULL
+          WHERE a.congregation_id = $1
+            AND a.entity_type = 'elder_task'
+            AND a.entity_id = $2
+            AND ${where}
+          ORDER BY a.created_at DESC, a.id DESC
+          LIMIT ${limit}`,
+        [congregationId, id],
+      );
+    const changes = await ask(`a.action = 'UPDATE'`, 11);
+    const setting = await ask(`a.action = 'CREATE'`, 1);
+    const rows = [...changes, ...setting];
     return rows.map((r) => ({
       action: r.action,
       at: new Date(r.at).toISOString(),
-      by: r.source === 'system' ? null : (r.name ?? r.login ?? null),
+      by: r.source === 'system' ? null : (r.name ?? null),
       byApp: r.source === 'system',
       fields: r.action === 'UPDATE' ? (r.fields ?? []) : [],
     }));

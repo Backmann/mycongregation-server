@@ -61,4 +61,22 @@ describe('a task’s own history (real database)', () => {
       ).status,
     ).toBe(404);
   });
+
+  it('the setting stays after many changes; no login name for an account with no card', async () => {
+    await h.addUser({ login: 'hist.nocard', role: 'elder' });
+    for (let i = 0; i < 13; i++) {
+      await h
+        .as('hist.elder')
+        .patch(`/tasks/${taskId}`, { dueTime: `1${i % 10}:00` });
+    }
+    const moved = await h
+      .as('hist.nocard')
+      .patch(`/tasks/${taskId}`, { dueTime: '09:30' });
+    expect(moved.status).toBe(200);
+    const res = await h.as('hist.elder').get(`/tasks/${taskId}/history`);
+    expect(res.body).toHaveLength(12);
+    expect(res.body[res.body.length - 1].action).toBe('CREATE');
+    expect(res.body[0]).toMatchObject({ action: 'UPDATE', by: null });
+    expect(JSON.stringify(res.body)).not.toContain('hist.nocard');
+  });
 });
