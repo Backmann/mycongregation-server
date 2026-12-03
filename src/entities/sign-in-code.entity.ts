@@ -57,6 +57,14 @@ export class SignInCode {
   @Column({ type: 'uuid', nullable: true })
   issuedById!: string | null;
 
+  /**
+   * The sign-in (its chain, `refresh_sessions.family_id`) the code was made
+   * from. When that sign-in is ended — «выйти там», a stolen token — the
+   * codes it made end with it, unspent.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  issuedSessionId!: string | null;
+
   @Column({ type: 'timestamptz' })
   expiresAt!: Date;
 

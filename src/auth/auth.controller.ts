@@ -276,11 +276,14 @@ export class AuthController {
 
   /**
    * Would this code let one in — asked before it is spent, so the page a
-   * camera opens can ask «где войти?» first. Public by necessity, and five
-   * wrong codes from one address stop it for ten minutes (the service).
+   * camera opens can ask «где войти?» first. Public by necessity. Codes
+   * that never existed are counted by the service (twenty per address per
+   * ten minutes); this limit is only against floods. Named `long`: the
+   * limiters here are `short` and `long`, and a `default` key is read by
+   * nobody (src/common/throttle-names.spec.ts).
    */
   @Public()
-  @Throttle({ default: { limit: 20, ttl: 600000 } })
+  @Throttle({ long: { limit: 60, ttl: 600_000 } })
   @HttpCode(HttpStatus.OK)
   @Post('code/check')
   checkSignInCode(@Body() dto: SignInCodeDto, @Req() req: Request) {
@@ -289,7 +292,7 @@ export class AuthController {
 
   /** The code spent here: this device is signed in. */
   @Public()
-  @Throttle({ default: { limit: 20, ttl: 600000 } })
+  @Throttle({ long: { limit: 60, ttl: 600_000 } })
   @HttpCode(HttpStatus.OK)
   @Post('code/redeem')
   async redeemSignInCode(

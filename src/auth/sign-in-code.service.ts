@@ -9,9 +9,10 @@ import {
   Logger,
   NotFoundException,
   Optional,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
+import { DataSource, IsNull, MoreThan } from 'typeorm';
 import { RefreshSession } from '../entities/refresh-session.entity';
 import { SignInCode } from '../entities/sign-in-code.entity';
 import { User } from '../entities/user.entity';
@@ -34,7 +35,13 @@ export const SIGN_IN_CODE_MS = 10 * 60 * 1000;
 /** One an administrator hands over lives thirty: he may be explaining it. */
 export const SIGN_IN_CODE_BY_ADMIN_MS = 30 * 60 * 1000;
 /** Wrong codes from one address before it must wait. */
-const FAILURES_ALLOWED = 5;
+/**
+ * Twenty codes that never existed, per address, per ten minutes. Not five:
+ * a hall's Wi-Fi is one address for everybody in it, and five people
+ * mistyping once each must not lock the sixth out. Guessing stays hopeless —
+ * 31^8 ≈ 8.5·10^11 codes, so twenty tries find one with odds of 2·10^-11.
+ */
+const FAILURES_ALLOWED = 20;
 const FAILURE_WINDOW_MS = 10 * 60 * 1000;
 
 /**
@@ -143,8 +150,9 @@ export class SignInCodeService {
   async create(
     user: AuthenticatedUser,
   ): Promise<{ id: string; code: string; expiresAt: string }> {
+    const from = await this.liveSignIn(user);
     const account = await this.account(user.id, user.congregationId);
-    return this.issue(account, null, SIGN_IN_CODE_MS);
+    return this.issue(account, null, from, SIGN_IN_CODE_MS);
   }
 
   /**
@@ -156,6 +164,7 @@ export class SignInCodeService {
     admin: AuthenticatedUser,
     userId: string,
   ): Promise<{ id: string; code: string; expiresAt: string }> {
+    const from = await this.liveSignIn(admin);
     const account = await this.account(userId, admin.congregationId);
     // The same bar as a new password: a code is a way into the account, and
     // the owner's is not another administrator's to open.
@@ -164,7 +173,12 @@ export class SignInCodeService {
         refusal('OWNER_PROTECTED', 'The owner account is protected'),
       );
     }
-    const made = await this.issue(account, admin.id, SIGN_IN_CODE_BY_ADMIN_MS);
+    const made = await this.issue(
+      account,
+      admin.id,
+      from,
+      SIGN_IN_CODE_BY_ADMIN_MS,
+    );
     await this.auditLog?.logFact({
       tenantId: admin.congregationId,
       entityType: 'user',
@@ -224,15 +238,15 @@ export class SignInCodeService {
    * phone's camera opens asks this first, and only then «где войти?».
    */
   async check(code: string, ip: string): Promise<{ expiresAt: string }> {
-    this.mustNotBeGuessing(ip);
-    const row = await this.living(code, ip);
+    const ticket = this.mustNotBeGuessing(ip);
+    const row = await this.living(code, ip, ticket);
     return { expiresAt: row.expiresAt.toISOString() };
   }
 
   /** Spends the code here, and signs this device in. */
   async redeem(code: string, ip: string, client?: ClientInfo) {
-    this.mustNotBeGuessing(ip);
-    const row = await this.living(code, ip);
+    const ticket = this.mustNotBeGuessing(ip);
+    const row = await this.living(code, ip, ticket);
     const user = await this.dataSource.getRepository(User).findOne({
       where: { id: row.userId, congregationId: row.congregationId },
     });
@@ -286,6 +300,7 @@ export class SignInCodeService {
    * now the list only showed where one was in (3 December 2026).
    */
   async signOutPlace(user: AuthenticatedUser, familyId: string) {
+    await this.liveSignIn(user);
     const ended = await endSessions(
       this.dataSource.getRepository(RefreshSession),
       {
@@ -298,6 +313,31 @@ export class SignInCodeService {
   }
 
   // ------------------------------------------------------------ inside ---
+
+  /**
+   * The sign-in this request comes from must still be alive. An access token
+   * outlives the ending of its sign-in by up to fifteen minutes; without this
+   * a phone thrown out by «выйти там» or a new password could, in those
+   * minutes, make itself a code and come back in for a month — or end its
+   * owner's other sign-ins (review of 3 December 2026).
+   */
+  private async liveSignIn(user: AuthenticatedUser): Promise<string> {
+    const familyId = user.sessionFamilyId;
+    const alive = familyId
+      ? await this.dataSource.getRepository(RefreshSession).exists({
+          where: {
+            userId: user.id,
+            familyId,
+            revokedAt: IsNull(),
+            expiresAt: MoreThan(new Date()),
+          },
+        })
+      : false;
+    if (!alive) {
+      throw new UnauthorizedException('This sign-in has ended');
+    }
+    return familyId!;
+  }
 
   private async account(userId: string, congregationId: string) {
     const account = await this.dataSource.getRepository(User).findOne({
@@ -324,6 +364,7 @@ export class SignInCodeService {
   private async issue(
     account: User,
     issuedById: string | null,
+    issuedSessionId: string,
     lifetimeMs: number,
   ): Promise<{ id: string; code: string; expiresAt: string }> {
     // One living code per person: a new one ends the one before it, and
@@ -351,6 +392,7 @@ export class SignInCodeService {
         userId: account.id,
         codeHash: hashInviteCode(code),
         issuedById,
+        issuedSessionId,
         expiresAt: new Date(Date.now() + lifetimeMs),
         usedAt: null,
         usedPlatform: null,
@@ -372,7 +414,11 @@ export class SignInCodeService {
    * that is used, called off or too old does not — that is a person who
    * typed yesterday's code, and he is told to make a new one instead.
    */
-  private async living(code: string, ip: string): Promise<SignInCode> {
+  private async living(
+    code: string,
+    ip: string,
+    ticket: number,
+  ): Promise<SignInCode> {
     const clean = normalizeSignInCode(code);
     const row =
       clean.length === 8
@@ -381,6 +427,8 @@ export class SignInCodeService {
           })
         : null;
     if (!row) throw this.wrong(ip);
+    // Not a guess after all: the place it took is given back.
+    this.release(ip, ticket);
     if (
       row.usedAt ||
       row.cancelledAt ||
@@ -401,24 +449,42 @@ export class SignInCodeService {
   }
 
   /** Five wrong codes from one address, then ten minutes' wait. */
-  private mustNotBeGuessing(ip: string): void {
+  /**
+   * Every try takes a place BEFORE the database is asked, and a code that
+   * exists gives it back. Counting only afterwards let a burst of tries sent
+   * at once all pass the check together (review of 3 December 2026).
+   * Returns the place taken.
+   */
+  private mustNotBeGuessing(ip: string): number {
     const now = Date.now();
     const recent = (this.failures.get(ip) ?? []).filter(
       (t) => now - t < FAILURE_WINDOW_MS,
     );
-    this.failures.set(ip, recent);
     if (recent.length >= FAILURES_ALLOWED) {
+      this.failures.set(ip, recent);
       throw new HttpException(
         refusal('SIGN_IN_CODE_WAIT', 'Too many wrong codes; wait ten minutes.'),
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
+    // Unique within the list, so giving it back removes this one alone.
+    let ticket = now;
+    while (recent.includes(ticket)) ticket += 0.001;
+    recent.push(ticket);
+    this.failures.set(ip, recent);
+    return ticket;
   }
 
+  private release(ip: string, ticket: number): void {
+    const list = this.failures.get(ip);
+    if (!list) return;
+    const at = list.indexOf(ticket);
+    if (at >= 0) list.splice(at, 1);
+    if (list.length === 0) this.failures.delete(ip);
+  }
+
+  /** A code that never existed: its place stays taken. */
   private wrong(ip: string): BadRequestException {
-    const list = this.failures.get(ip) ?? [];
-    list.push(Date.now());
-    this.failures.set(ip, list);
     // Addresses that stopped guessing long ago are forgotten.
     if (this.failures.size > 5000) {
       const now = Date.now();
@@ -452,7 +518,8 @@ export class SignInCodeService {
       usedAt: row.usedAt ? row.usedAt.toISOString() : null,
       usedPlatform: row.usedPlatform,
       usedKind: row.usedKind,
-      // Only while that sign-in can still be ended is it worth offering.
+      // The sign-in the code made, for «Выйти там»; ending one already
+      // ended answers 404, which the screen reads as done.
       sessionId: row.usedSessionId,
     };
   }

@@ -648,21 +648,9 @@ export class AuthService {
   }
 
   /**
-   * The end of every door that lets a person in: the entry is stamped, and the
-   * answer says whether it was the first one ever.
-   *
-   * `firstSignIn` is what lets the app greet a newcomer once — with their
-   * sign-in name and the two things worth doing on day one — instead of
-   * meeting them with a row of dialogs. It is read BEFORE the stamp, from the
-   * row the door already holds.
-   */
-  /**
-   * Lets a person in whose sign-in code was just spent (SignInCodeService):
-   * the same new sign-in, stamped the same way, as a password would give.
-   */
-  /**
-   * A sign-in by a code from another device: the same door as every other,
-   * and the chain it began, so the device that showed the code can end it.
+   * A sign-in by a code from another device (SignInCodeService): the same
+   * door as every other, stamped the same way, and the chain it began, so
+   * the device that showed the code can end it.
    */
   async signInByCode(user: User, client?: ClientInfo) {
     const tokens = await this.letIn(user, client);
@@ -672,6 +660,15 @@ export class AuthService {
     return { tokens, sessionId: payload?.fid ?? null };
   }
 
+  /**
+   * The end of every door that lets a person in: the entry is stamped, and the
+   * answer says whether it was the first one ever.
+   *
+   * `firstSignIn` is what lets the app greet a newcomer once — with their
+   * sign-in name and the two things worth doing on day one — instead of
+   * meeting them with a row of dialogs. It is read BEFORE the stamp, from the
+   * row the door already holds.
+   */
   private async letIn(user: User, client?: ClientInfo) {
     // «Never been in» is BOTH stamps empty. On a copy of the live data
     // (7 October 2026) one account had no entry stamped and had been using

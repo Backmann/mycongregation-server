@@ -1,5 +1,6 @@
 import request from 'supertest';
-import { Harness, startHarness } from './harness';
+import { Harness, PASSWORD, startHarness } from './harness';
+import { UsersService } from '../../src/users/users.service';
 
 /**
  * «Войти на другом устройстве» (3 December 2026), on the real database: a
@@ -220,7 +221,114 @@ describe('sign-in on another device by code (real database)', () => {
     expect(renewed.status).toBe(401);
   });
 
-  it('five wrong codes from one address, then a wait — even for a right one', async () => {
+  describe('an ended sign-in takes its codes with it (review, 3 December 2026)', () => {
+    const api = () => request(h.app.getHttpServer());
+    /** A device signed in with the password: its own tokens and chain. */
+    const device = async (login: string) => {
+      const res = await api()
+        .post('/api/auth/login')
+        .send({ login, password: PASSWORD });
+      expect(res.status).toBe(200);
+      const access = res.body.accessToken as string;
+      const places = (
+        await api()
+          .get('/api/auth/sessions')
+          .set('Authorization', `Bearer ${access}`)
+      ).body as { id: string; current: boolean }[];
+      return {
+        access,
+        refresh: res.body.refreshToken as string,
+        family: places.find((p) => p.current)!.id,
+        makeCode: () =>
+          api()
+            .post('/api/auth/sign-in-codes')
+            .set('Authorization', `Bearer ${access}`),
+      };
+    };
+
+    beforeAll(async () => {
+      await h.addUser({ login: 'kod.sestra', role: 'publisher' });
+      await h.addUser({ login: 'kod.reset', role: 'publisher' });
+    });
+
+    it('a phone thrown out cannot make itself a code, nor end the others', async () => {
+      const phone = await device('kod.sestra');
+      const laptop = await device('kod.sestra');
+      expect(
+        (
+          await api()
+            .delete(`/api/auth/sessions/${phone.family}`)
+            .set('Authorization', `Bearer ${laptop.access}`)
+        ).status,
+      ).toBe(200);
+      // Its access token has minutes left, and they buy nothing.
+      expect((await phone.makeCode()).status).toBe(401);
+      expect(
+        (
+          await api()
+            .delete(`/api/auth/sessions/${laptop.family}`)
+            .set('Authorization', `Bearer ${phone.access}`)
+        ).status,
+      ).toBe(401);
+    });
+
+    it('a code made on a device ends when that device is signed out there', async () => {
+      const phone = await device('kod.sestra');
+      const laptop = await device('kod.sestra');
+      const made = await phone.makeCode();
+      expect(made.status).toBe(201);
+      await api()
+        .delete(`/api/auth/sessions/${phone.family}`)
+        .set('Authorization', `Bearer ${laptop.access}`);
+      const late = await check(made.body.code);
+      expect([late.status, late.body.code]).toEqual([400, 'SIGN_IN_CODE_OLD']);
+    });
+
+    it('signing out on a device ends the codes it made', async () => {
+      const phone = await device('kod.sestra');
+      const made = await phone.makeCode();
+      await api()
+        .post('/api/auth/logout')
+        .send({ refreshToken: phone.refresh });
+      expect((await check(made.body.code)).body.code).toBe('SIGN_IN_CODE_OLD');
+    });
+
+    it('a new password ends every code the person had', async () => {
+      const [{ id }] = await h.sql<{ id: string }>(
+        `SELECT id FROM users WHERE login_name = 'kod.reset'`,
+      );
+      const phone = await device('kod.reset');
+      const made = await phone.makeCode();
+      expect(made.status).toBe(201);
+      expect(
+        (
+          await h
+            .as('admin')
+            .post(`/users/${id}/reset-password`)
+            .send({ password: 'Another-Pass-77q!' })
+        ).status,
+      ).toBeLessThan(300);
+      expect((await check(made.body.code)).body.code).toBe('SIGN_IN_CODE_OLD');
+    });
+
+    it('codes older than a day are forgotten at night', async () => {
+      const phone = await device('kod.sestra');
+      const made = await phone.makeCode();
+      await h.sql(
+        `UPDATE sign_in_codes SET created_at = now() - interval '2 days' WHERE id = $1`,
+        [made.body.id],
+      );
+      const users = h.app.get(UsersService);
+      await users.forgetDeadSessions();
+      const [left] = await h.sql<{ n: string }>(
+        `SELECT count(*)::text AS n FROM sign_in_codes WHERE id = $1`,
+        [made.body.id],
+      );
+      expect(left.n).toBe('0');
+    });
+  });
+
+  it('twenty codes that never existed from one address, then a wait — even for a right one; a burst does not slip past', async () => {
     // Everything above — used, called-off and outlived codes — was typed from
     // this same address and did not count: those are people, not guessing.
     const { code } = await make();
@@ -229,9 +337,24 @@ describe('sign-in on another device by code (real database)', () => {
       400,
       'SIGN_IN_CODE_INVALID',
     ]);
-    for (let i = 0; i < 4; i++) {
-      expect((await check('ZZZZ-ZZZZ')).status).toBe(400);
+    // Sent all at once: the place is taken before the database is asked,
+    // so exactly the nineteen left are refused as wrong and the rest wait.
+    // One listening server for the burst: supertest otherwise opens and
+    // closes one per request, and parallel ones reset each other.
+    const srv = h.app.getHttpServer() as import('http').Server;
+    if (!srv.listening) {
+      await new Promise<void>((done) => srv.listen(0, '127.0.0.1', done));
     }
+    const burst: request.Response[] = [];
+    for (let round = 0; round < 5; round++) {
+      burst.push(
+        ...(await Promise.all(
+          Array.from({ length: 5 }, () => check('ZZZZ-ZZZZ')),
+        )),
+      );
+    }
+    expect(burst.filter((r) => r.status === 400)).toHaveLength(19);
+    expect(burst.filter((r) => r.status === 429)).toHaveLength(6);
     const blocked = await check(code);
     expect([blocked.status, blocked.body.code]).toEqual([
       429,

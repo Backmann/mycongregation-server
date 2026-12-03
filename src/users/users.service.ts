@@ -292,6 +292,14 @@ export const FORGET_DEAD_SESSIONS_SQL = `
     )
 `;
 
+/**
+ * Codes for another device older than a day: spent, called off or run out
+ * long ago, they only keep where and when somebody signed in.
+ */
+export const FORGET_OLD_SIGN_IN_CODES_SQL = `
+  DELETE FROM sign_in_codes WHERE created_at < now() - interval '1 day'
+`;
+
 export type FailedLoginReason =
   | 'wrong_password'
   | 'no_password'
@@ -1362,6 +1370,14 @@ export class UsersService {
     );
     // node-postgres answers a DELETE with [rows, count].
     const count = Array.isArray(result) ? result[1] : 0;
+    // The codes for another device go the same night (3 December 2026).
+    // Specs that build this service by hand give a repository without a
+    // manager; a real one always has it.
+    const manager = (this.sessionsRepo as Partial<Repository<RefreshSession>>)
+      .manager;
+    if (typeof manager?.query === 'function') {
+      await manager.query(FORGET_OLD_SIGN_IN_CODES_SQL);
+    }
     return typeof count === 'number' ? count : 0;
   }
 

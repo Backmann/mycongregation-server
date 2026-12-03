@@ -902,9 +902,11 @@ column sign_in_codes.created_at
 column sign_in_codes.expires_at
 column sign_in_codes.id
 column sign_in_codes.issued_by_id
+column sign_in_codes.issued_session_id
 column sign_in_codes.used_at
 column sign_in_codes.used_kind
 column sign_in_codes.used_platform
+column sign_in_codes.used_session_id
 column sign_in_codes.user_id
 column songs.created_at
 column songs.duration_sec

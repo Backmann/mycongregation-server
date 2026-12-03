@@ -15,6 +15,7 @@ export class SignInCodes1955000000000 implements MigrationInterface {
         "user_id" uuid NOT NULL,
         "code_hash" character varying(64) NOT NULL,
         "issued_by_id" uuid,
+        "issued_session_id" uuid,
         "expires_at" TIMESTAMP WITH TIME ZONE NOT NULL,
         "used_at" TIMESTAMP WITH TIME ZONE,
         "used_platform" character varying(20),
