@@ -3,7 +3,9 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -52,5 +54,16 @@ export class CircuitOverseerController {
   @Delete(':id')
   remove(@TenantId() tenantId: string, @Param('id') id: string) {
     return this.service.remove(tenantId, id);
+  }
+
+  /** «Отменить» after a delete: the same overseer comes back. */
+  @Roles(UserRole.ADMIN)
+  @Post(':id/restore')
+  @HttpCode(200)
+  restore(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.restore(tenantId, id);
   }
 }

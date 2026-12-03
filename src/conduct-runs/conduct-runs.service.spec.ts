@@ -49,6 +49,18 @@ const KEEPER_PUB = 'pub-keeper';
 const ADVISER_USER = 'user-adviser'; // the brother who gives counsel
 const LMO_USER = 'user-lmo'; // the Life and Ministry overseer
 
+/** A query builder whose update touches `affected` rows. */
+function wipe(affected: number) {
+  const qb = {
+    update: () => qb,
+    set: () => qb,
+    where: () => qb,
+    andWhere: () => qb,
+    execute: async () => ({ affected }),
+  };
+  return qb;
+}
+
 function build(
   opts: {
     chair?: string | null;
@@ -66,6 +78,8 @@ function build(
     save: jest.fn(async (x: Record<string, unknown>) => ({ id: 'r1', ...x })),
     delete: jest.fn().mockResolvedValue({ affected: 3 }),
     find: jest.fn().mockResolvedValue([]),
+    // A wipe keeps the rows for «Отменить» (undo stage 2): an update.
+    createQueryBuilder: jest.fn(() => wipe(3)),
   };
   const assignments = {
     findOne: jest.fn().mockResolvedValue(chair ? { publisherId: chair } : null),
@@ -110,7 +124,10 @@ function build(
           opts.noDay ? null : addDaysISO(week, 2),
         ),
       } as never,
-      { delete: jest.fn(async () => ({ affected: 0 })) } as never,
+      {
+        delete: jest.fn(async () => ({ affected: 0 })),
+        createQueryBuilder: jest.fn(() => wipe(0)),
+      } as never,
       {
         todayFor: jest.fn(async () => '2026-10-21'),
         timezoneOf: jest.fn(async () => 'Europe/Berlin'),

@@ -24,6 +24,14 @@ const TABLES = [
   'pioneer_meetings',
   'external_congregations',
   'territory_assignments',
+  // Undo stage 2 (3 December 2026).
+  'meeting_announcements',
+  'halls',
+  'circuit_overseers',
+  'cart_locations',
+  'meeting_settings',
+  'conduct_runs',
+  'conduct_live',
 ];
 const SRC = join(__dirname, '..');
 const NOT_READERS = [/^migrations\//, /\.spec\.ts$/, /^anon-copy\/plan\.ts$/];
@@ -50,6 +58,8 @@ export function unguarded(source: string): string[] {
       TABLES.some((t) => new RegExp(`\\b${t}\\b`).test(s)) &&
       // The bare name alone is a label (an entity, a kind), not a statement.
       !TABLES.includes(s.slice(1, -1)) &&
+      // A module path (`../halls/halls.module`) is no statement either.
+      !/^.\.{1,2}\//.test(s) &&
       !/deleted_at/.test(s),
   );
 }

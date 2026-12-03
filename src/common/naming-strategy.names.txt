@@ -172,6 +172,7 @@ column cart_days.week_id
 column cart_locations.address
 column cart_locations.congregation_id
 column cart_locations.created_at
+column cart_locations.deleted_at
 column cart_locations.equipment_at
 column cart_locations.id
 column cart_locations.is_active
@@ -206,6 +207,7 @@ column cart_weeks.updated_at
 column cart_weeks.week_start_date
 column circuit_overseers.congregation_id
 column circuit_overseers.created_at
+column circuit_overseers.deleted_at
 column circuit_overseers.first_name
 column circuit_overseers.id
 column circuit_overseers.is_primary
@@ -296,6 +298,7 @@ column conduct_live.congregation_id
 column conduct_live.controller_device_id
 column conduct_live.controller_seen_at
 column conduct_live.controller_user_id
+column conduct_live.deleted_at
 column conduct_live.epoch
 column conduct_live.event_type
 column conduct_live.id
@@ -306,6 +309,7 @@ column conduct_live.updated_at
 column conduct_live.week_start_date
 column conduct_runs.congregation_id
 column conduct_runs.created_at
+column conduct_runs.deleted_at
 column conduct_runs.event_type
 column conduct_runs.id
 column conduct_runs.planned_sec
@@ -471,6 +475,7 @@ column field_service_template_slots.updated_at
 column halls.address
 column halls.congregation_id
 column halls.created_at
+column halls.deleted_at
 column halls.id
 column halls.is_default
 column halls.name
@@ -552,6 +557,7 @@ column meeting_announcements.carried_from
 column meeting_announcements.congregation_id
 column meeting_announcements.created_at
 column meeting_announcements.created_by_user_id
+column meeting_announcements.deleted_at
 column meeting_announcements.dismissed_at
 column meeting_announcements.event_type
 column meeting_announcements.id
@@ -590,6 +596,7 @@ column meeting_moves.week_start_date
 column meeting_settings.address
 column meeting_settings.congregation_id
 column meeting_settings.created_at
+column meeting_settings.deleted_at
 column meeting_settings.effective_from
 column meeting_settings.id
 column meeting_settings.microphone_slots
@@ -1305,7 +1312,9 @@ index co_visit_folders.UQ_co_visit_folders_event (special_event_id)
 index co_visit_items.IDX_54ea9bd79d17e7789c99681125 (congregation_id,special_event_id)
 index co_visit_items.IDX_795bc15d86218735ef32212972 (deleted_at)
 index conduct_live.IDX_9f404c0e155b3d62331251662e (updated_at)
+index conduct_live.UQ_conduct_live_week (congregation_id,week_start_date,event_type,room,practice)
 index conduct_runs.IDX_8162203eb8eebc93e84b37fa34 (saved_at)
+index conduct_runs.UQ_conduct_runs_week (congregation_id,week_start_date,event_type,room)
 index duties.IDX_753d816ccff44cf51c5efee0bd (congregation_id,publisher_id)
 index duties.IDX_f65d97d03cb73a30268ae9911c (congregation_id,week_start_date,event_type)
 index duty_places.IDX_0ef258daa43fc07c8651714f3b (congregation_id,meeting_kind)
@@ -1330,9 +1339,10 @@ index local_needs_uses.IDX_49f3e84b4a8c6da0186c6a2909 (topic_id,week_start_date)
 index local_needs_uses.IDX_c931049f5022e70fbddbe8aa97 (congregation_id)
 index map_home_marks.IDX_map_home_marks_congregation (congregation_id)
 index meeting_announcements.IDX_0804af7a0a9e78a137c7ad15dd (congregation_id,week_start_date,event_type)
-index meeting_announcements.IDX_6b487df39dc778144662933ce7 (congregation_id,source_key)
+index meeting_announcements.UQ_meeting_announcements_source (congregation_id,source_key)
 index meeting_attendance.IDX_8aa4cb5f56c29a12e4b5c54ae5 (congregation_id,date)
 index meeting_settings.IDX_3609d8586834f837352a0a6295 (congregation_id,effective_from)
+index meeting_settings.uq_meeting_settings_cong_effective (congregation_id,effective_from)
 index memorial_items.IDX_98fda57f638982477e81f850b5 (congregation_id,special_event_id)
 index memorial_items.IDX_ab9aaff490b2823c091d9db234 (deleted_at)
 index not_held_clearances.IDX_ec9ff2e2f30f94f148c6008283 (congregation_id,week_start_date)
@@ -1629,12 +1639,9 @@ unique cart_weeks.uq_cart_week_congregation_week (congregation_id,week_start_dat
 unique cleaning_assignments.uq_cleaning_slot (congregation_id,week_start_date,slot_type)
 unique co_visit_told.UQ_co_visit_told_person (special_event_id,publisher_id)
 unique conduct_averages.UQ_cb8c2452ba8af2118933b053297 (congregation_id,event_type,measure)
-unique conduct_live.UQ_f99823fcf3073f85e904b140f32 (congregation_id,week_start_date,event_type,room,practice)
-unique conduct_runs.UQ_da0d1eb4e1172d77c49172c1d6e (congregation_id,week_start_date,event_type,room)
 unique duties.uq_duty_slot (congregation_id,week_start_date,event_type,duty_type,slot_index)
 unique meeting_attendance.UQ_6896f302d06d24b1941d845fbd4 (congregation_id,date,event_type)
 unique meeting_moves.uq_meeting_move_week_kind (congregation_id,week_start_date,event_type)
-unique meeting_settings.uq_meeting_settings_cong_effective (congregation_id,effective_from)
 unique pioneer_school_days.uq_pioneer_school_day (school_id,date)
 unique pioneer_school_duties.uq_pioneer_school_duty (day_id,duty_type,slot_index)
 unique public_talks.UQ_b62da6669f824af65f8fc9e83cc (number)

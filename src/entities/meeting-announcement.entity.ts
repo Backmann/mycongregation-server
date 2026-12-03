@@ -1,6 +1,7 @@
 import {
   Column,
   CreateDateColumn,
+  DeleteDateColumn,
   Entity,
   Index,
   JoinColumn,
@@ -28,9 +29,9 @@ import { encryptedTransformer } from '../crypto/encrypted.transformer';
  */
 @Entity('meeting_announcements')
 @Index(['congregationId', 'weekStartDate', 'eventType'])
-@Index(['congregationId', 'sourceKey'], {
+@Index('UQ_meeting_announcements_source', ['congregationId', 'sourceKey'], {
   unique: true,
-  where: '"source_key" IS NOT NULL',
+  where: '"source_key" IS NOT NULL AND "deleted_at" IS NULL',
 })
 export class MeetingAnnouncement {
   @PrimaryGeneratedColumn('uuid')
@@ -115,4 +116,8 @@ export class MeetingAnnouncement {
 
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt!: Date;
+
+  /** Kept for «Отменить» (undo stage 2, 3 December 2026). */
+  @DeleteDateColumn({ type: 'timestamptz' })
+  deletedAt!: Date | null;
 }

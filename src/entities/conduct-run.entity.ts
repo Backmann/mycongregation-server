@@ -1,12 +1,12 @@
 import {
   Column,
+  DeleteDateColumn,
   CreateDateColumn,
   Entity,
   Index,
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
-  Unique,
 } from 'typeorm';
 import { Congregation } from './congregation.entity';
 
@@ -49,7 +49,15 @@ export interface ConductRunSegment {
 }
 
 @Entity('conduct_runs')
-@Unique(['congregationId', 'weekStartDate', 'eventType', 'room'])
+// One per week among the living (undo stage 2: a wiped one is kept a day).
+@Index(
+  'UQ_conduct_runs_week',
+  ['congregationId', 'weekStartDate', 'eventType', 'room'],
+  {
+    unique: true,
+    where: '"deleted_at" IS NULL',
+  },
+)
 @Index(['savedAt'])
 export class ConductRun {
   @PrimaryGeneratedColumn('uuid')
@@ -102,4 +110,8 @@ export class ConductRun {
 
   @CreateDateColumn({ type: 'timestamptz', name: 'created_at' })
   createdAt!: Date;
+
+  /** Kept for «Отменить» after a wipe (undo stage 2); erased after a day. */
+  @DeleteDateColumn({ type: 'timestamptz', name: 'deleted_at' })
+  deletedAt!: Date | null;
 }

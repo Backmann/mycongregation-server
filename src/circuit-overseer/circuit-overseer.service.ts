@@ -1,3 +1,5 @@
+import { AuditLog } from '../entities/audit-log.entity';
+import { unDelete } from '../common/un-delete';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -131,8 +133,13 @@ export class CircuitOverseerService {
       entityId: existing.id,
       action: 'DELETE',
       detail: { firstName: existing.firstName, lastName: existing.lastName },
+      // What «Отменить» gives back besides the row.
+      kept: { wasPrimary },
     });
-    await this.repo.remove(existing);
+    // Kept, not erased (undo stage 2); no longer the primary one, so the
+    // next can be (uq_circuit_overseer_primary).
+    await this.repo.update({ id: existing.id }, { isPrimary: false });
+    await this.repo.softDelete({ id: existing.id, congregationId: tenantId });
     if (wasPrimary) {
       const next = await this.repo.findOne({
         where: { congregationId: tenantId },
@@ -143,5 +150,49 @@ export class CircuitOverseerService {
         await this.repo.save(next);
       }
     }
+  }
+
+  /**
+   * «Отменить» after a delete: the same overseer, primary again if he was —
+   * the one made primary in his place goes back to being one of the list.
+   */
+  async restore(tenantId: string, id: string): Promise<CircuitOverseer> {
+    const row = await this.repo.findOne({
+      where: { id, congregationId: tenantId },
+      withDeleted: true,
+    });
+    if (!row) throw new NotFoundException('Circuit overseer not found');
+    if (row.deletedAt && (await unDelete(this.repo, id, tenantId))) {
+      const last = await this.repo.manager.findOne(AuditLog, {
+        where: {
+          congregationId: tenantId,
+          entityType: 'circuit_overseer',
+          entityId: id,
+          action: 'DELETE',
+        },
+        order: { createdAt: 'DESC' },
+      });
+      const was = last?.beforeJson
+        ? (JSON.parse(last.beforeJson) as { wasPrimary?: boolean })
+        : {};
+      if (was.wasPrimary) {
+        await this.repo.manager.transaction(async (m) => {
+          await m.update(
+            CircuitOverseer,
+            { congregationId: tenantId, isPrimary: true },
+            { isPrimary: false },
+          );
+          await m.update(CircuitOverseer, { id }, { isPrimary: true });
+        });
+      }
+      await this.auditLog.logEvent({
+        tenantId,
+        entityType: 'circuit_overseer',
+        entityId: id,
+        action: 'RESTORE',
+        detail: { firstName: row.firstName, lastName: row.lastName },
+      });
+    }
+    return this.repo.findOneOrFail({ where: { id, congregationId: tenantId } });
   }
 }

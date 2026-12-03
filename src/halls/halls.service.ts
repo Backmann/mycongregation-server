@@ -1,7 +1,8 @@
+import { unDelete } from '../common/un-delete';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { AuditLogService } from '../audit-log/audit-log.service';
-import { Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 import { Hall } from '../entities/hall.entity';
 import { CreateHallDto } from './dto/create-hall.dto';
 import { UpdateHallDto } from './dto/update-hall.dto';
@@ -100,6 +101,34 @@ export class HallsService {
       action: 'DELETE',
       detail: { name: hall.name, address: hall.address },
     });
-    await this.repo.remove(hall);
+    // Kept, not erased (undo stage 2): the elders' meetings held there keep
+    // pointing at it, so «Отменить» gives it back with them.
+    await this.repo.softDelete({ id: hall.id, congregationId });
+  }
+
+  /** «Отменить» after a delete: the same hall. Twice is once. */
+  async restore(congregationId: string, id: string): Promise<Hall> {
+    const hall = await this.repo.findOne({
+      where: { id, congregationId },
+      withDeleted: true,
+    });
+    if (!hall) throw new NotFoundException('Hall not found');
+    if (hall.deletedAt && (await unDelete(this.repo, id, congregationId))) {
+      // One main hall: one made main since stays so.
+      if (hall.isDefault) {
+        const other = await this.repo.count({
+          where: { congregationId, isDefault: true, id: Not(id) },
+        });
+        if (other > 0) await this.repo.update({ id }, { isDefault: false });
+      }
+      await this.auditLog.logEvent({
+        tenantId: congregationId,
+        entityType: 'hall',
+        entityId: id,
+        action: 'RESTORE',
+        detail: { name: hall.name, address: hall.address },
+      });
+    }
+    return this.getById(congregationId, id);
   }
 }

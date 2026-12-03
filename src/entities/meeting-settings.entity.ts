@@ -3,11 +3,11 @@ import {
   PrimaryGeneratedColumn,
   Column,
   CreateDateColumn,
+  DeleteDateColumn,
   UpdateDateColumn,
   Index,
   ManyToOne,
   JoinColumn,
-  Unique,
 } from 'typeorm';
 import { Congregation } from './congregation.entity';
 
@@ -22,10 +22,15 @@ import { Congregation } from './congregation.entity';
  * not effective-dated).
  */
 @Entity('meeting_settings')
-@Unique('uq_meeting_settings_cong_effective', [
-  'congregationId',
-  'effectiveFrom',
-])
+// One version per start date among the living (undo stage 2).
+@Index(
+  'uq_meeting_settings_cong_effective',
+  ['congregationId', 'effectiveFrom'],
+  {
+    unique: true,
+    where: '"deleted_at" IS NULL',
+  },
+)
 @Index(['congregationId', 'effectiveFrom'])
 export class MeetingSettings {
   @PrimaryGeneratedColumn('uuid')
@@ -78,4 +83,8 @@ export class MeetingSettings {
 
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt!: Date;
+
+  /** Kept for «Отменить» (undo stage 2, 3 December 2026). */
+  @DeleteDateColumn({ type: 'timestamptz' })
+  deletedAt!: Date | null;
 }

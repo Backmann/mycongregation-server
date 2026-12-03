@@ -177,7 +177,7 @@ export const PLAN: Record<string, TablePlan> = {
     'id congregation_id speaker_a_id speaker_b_id created_by_user_id created_at',
   ),
   circuit_overseers: table(
-    copy('id congregation_id created_at updated_at role is_primary'),
+    copy('id congregation_id created_at updated_at role is_primary deleted_at'),
     { first_name: 'first', last_name: 'last', wife_name: 'wife' },
   ),
   pioneer_school_helpers: table(
@@ -236,7 +236,7 @@ export const PLAN: Record<string, TablePlan> = {
   cleaning_assignments: copy(`id congregation_id week_start_date slot_type
     service_group_id created_at updated_at windows thorough_planned_at`),
   cart_locations: table(
-    copy('id congregation_id kind is_active created_at updated_at'),
+    copy('id congregation_id kind is_active created_at updated_at deleted_at'),
     { name: 'label:Точка' },
     remove('address equipment_at'),
     copy('permit_until'),
@@ -303,7 +303,8 @@ export const PLAN: Record<string, TablePlan> = {
   ),
   meeting_settings: table(
     copy(`id congregation_id effective_from midweek_dow midweek_time
-      weekend_dow weekend_time microphone_slots created_at updated_at`),
+      weekend_dow weekend_time microphone_slots created_at updated_at
+      deleted_at`),
     { address: 'label:Адрес' },
   ),
   // A meeting moved for one week: the day and hour are no one's; the place
@@ -313,10 +314,13 @@ export const PLAN: Record<string, TablePlan> = {
       created_at updated_at`),
     { address: 'label:Адрес' },
   ),
-  halls: table(copy('id congregation_id is_default created_at updated_at'), {
-    name: 'label:Зал',
-    address: 'label:Адрес',
-  }),
+  halls: table(
+    copy('id congregation_id is_default created_at updated_at deleted_at'),
+    {
+      name: 'label:Зал',
+      address: 'label:Адрес',
+    },
+  ),
   special_events: table(
     copy(`id congregation_id type date replaces_meeting created_at updated_at
       deleted_at end_date co_midweek_dow co_role

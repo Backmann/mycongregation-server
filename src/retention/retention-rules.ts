@@ -1,3 +1,9 @@
+import { ConductLive } from '../entities/conduct-live.entity';
+import { ConductRun } from '../entities/conduct-run.entity';
+import { MeetingSettings } from '../entities/meeting-settings.entity';
+import { CartLocation } from '../entities/cart-location.entity';
+import { CircuitOverseer } from '../entities/circuit-overseer.entity';
+import { Hall } from '../entities/hall.entity';
 import { IsNull } from 'typeorm';
 import type {
   DataSource,
@@ -164,7 +170,7 @@ export async function deleteAnnouncementsBefore(
   before: string,
 ): Promise<number> {
   const res = (await ds.query(
-    `DELETE FROM meeting_announcements WHERE congregation_id = $1 AND week_start_date < $2::date`,
+    `DELETE FROM meeting_announcements /* deleted_at: kept ones go with their week too */ WHERE congregation_id = $1 AND week_start_date < $2::date`,
     [congregationId, before],
   )) as [unknown, number];
   // The «not needed» marks of suggestions leave with their weeks (R-09).
@@ -196,6 +202,16 @@ const ERASED_NOW: ReadonlySet<string> = new Set([
   // A removed S-13 line: its own walk marks go with it (CASCADE); nothing
   // else points at a line.
   'territory-lines',
+  // Undo stage 2 (3 December 2026): nothing points at any of them that a
+  // delete did not already let go of (an elders' meeting's hall is a plain
+  // id; a place is deleted only unused; a wiped run is the week's own).
+  'announcements',
+  'halls',
+  'circuit-overseers',
+  'cart-locations',
+  'meeting-settings',
+  'conduct-runs',
+  'conduct-live',
   'special-events',
   'talk-exchange',
   'visiting-speakers',
@@ -229,6 +245,16 @@ const SHORT_KEEP: Readonly<
     keep: { days: 1 },
     basis:
       'Снятый адрес «не посещать» не хранят; день — только ради «Отменить» (10 минут)',
+  },
+  // A wiped meeting run: kept only for «Отменить»; a result itself lives
+  // four days.
+  'conduct-runs': {
+    keep: { days: 1 },
+    basis: 'Стёртая проба ведения встречи; день — только ради «Отменить»',
+  },
+  'conduct-live': {
+    keep: { days: 1 },
+    basis: 'Стёртая проба ведения встречи; день — только ради «Отменить»',
   },
   'territory-lines': {
     keep: { days: 1 },
@@ -521,7 +547,7 @@ export const RETENTION_RULES: RetentionRule[] = [
       Number(
         (
           await ds.query(
-            `SELECT COUNT(*)::int AS n FROM meeting_announcements WHERE congregation_id = $1 AND week_start_date < $2::date`,
+            `SELECT COUNT(*)::int AS n FROM meeting_announcements /* deleted_at: kept ones go with their week too */ WHERE congregation_id = $1 AND week_start_date < $2::date`,
             [congregationId, before],
           )
         )[0]?.n ?? 0,
@@ -571,6 +597,13 @@ export const RETENTION_RULES: RetentionRule[] = [
       [TalkExchange, 'talk-exchange'],
       [TerritoryNoCall, 'territory-no-calls'],
       [TerritoryAssignment, 'territory-lines'],
+      [MeetingAnnouncement, 'announcements'],
+      [Hall, 'halls'],
+      [CircuitOverseer, 'circuit-overseers'],
+      [CartLocation, 'cart-locations'],
+      [MeetingSettings, 'meeting-settings'],
+      [ConductRun, 'conduct-runs'],
+      [ConductLive, 'conduct-live'],
       [VisitingSpeaker, 'visiting-speakers'],
     ] as const
   ).map(

@@ -101,6 +101,16 @@ export class AnnouncementsController {
     return this.service.remove(user, id);
   }
 
+  /** «Отменить» after a delete: the same announcement comes back. */
+  @Post(':id/restore')
+  @HttpCode(HttpStatus.OK)
+  restore(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.restore(user, id);
+  }
+
   @Post(':id/read')
   @HttpCode(HttpStatus.OK)
   mark(

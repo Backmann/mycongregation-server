@@ -4,6 +4,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { refusal } from '../common/errors/refusal';
+import { assertLiving } from '../common/un-delete';
+import { Hall } from '../entities/hall.entity';
 import { assertAssignable } from '../common/inactive';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -166,6 +168,15 @@ export class TasksService {
     dto: MeetingInput & { date: string },
     userId: string | null,
   ): Promise<EldersMeeting> {
+    // A hall deleted (and kept for «Отменить») is not one to meet in.
+    if (dto.hallId) {
+      await assertLiving(
+        this.meetings.manager.getRepository(Hall),
+        dto.hallId,
+        congregationId,
+        'Hall',
+      );
+    }
     await assertAssignable(this.meetings.manager, congregationId, [
       dto.openingPrayerPublisherId,
       dto.closingPrayerPublisherId,
@@ -233,6 +244,14 @@ export class TasksService {
       where: { id, congregationId },
     });
     if (!entity) throw new NotFoundException('Meeting not found');
+    if (dto.hallId) {
+      await assertLiving(
+        this.meetings.manager.getRepository(Hall),
+        dto.hallId,
+        congregationId,
+        'Hall',
+      );
+    }
     await assertAssignable(
       this.meetings.manager,
       congregationId,
