@@ -169,6 +169,15 @@ export const REFUSAL_CODES = [
   'CART_SLOT_PAST',
   'CART_DAY_LOCKED',
   'CART_DAY_HAS_PEOPLE',
+  // A day or week people asked for is called off, not deleted; «Отменить»
+  // after deleting the layout (3 December 2026).
+  'CART_DAY_HAS_REQUESTS',
+  'CART_WEEK_HAS_REQUESTS',
+  'CART_WEEK_TAKEN',
+  'CART_NOT_RESTORABLE',
+  'CART_UNDO_EXPIRED',
+  'CART_PLACE_GONE',
+  'CART_DAY_TAKEN',
   'CART_ALREADY_REQUESTED',
   'CART_BAD_SPAN',
   'CART_PARTNER_UNKNOWN',

@@ -432,6 +432,9 @@ export class AuditLogService {
    * privacy policy (GDPR Art. 5(1)(e)). Returns the number of rows removed.
    */
   /**
+   * (A deleted day or week of the stand's layout keeps one the same way,
+   * 3 December 2026.)
+   *
    * A deleted duty's snapshot serves «Отменить» for ten minutes; after a
    * day it is let go (1 December 2026) — it holds who stood where and the
    * place's note, and an entry for a whole place names nobody as its
@@ -444,7 +447,7 @@ export class AuditLogService {
       .update()
       .set({ beforeJson: null })
       .where(
-        `entity_type IN ('duty', 'pioneer_school_duty')
+        `entity_type IN ('duty', 'pioneer_school_duty', 'cart_day', 'cart_week')
          AND action IN ('DELETE', 'RESTORE')
          AND before_json IS NOT NULL AND created_at < now() - interval '1 day'`,
       )

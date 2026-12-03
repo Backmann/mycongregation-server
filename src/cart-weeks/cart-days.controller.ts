@@ -61,6 +61,18 @@ export class CartDaysController {
     await this.service.deleteDay(congregationId, id);
   }
 
+  /** «Отменить» after deleting a day of the layout (3 December 2026). */
+  @Post('days/:id/restore')
+  @HttpCode(204)
+  @UseGuards(ResponsibilityGuard)
+  @Arranges()
+  async undeleteDay(
+    @TenantId() congregationId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    await this.service.undeleteDay(congregationId, id);
+  }
+
   @Post('days/:id/requests')
   request(
     @TenantId() congregationId: string,

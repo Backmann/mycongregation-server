@@ -11,7 +11,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, IsNull, Not, Repository } from 'typeorm';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
-import { CartWeek } from '../entities/cart-week.entity';
+import { CartWeek, type CartWeekStatus } from '../entities/cart-week.entity';
+import { AuditLog } from '../entities/audit-log.entity';
 import { CartDay } from '../entities/cart-day.entity';
 import { CartRequest } from '../entities/cart-request.entity';
 import { CartAssignment } from '../entities/cart-assignment.entity';
@@ -223,6 +224,44 @@ const MANAGERS = [
 ];
 
 type Now = { today: string; minute: number };
+
+/**
+ * What the deletion of a day or a week of the layout keeps for «Отменить»
+ * (3 December 2026): the arranger's own rows only — a day or week anybody
+ * asked for is not deleted at all.
+ */
+interface CartSnapshot {
+  week?: {
+    id: string;
+    weekStartDate: string;
+    status: CartWeekStatus;
+    startTime: string;
+    endTime: string;
+    stepMinutes: number;
+    createdById: string | null;
+    publishedAt: string | null;
+    signupUntil: string | null;
+  };
+  days: {
+    id: string;
+    weekId: string;
+    date: string;
+    locationId: string;
+    startTime: string;
+    endTime: string;
+  }[];
+  cancellations: {
+    id: string;
+    dayId: string;
+    startTime: string;
+    endTime: string;
+    reason: string | null;
+    createdById: string | null;
+  }[];
+}
+
+/** How long after a deletion «Отменить» may put a day or week back. */
+const CART_UNDO_WINDOW_MS = 10 * 60 * 1000;
 
 @Injectable()
 export class CartWeeksService {
@@ -571,15 +610,221 @@ export class CartWeeksService {
         ),
       );
     }
+    // People asked for this day: deleting would erase their wishes without
+    // a word to them. Calling it off keeps the shift and tells them
+    // (3 December 2026).
+    const asked = await this.requestsRepo.count({ where: { dayId } });
+    if (asked > 0) {
+      throw new ConflictException(
+        refusal(
+          'CART_DAY_HAS_REQUESTS',
+          'People asked for this day; call it off instead of deleting it',
+          { count: asked },
+        ),
+      );
+    }
     const detail = this.dayDetail(day);
+    // What «Отменить» puts back, the very rows: the arranger's own layout,
+    // no one else's words (undo R-11, stage 3).
+    const kept: CartSnapshot = {
+      days: [CartWeeksService.dayRow(day)],
+      cancellations: await this.cancelRows([day.id]),
+    };
     await this.daysRepo.remove(day);
-    await this.auditLog.logFact({
+    await this.auditLog.logEvent({
       tenantId: congregationId,
       entityType: 'cart_day',
       entityId: dayId,
       action: 'DELETE',
       detail,
+      kept,
     });
+  }
+
+  /**
+   * «Отменить» after deleting a day of the layout: the same day, with the
+   * same id, place and hours, and its call-offs. Right after the deletion
+   * only; not into a week deleted since, not at a place deleted since, not
+   * into the archive, not over a day made since at that place.
+   */
+  async undeleteDay(congregationId: string, dayId: string): Promise<void> {
+    if (await this.daysRepo.exist({ where: { id: dayId, congregationId } }))
+      return;
+    const kept = await this.snapshotOf(congregationId, 'cart_day', dayId);
+    const [row] = kept.days;
+    const week = await this.weeksRepo.findOne({
+      where: { id: row.weekId, congregationId },
+    });
+    if (!week) throw CartWeeksService.notRestorable();
+    await this.putLayoutBack(congregationId, kept);
+    await this.auditLog.logEvent({
+      tenantId: congregationId,
+      entityType: 'cart_day',
+      entityId: dayId,
+      action: 'RESTORE',
+      detail: { date: row.date, from: row.startTime, to: row.endTime },
+    });
+  }
+
+  /**
+   * «Отменить» after deleting a week nobody asked for: the week with its
+   * days and call-offs, as they were. Not over a week made since for that
+   * Monday, nor at a place deleted since.
+   */
+  async undeleteWeek(congregationId: string, weekId: string): Promise<void> {
+    if (await this.weeksRepo.exist({ where: { id: weekId, congregationId } }))
+      return;
+    const kept = await this.snapshotOf(congregationId, 'cart_week', weekId);
+    const w = kept.week!;
+    if (
+      await this.weeksRepo.exist({
+        where: { congregationId, weekStartDate: w.weekStartDate },
+      })
+    ) {
+      throw new ConflictException(
+        refusal(
+          'CART_WEEK_TAKEN',
+          'A week has been made for this Monday since; it stands',
+        ),
+      );
+    }
+    await this.putLayoutBack(congregationId, kept);
+    await this.auditLog.logEvent({
+      tenantId: congregationId,
+      entityType: 'cart_week',
+      entityId: weekId,
+      action: 'RESTORE',
+      detail: { date: w.weekStartDate, status: w.status },
+    });
+  }
+
+  private static notRestorable(): ConflictException {
+    return new ConflictException(
+      refusal('CART_NOT_RESTORABLE', 'This can no longer be brought back'),
+    );
+  }
+
+  private static dayRow(d: CartDay): CartSnapshot['days'][number] {
+    return {
+      id: d.id,
+      weekId: d.weekId,
+      date: d.date,
+      locationId: d.locationId,
+      startTime: d.startTime,
+      endTime: d.endTime,
+    };
+  }
+
+  private async cancelRows(
+    dayIds: string[],
+  ): Promise<CartSnapshot['cancellations']> {
+    if (dayIds.length === 0) return [];
+    return (await this.cancelRepo.find({ where: { dayId: In(dayIds) } })).map(
+      (c) => ({
+        id: c.id,
+        dayId: c.dayId,
+        startTime: c.startTime,
+        endTime: c.endTime,
+        reason: c.reason,
+        createdById: c.createdById,
+      }),
+    );
+  }
+
+  /** The snapshot the last word on it kept — a person's deletion, just now. */
+  private async snapshotOf(
+    congregationId: string,
+    entityType: 'cart_day' | 'cart_week',
+    entityId: string,
+  ): Promise<CartSnapshot> {
+    // Through the entity, not raw SQL: «before» is stored encrypted.
+    const last = await this.weeksRepo.manager.findOne(AuditLog, {
+      where: { congregationId, entityType, entityId, action: Not('DENY') },
+      order: { createdAt: 'DESC' },
+    });
+    const kept = last?.beforeJson
+      ? (JSON.parse(last.beforeJson) as CartSnapshot)
+      : null;
+    if (
+      !last ||
+      last.action !== 'DELETE' ||
+      last.source !== 'user' ||
+      !kept?.days ||
+      (entityType === 'cart_day' && kept.days.length !== 1) ||
+      (entityType === 'cart_week' && !kept.week)
+    ) {
+      throw CartWeeksService.notRestorable();
+    }
+    if (Date.now() - last.createdAt.getTime() > CART_UNDO_WINDOW_MS) {
+      throw new ConflictException(
+        refusal(
+          'CART_UNDO_EXPIRED',
+          'Too long since the deletion; set it up again instead',
+        ),
+      );
+    }
+    return kept;
+  }
+
+  /** Writes the snapshot back, all or nothing, with its ids. */
+  private async putLayoutBack(
+    congregationId: string,
+    kept: CartSnapshot,
+  ): Promise<void> {
+    const now = await this.nowFor(congregationId);
+    const places = [...new Set(kept.days.map((d) => d.locationId))];
+    const living = await this.locationsRepo.count({
+      where: { id: In(places.length ? places : ['']), congregationId },
+    });
+    if (living !== places.length) {
+      throw new ConflictException(
+        refusal(
+          'CART_PLACE_GONE',
+          'A place of this has been deleted since; it cannot come back',
+        ),
+      );
+    }
+    for (const d of kept.days) {
+      if (CartWeeksService.isLocked(d.date, now)) {
+        throw new ConflictException(
+          refusal(
+            'CART_DAY_LOCKED',
+            'This day is in the archive and is no longer changed',
+          ),
+        );
+      }
+    }
+    try {
+      await this.weeksRepo.manager.transaction(async (m) => {
+        if (kept.week) {
+          await m.insert(CartWeek, { ...kept.week, congregationId });
+        }
+        if (kept.days.length) {
+          await m.insert(
+            CartDay,
+            kept.days.map((d) => ({ ...d, congregationId })),
+          );
+        }
+        if (kept.cancellations.length) {
+          await m.insert(
+            CartCancellation,
+            kept.cancellations.map((c) => ({ ...c, congregationId })),
+          );
+        }
+      });
+    } catch (e) {
+      // A day made since at that place and date, or a week for that Monday,
+      // or two taps at once: nothing was written.
+      if ((e as { code?: string }).code === '23505') {
+        throw new ConflictException(
+          refusal(
+            'CART_DAY_TAKEN',
+            'Something has been set up there since; it stands',
+          ),
+        );
+      }
+      throw e;
+    }
   }
 
   async openWeek(
@@ -744,15 +989,50 @@ export class CartWeeksService {
         );
       }
     }
+    // People asked for its days: deleting would erase their wishes without
+    // a word to them (3 December 2026). Its days are called off instead.
+    const asked = await this.requestsRepo
+      .createQueryBuilder('r')
+      .innerJoin('cart_days', 'd', 'd.id = r.day_id')
+      .where('d.week_id = :id', { id })
+      .getCount();
+    if (asked > 0) {
+      throw new ConflictException(
+        refusal(
+          'CART_WEEK_HAS_REQUESTS',
+          'People asked for days of this week; call the days off instead',
+          { count: asked },
+        ),
+      );
+    }
     const detail = { date: week.weekStartDate, status: week.status };
     const weekId = week.id;
+    const days = await this.daysRepo.find({ where: { weekId } });
+    const kept: CartSnapshot = {
+      week: {
+        id: week.id,
+        weekStartDate: week.weekStartDate,
+        status: week.status,
+        startTime: week.startTime,
+        endTime: week.endTime,
+        stepMinutes: week.stepMinutes,
+        createdById: week.createdById,
+        publishedAt: week.publishedAt
+          ? new Date(week.publishedAt).toISOString()
+          : null,
+        signupUntil: week.signupUntil,
+      },
+      days: days.map((d) => CartWeeksService.dayRow(d)),
+      cancellations: await this.cancelRows(days.map((d) => d.id)),
+    };
     await this.weeksRepo.remove(week);
-    await this.auditLog.logFact({
+    await this.auditLog.logEvent({
       tenantId: congregationId,
       entityType: 'cart_week',
       entityId: weekId,
       action: 'DELETE',
       detail,
+      kept,
     });
   }
 
