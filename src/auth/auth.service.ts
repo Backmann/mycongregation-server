@@ -136,6 +136,32 @@ export class AuthService {
 
   /** Sliding-window in-memory limiter for login; key -> recent times. */
   private readonly loginAttempts = new Map<string, number[]>();
+  /**
+   * Wrong digits for a stage screen's menu, per screen (3 December 2026).
+   * Four digits are 10 000 choices, and until now nothing but the global
+   * 300 a minute stood in the way: a script found them in half an hour. Five
+   * wrong a minute and twenty an hour — a person mistyping never gets near
+   * that, a script needs about ten days on average. Right digits do not count.
+   */
+  private readonly stagePinWrong = new Map<string, number[]>();
+
+  stagePinBlocked(userId: string): boolean {
+    const now = Date.now();
+    const HOUR = 60 * 60 * 1000;
+    const recent = (this.stagePinWrong.get(userId) ?? []).filter(
+      (t) => now - t < HOUR,
+    );
+    this.stagePinWrong.set(userId, recent);
+    const lastMinute = recent.filter((t) => now - t < 60 * 1000).length;
+    return lastMinute >= 5 || recent.length >= 20;
+  }
+
+  noteStagePinWrong(userId: string): void {
+    const list = this.stagePinWrong.get(userId) ?? [];
+    list.push(Date.now());
+    this.stagePinWrong.set(userId, list);
+  }
+
   private allowLogin(key: string, limit: number, windowMs: number): boolean {
     const now = Date.now();
     const recent = (this.loginAttempts.get(key) ?? []).filter(

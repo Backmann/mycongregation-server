@@ -10,19 +10,11 @@ import { join } from 'node:path';
  * global limits, while the code reads as if it had its own. Found by the
  * independent review of the sign-in code.
  *
- * The lines below were written that way before this check and have never
- * been in force. Putting them in force changes what live features allow (a
- * hall's Wi-Fi is one address for everybody), so each waits for its own
- * decision; nothing new may join them.
+ * Five older ones were found that way and settled on 3 December 2026: the
+ * invitation's two (the service holds limits sized for a hall), the stage
+ * menu (now counted per screen in AuthService) and the territory links
+ * (nothing to guess). None may come back.
  */
-const DORMANT = new Set([
-  'auth/auth.controller.ts:invite/redeem',
-  'auth/auth.controller.ts:invite/resend',
-  'auth/auth.controller.ts:stage/unlock',
-  'territories/territories.controller.ts::token/take',
-  'territories/territories.controller.ts::token/mark',
-]);
-
 const LIMITERS = ['short', 'long'];
 
 function controllers(dir: string): string[] {
@@ -57,12 +49,7 @@ describe('every @Throttle names a limiter that exists', () => {
     }
   }
 
-  it('finds no new limit under an unknown name', () => {
-    expect(found.filter((f) => !DORMANT.has(f))).toEqual([]);
-  });
-
-  it('keeps the list of dormant ones true', () => {
-    // A dormant line put in force (or removed) leaves the list here.
-    expect([...DORMANT].filter((d) => !found.includes(d))).toEqual([]);
+  it('finds no limit under an unknown name', () => {
+    expect(found).toEqual([]);
   });
 });

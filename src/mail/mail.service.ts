@@ -92,6 +92,8 @@ interface Strings {
    * owner of the account finds out at all.
    */
   passwordSet: Message;
+  /** An administrator made a code to sign this person in; {{time}} — until when. */
+  signInCode: Message;
   newestLetter: string;
   installButton: string;
   codeValid: string;
@@ -202,6 +204,17 @@ const STRINGS: Record<Lang, Strings> = {
       ignore:
         'Если вы не ожидали это приглашение, просто проигнорируйте письмо.',
     },
+    signInCode: {
+      subject: 'Выдан код входа в вашу учётную запись — mycongregation.org',
+      title: 'Выдан код входа',
+      intro:
+        'Администратор собрания выдал код, которым можно войти в вашу учётную запись на другом устройстве. Код действует до {{time}} и один раз. Пароль не менялся.',
+      lead: 'Если вы просили об этом — всё в порядке, входите так:',
+      button: 'Открыть приложение',
+      validity: '',
+      ignore:
+        'Если вы ни о чём не просили — откройте приложение, «Профиль» → «Где вы вошли», нажмите «Выйти там» у незнакомого устройства, смените пароль и сообщите старейшинам.',
+    },
     passwordSet: {
       subject: 'Вам задали новый пароль — mycongregation.org',
       title: 'Пароль изменён',
@@ -295,6 +308,17 @@ const STRINGS: Record<Lang, Strings> = {
       ignore:
         'If you were not expecting this invitation, simply ignore this email.',
     },
+    signInCode: {
+      subject: 'A sign-in code was made for your account — mycongregation.org',
+      title: 'A sign-in code was made',
+      intro:
+        'The congregation administrator made a code that signs in to your account on another device. It works until {{time}} and only once. Your password has not changed.',
+      lead: 'If you asked for this, all is well — sign in like this:',
+      button: 'Open the app',
+      validity: '',
+      ignore:
+        'If you asked for nothing like this, open the app, “Profile” → “Where you are signed in”, choose “Sign out there” beside any device you do not know, change your password and tell the elders.',
+    },
     passwordSet: {
       subject: 'A new password was set for you — mycongregation.org',
       title: 'Your password has been changed',
@@ -387,6 +411,18 @@ const STRINGS: Record<Lang, Strings> = {
       validity: 'Der Link ist 72 Stunden gültig.',
       ignore:
         'Wenn Sie diese Einladung nicht erwartet haben, ignorieren Sie diese E-Mail einfach.',
+    },
+    signInCode: {
+      subject:
+        'Für Ihr Konto wurde ein Anmeldecode erstellt — mycongregation.org',
+      title: 'Anmeldecode erstellt',
+      intro:
+        'Der Versammlungsadministrator hat einen Code erstellt, mit dem man sich auf einem anderen Gerät in Ihrem Konto anmelden kann. Er gilt bis {{time}} und nur einmal. Ihr Passwort wurde nicht geändert.',
+      lead: 'Wenn Sie darum gebeten haben, ist alles in Ordnung — so melden Sie sich an:',
+      button: 'App öffnen',
+      validity: '',
+      ignore:
+        'Wenn Sie um nichts dergleichen gebeten haben: Öffnen Sie die App, „Profil“ → „Wo Sie angemeldet sind“, tippen Sie bei einem unbekannten Gerät auf „Dort abmelden“, ändern Sie Ihr Passwort und sagen Sie es den Ältesten.',
     },
     passwordSet: {
       subject: 'Für Sie wurde ein neues Passwort gesetzt — mycongregation.org',
@@ -792,6 +828,43 @@ ${link ? `<p style="${small}word-break:break-all;text-align:center;margin:0 0 14
       // account with the OLD one.
       this.logger.warn(
         `password-set notice failed for ${to}: ${(err as Error).message}`,
+      );
+    }
+  }
+
+  /**
+   * «An administrator made a code to sign you in» (3 December 2026).
+   *
+   * A code does not change the password, so without this letter it changes
+   * nothing the person can see: a push reaches 66 of 73 accounts, a letter
+   * 65, and the seven with notifications off all have an address. Like the
+   * password notice, it carries no code and no link that signs anybody in.
+   */
+  async sendSignInCodeByAdmin(
+    to: string,
+    lang: string,
+    until: string,
+    extra: LetterExtras = {},
+  ): Promise<void> {
+    const s = STRINGS[lang as Lang] ?? STRINGS.ru;
+    const m: Message = {
+      ...s.signInCode,
+      intro: s.signInCode.intro.replace('{{time}}', until),
+    };
+    const link = 'https://mycongregation.org/app/';
+    try {
+      const sent = await this.deliver(
+        to,
+        m.subject,
+        this.renderHtml(s, m, link, extra),
+        this.renderText(s, m, link, extra),
+      );
+      if (sent) this.logger.log(`sign-in-code notice sent to ${to}`);
+    } catch (err) {
+      // The code is already made and shown to the administrator; a letter
+      // that fails must not take it back.
+      this.logger.warn(
+        `sign-in-code notice failed for ${to}: ${(err as Error).message}`,
       );
     }
   }

@@ -14,6 +14,10 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, IsNull, MoreThan } from 'typeorm';
 import { RefreshSession } from '../entities/refresh-session.entity';
+import { Congregation } from '../entities/congregation.entity';
+import { MailService } from '../mail/mail.service';
+import { UsersService } from '../users/users.service';
+import { minutesOfDayIn } from '../common/congregation-clock';
 import { SignInCode } from '../entities/sign-in-code.entity';
 import { User } from '../entities/user.entity';
 import { UserRole } from '../common/enums/user-role.enum';
@@ -140,6 +144,8 @@ export class SignInCodeService {
     private readonly auth: AuthService,
     @Optional() private readonly notifications?: NotificationsService,
     @Optional() private readonly auditLog?: AuditLogService,
+    @Optional() private readonly mail?: MailService,
+    @Optional() private readonly users?: UsersService,
   ) {}
 
   private get codes() {
@@ -212,6 +218,23 @@ export class SignInCodeService {
         }),
         data: { type: 'sign_in_new' },
       });
+      // And a letter, as for a password an administrator set: seven people
+      // with notifications off would otherwise learn nothing (3 December
+      // 2026). The time is the congregation's own.
+      if (account.email) {
+        await this.mail?.sendSignInCodeByAdmin(
+          account.email,
+          account.uiLanguage,
+          await this.clockTime(
+            account.congregationId,
+            new Date(made.expiresAt),
+          ),
+          {
+            recipientName: (await this.users?.firstNameOf(account.id)) ?? null,
+            loginName: account.loginName,
+          },
+        );
+      }
     }
     return made;
   }
@@ -317,6 +340,16 @@ export class SignInCodeService {
   }
 
   // ------------------------------------------------------------ inside ---
+
+  /** «17:32» on the congregation's own clock. */
+  private async clockTime(congregationId: string, at: Date): Promise<string> {
+    const cong = await this.dataSource.getRepository(Congregation).findOne({
+      where: { id: congregationId },
+      select: { id: true, timezone: true },
+    });
+    const minutes = minutesOfDayIn(at, cong?.timezone);
+    return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+  }
 
   /**
    * The sign-in this request comes from must still be alive. An access token

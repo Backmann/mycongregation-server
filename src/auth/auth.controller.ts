@@ -9,6 +9,7 @@ import {
   Param,
   ParseUUIDPipe,
   HttpCode,
+  HttpException,
   HttpStatus,
   Patch,
   Post,
@@ -181,10 +182,12 @@ export class AuthController {
    * Public by necessity — nobody has a session yet, that is the point of it —
    * and rate-limited hard for the same reason. The code alone says who this
    * is, so no address is asked for: the people this door was built for have
-   * none. Guessing is limited per source, here and in the service.
+   * none. Guessing is limited per source in the service — thirty tries per
+   * address per fifteen minutes, sized for a hall's one Wi-Fi. The decorator
+   * that said ten was never read and would have contradicted it; it went on
+   * 3 December 2026 (src/common/throttle-names.spec.ts).
    */
   @Public()
-  @Throttle({ default: { limit: 10, ttl: 600000 } })
   @HttpCode(HttpStatus.OK)
   @Post('invite/redeem')
   async redeemInvite(
@@ -209,12 +212,12 @@ export class AuthController {
    * A fresh invitation code, asked for by the person who needs it.
    *
    * Answers 200 and the same body no matter what happened — see
-   * AuthService.resendInvite. Throttled harder than redeeming: sending mail on
-   * a stranger's behalf deserves a tighter leash than guessing a code, which
+   * AuthService.resendInvite. Throttled harder than redeeming, in the service:
+   * three an hour for one name, thirty from one address — sending mail on a
+   * stranger's behalf deserves a tighter leash than guessing a code, which
    * dies on its own after five tries.
    */
   @Public()
-  @Throttle({ default: { limit: 3, ttl: 600000 } })
   @HttpCode(HttpStatus.OK)
   @Post('invite/resend')
   async resendInvite(@Body() dto: ResendInviteDto, @Req() req: Request) {
@@ -327,18 +330,26 @@ export class AuthController {
 
   /**
    * The stage screen's menu opens with its digits (common/stage.ts). Asked
-   * of the server, not checked on the device, and few tries a minute: four
-   * digits are guessed in minutes by a patient child otherwise.
+   * of the server, not checked on the device, and few tries: four digits are
+   * guessed in half an hour by a script otherwise. The count is the
+   * service's, per screen and of wrong digits only (AuthService.stagePinBlocked)
+   * — the decorator that stood here was never read (3 December 2026).
    */
   @Post('stage/unlock')
   @StageAllowed()
-  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   async stageUnlock(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: StageUnlockDto,
   ): Promise<{ ok: true }> {
+    if (this.authService.stagePinBlocked(user.id)) {
+      throw new HttpException(
+        { code: 'RATE_LIMITED' },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
     if (!(await this.usersService.stagePinMatches(user.id, dto.pin))) {
+      this.authService.noteStagePinWrong(user.id);
       throw new ForbiddenException(
         refusal('STAGE_PIN_WRONG', 'These are not the digits of this screen.'),
       );

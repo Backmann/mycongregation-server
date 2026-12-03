@@ -39,7 +39,6 @@ import {
   PreviewDivisionDto,
   TakeStreetDto,
 } from './dto/split.dto';
-import { Throttle } from '@nestjs/throttler';
 import {
   AddBusinessesDto,
   EditBusinessDto,
@@ -939,8 +938,13 @@ export class TerritoryPartsController {
     res.status(200).json(out);
   }
 
+  /**
+   * Taking and marking streets by a shared link. No limit of their own: the
+   * link is 24 random bytes, so there is nothing to guess, and a person
+   * marking a whole territory at once must not be stopped. The global limits
+   * hold (3 December 2026; the decorators here were never read).
+   */
   @Public()
-  @Throttle({ default: { limit: 30, ttl: 600000 } })
   @Put(':token/take')
   async take(
     @Param('token') token: string,
@@ -954,7 +958,6 @@ export class TerritoryPartsController {
   }
 
   @Public()
-  @Throttle({ default: { limit: 60, ttl: 600000 } })
   @Put(':token/mark')
   async mark(
     @Param('token') token: string,

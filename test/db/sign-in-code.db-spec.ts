@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { Harness, PASSWORD, startHarness } from './harness';
 import { UsersService } from '../../src/users/users.service';
+import { MailService } from '../../src/mail/mail.service';
 
 /**
  * «Войти на другом устройстве» (3 December 2026), on the real database: a
@@ -157,6 +158,40 @@ describe('sign-in on another device by code (real database)', () => {
     expect(
       (await redeem(made.body.code, 'platform=windows; kind=browser')).status,
     ).toBe(200);
+  });
+
+  it('the person is written to, on the congregation’s clock, when an administrator makes him a code', async () => {
+    await h.sql(
+      `UPDATE users SET email = 'kod.brat@example.invalid' WHERE id = $1`,
+      [user],
+    );
+    const mail = h.app.get(MailService);
+    const spy = jest
+      .spyOn(mail, 'sendSignInCodeByAdmin')
+      .mockResolvedValue(undefined);
+    const made = await h.as('admin').post(`/users/${user}/sign-in-code`);
+    expect(made.status).toBe(201);
+    expect(spy).toHaveBeenCalledTimes(1);
+    const [to, , until] = spy.mock.calls[0];
+    expect(to).toBe('kod.brat@example.invalid');
+    const [{ tz }] = await h.sql<{ tz: string | null }>(
+      `SELECT timezone AS tz FROM congregations WHERE id = $1`,
+      [cong],
+    );
+    expect(until).toBe(
+      new Date(made.body.expiresAt).toLocaleTimeString('de-DE', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+        timeZone: tz ?? 'Europe/Berlin',
+      }),
+    );
+    // His own code, made by himself: no letter.
+    spy.mockClear();
+    await make();
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+    await h.sql(`UPDATE users SET email = NULL WHERE id = $1`, [user]);
   });
 
   it('the owner’s account is not another administrator’s to open', async () => {
