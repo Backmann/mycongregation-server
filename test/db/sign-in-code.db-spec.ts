@@ -158,6 +158,38 @@ describe('sign-in on another device by code (real database)', () => {
     ).toBe(200);
   });
 
+  it('the owner’s account is not another administrator’s to open', async () => {
+    await h.sql(
+      `UPDATE users SET is_owner = true WHERE login_name = 'dbtest-admin'`,
+    );
+    const [{ id: owner }] = await h.sql<{ id: string }>(
+      `SELECT id FROM users WHERE login_name = 'dbtest-admin'`,
+    );
+    await h.addUser({ login: 'kod.admin2', role: 'elder' });
+    await h.sql(
+      `UPDATE users SET role = 'admin' WHERE login_name = 'kod.admin2'`,
+    );
+    const refused = await h
+      .as('kod.admin2')
+      .post(`/users/${owner}/sign-in-code`);
+    expect([refused.status, refused.body.code]).toEqual([
+      403,
+      'OWNER_PROTECTED',
+    ]);
+    // The owner himself may.
+    expect(
+      (await h.as('admin').post(`/users/${owner}/sign-in-code`)).status,
+    ).toBe(201);
+    // Somebody of another congregation is not found at all.
+    expect(
+      (
+        await h
+          .as('admin')
+          .post('/users/00000000-0000-4000-8000-000000000001/sign-in-code')
+      ).status,
+    ).toBe(404);
+  });
+
   it('a sign-in is ended from another device; only one’s own', async () => {
     const { code } = await make();
     const inn = await redeem(code, 'platform=windows; kind=browser');

@@ -155,6 +155,13 @@ export class SignInCodeService {
     userId: string,
   ): Promise<{ id: string; code: string; expiresAt: string }> {
     const account = await this.account(userId, admin.congregationId);
+    // The same bar as a new password: a code is a way into the account, and
+    // the owner's is not another administrator's to open.
+    if (account.isOwner && account.id !== admin.id) {
+      throw new ForbiddenException(
+        refusal('OWNER_PROTECTED', 'The owner account is protected'),
+      );
+    }
     const made = await this.issue(account, admin.id, SIGN_IN_CODE_BY_ADMIN_MS);
     await this.auditLog?.logFact({
       tenantId: admin.congregationId,
