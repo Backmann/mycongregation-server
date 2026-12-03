@@ -9,6 +9,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Not, Repository } from 'typeorm';
 import { Responsibility } from '../entities/responsibility.entity';
 import { ResponsibilityType } from '../common/enums/responsibility-type.enum';
+import { assertLiving } from '../common/un-delete';
 import { CoVisitItem } from '../entities/co-visit-item.entity';
 import { SpecialEvent } from '../entities/special-event.entity';
 import { CreateCoVisitItemDto } from './dto/create-co-visit-item.dto';
@@ -836,6 +837,15 @@ export class CoVisitItemsService {
     await assertAssignable(this.repo.manager, congregationId, [
       dto.assigneePublisherId,
     ]);
+    // A place deleted (and kept for «Отменить») is not one to go to.
+    if (dto.cartLocationId) {
+      await assertLiving(
+        this.repo.manager.getRepository(CartLocation),
+        dto.cartLocationId,
+        congregationId,
+        'Location',
+      );
+    }
     const entity = this.repo.create({
       congregationId,
       specialEventId: dto.specialEventId,
@@ -874,6 +884,14 @@ export class CoVisitItemsService {
       where: { id: item.specialEventId, congregationId },
     });
     if (event) this.assertWifeComes(event, dto);
+    if (dto.cartLocationId) {
+      await assertLiving(
+        this.repo.manager.getRepository(CartLocation),
+        dto.cartLocationId,
+        congregationId,
+        'Location',
+      );
+    }
     await assertAssignable(
       this.repo.manager,
       congregationId,

@@ -1,5 +1,5 @@
 import { AuditLog } from '../entities/audit-log.entity';
-import { isUniqueViolation, unDelete } from '../common/un-delete';
+import { unDelete } from '../common/un-delete';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { AuditLogService } from '../audit-log/audit-log.service';

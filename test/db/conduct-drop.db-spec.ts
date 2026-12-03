@@ -68,7 +68,7 @@ describe('a trial run of the meeting, wiped (real database)', () => {
       .as('admin')
       .delete(`/conduct-runs?week=${week}&kind=weekend`);
     expect(r.status).toBe(200);
-    expect(r.body).toEqual({ result: true, run: true });
+    expect(r.body).toMatchObject({ result: true, run: true });
     expect(await left(week)).toEqual({ runs: 0, lives: 0 });
     expect((await save(week)).status).toBe(200);
   });

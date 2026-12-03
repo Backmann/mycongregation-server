@@ -89,8 +89,9 @@ export class ConductRunsController {
   restore(
     @CurrentUser() user: AuthenticatedUser,
     @Query('week') week: string,
-    @Query('kind') kind?: string,
+    @Query('kind') kind: string | undefined,
+    @Query('at') at: string,
   ) {
-    return this.service.restore(user, week, conductKind(kind));
+    return this.service.restore(user, week, conductKind(kind), at);
   }
 }

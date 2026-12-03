@@ -1,3 +1,4 @@
+import { NotFoundException } from '@nestjs/common';
 import { ObjectLiteral, Repository } from 'typeorm';
 
 /**
@@ -25,4 +26,19 @@ export async function unDelete<T extends ObjectLiteral>(
 /** A unique index over living rows refused the row back. */
 export function isUniqueViolation(e: unknown): boolean {
   return (e as { code?: string })?.code === '23505';
+}
+
+/**
+ * A row another row is about to point at must be a living one: a foreign key
+ * no longer refuses a kept (soft-deleted) row, so the service does.
+ */
+export async function assertLiving<T extends ObjectLiteral>(
+  repo: Repository<T>,
+  id: string | null | undefined,
+  congregationId: string,
+  what: string,
+): Promise<void> {
+  if (!id) return;
+  const n = await repo.count({ where: { id, congregationId } as never });
+  if (n === 0) throw new NotFoundException(`${what} not found`);
 }

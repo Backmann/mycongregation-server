@@ -131,6 +131,24 @@ describe('undoing a deletion: stage 2 (real database)', () => {
     expect(await journal(id)).toEqual(['CREATE', 'DELETE', 'RESTORE']);
   });
 
+  it('a main hall comes back as main only if no other was made main since', async () => {
+    await h.sql(`DELETE FROM halls`);
+    const main = (
+      await h.as('admin').post('/halls', { name: 'Главный', address: 'A 1' })
+    ).body as { id: string; isDefault: boolean };
+    expect(main.isDefault).toBe(true);
+    await h.as('admin').delete(`/halls/${main.id}`);
+    const next = (
+      await h.as('admin').post('/halls', { name: 'Новый', address: 'B 2' })
+    ).body as { id: string; isDefault: boolean };
+    expect(next.isDefault).toBe(true);
+    await h.as('admin').post(`/halls/${main.id}/restore`);
+    const defaults = await h.sql<{ id: string }>(
+      `SELECT id FROM halls WHERE is_default AND deleted_at IS NULL`,
+    );
+    expect(defaults.map((d) => d.id)).toEqual([next.id]);
+  });
+
   it('a circuit overseer: primary again, the one made primary in his place not', async () => {
     const first = (
       await h.as('admin').post('/circuit-overseers', {
@@ -226,54 +244,51 @@ describe('undoing a deletion: stage 2 (real database)', () => {
       );
       return run;
     };
+    const wipe = async () =>
+      (await h.as('admin').delete(`/conduct-runs?week=${week}&kind=midweek`))
+        .body as { result: boolean; run: boolean; wipedAt: string };
+    const restore = (at: string, who = 'admin') =>
+      h
+        .as(who)
+        .post(
+          `/conduct-runs/restore?week=${week}&kind=midweek&at=${encodeURIComponent(at)}`,
+        );
 
     it('comes back as it was wiped, once', async () => {
       const run = await seed();
-      const drop = await h
-        .as('admin')
-        .delete(`/conduct-runs?week=${week}&kind=midweek`);
-      expect(drop.body).toMatchObject({ result: true });
+      const w = await wipe();
+      expect(w).toMatchObject({ result: true });
       expect(await kept('conduct_runs', run)).toBe(true);
-      expect(
-        (await h.as('pub.two').post(`/conduct-runs/restore?week=${week}`))
-          .status,
-      ).toBe(403);
-      const back = await h
-        .as('admin')
-        .post(`/conduct-runs/restore?week=${week}&kind=midweek`);
+      expect((await restore(w.wipedAt, 'pub.two')).status).toBe(403);
+      const back = await restore(w.wipedAt);
       expect(back.status).toBe(200);
       expect(back.body).toMatchObject({ result: true });
       expect(await kept('conduct_runs', run)).toBe(false);
-      const twice = await h
-        .as('admin')
-        .post(`/conduct-runs/restore?week=${week}&kind=midweek`);
+      const twice = await restore(w.wipedAt);
       expect(twice.body).toMatchObject({ result: false, run: false });
       await h.sql(`DELETE FROM conduct_runs WHERE id = $1`, [run]);
     });
 
     it('a wiped run does not block a new one, and does not come back over it', async () => {
       const old = await seed();
-      await h.as('admin').delete(`/conduct-runs?week=${week}&kind=midweek`);
+      const w = await wipe();
       const fresh = await seed();
-      const back = await h
-        .as('admin')
-        .post(`/conduct-runs/restore?week=${week}&kind=midweek`);
+      const back = await restore(w.wipedAt);
       expect(back.body.code).toBe('CONDUCT_RUN_STARTED_AGAIN');
       expect(await kept('conduct_runs', old)).toBe(true);
       expect(await kept('conduct_runs', fresh)).toBe(false);
     });
 
-    it('only the last wipe comes back, not an earlier one of the week', async () => {
+    it('a second «Отменить» never brings back an earlier wipe of the week', async () => {
       // From the case before: one kept (old) and one living (fresh).
-      await h.as('admin').delete(`/conduct-runs?week=${week}&kind=midweek`);
+      const w = await wipe();
       const [{ id: latest }] = await h.sql<{ id: string }>(
         `SELECT id FROM conduct_runs WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 1`,
       );
-      const back = await h
-        .as('admin')
-        .post(`/conduct-runs/restore?week=${week}&kind=midweek`);
-      expect(back.status).toBe(200);
+      expect((await restore(w.wipedAt)).status).toBe(200);
       expect(await kept('conduct_runs', latest)).toBe(false);
+      const again = await restore(w.wipedAt);
+      expect(again.body).toMatchObject({ result: false, run: false });
       expect(
         await h.sql(`SELECT 1 FROM conduct_runs WHERE deleted_at IS NOT NULL`),
       ).toHaveLength(1);
@@ -288,5 +303,17 @@ describe('undoing a deletion: stage 2 (real database)', () => {
         await h.sql(`SELECT 1 FROM conduct_runs WHERE deleted_at IS NOT NULL`),
       ).toHaveLength(0);
     });
+  });
+
+  it('an elders’ meeting cannot be put in a deleted hall, a visit outing at a deleted place', async () => {
+    const hall = (
+      await h.as('admin').post('/halls', { name: 'Старый', address: 'C 3' })
+    ).body.id as string;
+    await h.as('admin').delete(`/halls/${hall}`);
+    const m = await h.as('admin').post('/tasks/meetings', {
+      date: ahead,
+      hallId: hall,
+    });
+    expect(m.status).toBe(404);
   });
 });

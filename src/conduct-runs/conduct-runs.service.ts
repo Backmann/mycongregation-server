@@ -239,7 +239,7 @@ export class ConductRunsService {
     user: AuthenticatedUser,
     weekStartDate: string,
     kind: ConductKind = EventType.MIDWEEK,
-  ): Promise<{ result: boolean; run: boolean }> {
+  ): Promise<{ result: boolean; run: boolean; wipedAt: string }> {
     const week = this.monday(weekStartDate);
     if (
       user.role !== UserRole.ADMIN &&
@@ -299,7 +299,12 @@ export class ConductRunsService {
     await this.teach(() =>
       this.averages?.forget(user.congregationId, week, kind),
     );
-    return { result: (result.affected ?? 0) > 0, run: (run.affected ?? 0) > 0 };
+    return {
+      result: (result.affected ?? 0) > 0,
+      run: (run.affected ?? 0) > 0,
+      // The moment that names this wipe: «Отменить» asks for exactly it.
+      wipedAt: at.toISOString(),
+    };
   }
 
   /**
@@ -310,7 +315,8 @@ export class ConductRunsService {
   async restore(
     user: AuthenticatedUser,
     weekStartDate: string,
-    kind: ConductKind = EventType.MIDWEEK,
+    kind: ConductKind,
+    wipedAt: string,
   ): Promise<{ result: boolean; run: boolean }> {
     const week = this.monday(weekStartDate);
     if (
@@ -331,21 +337,20 @@ export class ConductRunsService {
       eventType: kind,
       room: MAIN_ROOM,
     };
-    // The last wipe of that week: rows wiped at that one moment.
-    const last = await this.runs.manager.query<{ at: Date | null }[]>(
-      `SELECT max(at) AS at FROM (
-         SELECT deleted_at AS at FROM conduct_runs
-          WHERE congregation_id = $1 AND week_start_date = $2
-            AND event_type = $3 AND room = $4 AND deleted_at IS NOT NULL
-         UNION ALL
-         SELECT deleted_at FROM conduct_live
-          WHERE congregation_id = $1 AND week_start_date = $2
-            AND event_type = $3 AND room = $4 AND deleted_at IS NOT NULL
-       ) w`,
-      [user.congregationId, week, kind, MAIN_ROOM],
-    );
-    const at = last[0]?.at;
-    if (!at) return { result: false, run: false };
+    // The wipe named by its moment (drop's answer): twice is once — a second
+    // call finds nothing wiped at that moment, and never an earlier wipe.
+    const at = new Date(wipedAt);
+    if (Number.isNaN(at.getTime())) {
+      throw new BadRequestException(
+        refusal(
+          'INVALID_FIELD',
+          'at must be the moment the wipe answered with.',
+          {
+            field: 'at',
+          },
+        ),
+      );
+    }
     let result = 0;
     let run = 0;
     try {

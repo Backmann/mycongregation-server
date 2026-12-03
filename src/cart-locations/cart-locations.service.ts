@@ -1,4 +1,4 @@
-import { isUniqueViolation, unDelete } from '../common/un-delete';
+import { unDelete } from '../common/un-delete';
 import {
   ConflictException,
   Injectable,
