@@ -40,6 +40,6 @@ import { JournalController } from './journal.controller';
   ],
   controllers: [JournalController],
   providers: [AuditLogService, JournalService],
-  exports: [AuditLogService],
+  exports: [AuditLogService, JournalService],
 })
 export class AuditLogModule {}

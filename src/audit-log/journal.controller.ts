@@ -1,3 +1,5 @@
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import {
   IsIn,
@@ -81,7 +83,11 @@ export class JournalController {
   constructor(private readonly journal: JournalService) {}
 
   @Get()
-  list(@TenantId() tenantId: string, @Query() query: ListJournalDto) {
-    return this.journal.find(tenantId, query);
+  list(
+    @TenantId() tenantId: string,
+    @Query() query: ListJournalDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.journal.find(tenantId, query, user);
   }
 }

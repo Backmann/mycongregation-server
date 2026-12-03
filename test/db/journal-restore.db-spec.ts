@@ -23,6 +23,7 @@ describe('journal: bringing back a deletion (real database)', () => {
     entityId: string;
     canRevert: boolean;
     restoredAt: string | null;
+    restoreRefusal?: { reason: string };
   };
   const deletionsOf = async (id: string): Promise<string[]> =>
     (
@@ -138,7 +139,12 @@ describe('journal: bringing back a deletion (real database)', () => {
       reason: 'TASK_RAISED_AGAIN',
       refusal: { status: 409, body: { code: 'TASK_RAISED_AGAIN' } },
     });
-    expect((await page('&restorable=1')).map((e) => e.id)).toContain(log);
+    // Not offered, and the entry says why instead of a button.
+    expect((await page('&restorable=1')).map((e) => e.id)).not.toContain(log);
+    expect((await page()).find((e) => e.id === log)).toMatchObject({
+      canRevert: false,
+      restoreRefusal: { reason: 'TASK_RAISED_AGAIN' },
+    });
     expect(
       (await h.as('admin').post(`/journal/${log}/revert`, {})).status,
     ).toBeGreaterThanOrEqual(400);

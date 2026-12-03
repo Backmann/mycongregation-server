@@ -4,6 +4,7 @@ import {
   HttpException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, MoreThan, Repository } from 'typeorm';
@@ -70,6 +71,10 @@ import { VisitingSpeakersService } from '../visiting-speakers/visiting-speakers.
 import { PioneerMeetingsService } from '../pioneer-meetings/pioneer-meetings.service';
 import { RestoreDryRun, RestoreOptions } from '../common/restore-dry-run';
 import { JOURNAL_RESTORABLE } from '../audit-log/journal-restorable';
+import {
+  JournalService,
+  type RestoreRefusal,
+} from '../audit-log/journal.service';
 
 /**
  * Putting a change back the way it was.
@@ -97,7 +102,7 @@ import { JOURNAL_RESTORABLE } from '../audit-log/journal-restorable';
  * stays what it was — a record to read, and to retype from by hand if need be.
  */
 @Injectable()
-export class AuditRevertService {
+export class AuditRevertService implements OnModuleInit {
   constructor(
     @InjectRepository(AuditLog)
     private readonly logRepo: Repository<AuditLog>,
@@ -130,7 +135,33 @@ export class AuditRevertService {
      */
     @Optional()
     private readonly freeze?: ProgrammeFreezeService,
+    /** Lent the restore check for its list (3 December 2026). */
+    @Optional()
+    private readonly journal?: JournalService,
   ) {}
+
+  onModuleInit(): void {
+    this.journal?.useRestoreCheck((tenantId, user, logs) =>
+      this.restoreRefusals(tenantId, user, logs),
+    );
+  }
+
+  /**
+   * Which of these deletions (each the last word on a kept row) the restore
+   * itself refuses, and why — the same dry run as the sheet's.
+   */
+  async restoreRefusals(
+    tenantId: string,
+    user: AuthenticatedUser,
+    logs: { id: string; entityType: string; entityId: string }[],
+  ): Promise<Map<string, RestoreRefusal>> {
+    const out = new Map<string, RestoreRefusal>();
+    for (const log of logs) {
+      const said = await this.dryRestore(tenantId, log, user);
+      if (said.reason !== null) out.set(log.id, said as RestoreRefusal);
+    }
+    return out;
+  }
 
   /**
    * What each kind of record allows back, and how it is applied.
@@ -550,10 +581,24 @@ export class AuditRevertService {
       [log.entityId, tenantId],
     );
     if (kept.length === 0) return no('gone');
+    return this.dryRestore(tenantId, log, user);
+  }
+
+  /** The restore itself, stopped before its first write. */
+  private async dryRestore(
+    tenantId: string,
+    log: { entityType: string; entityId: string },
+    user: AuthenticatedUser,
+  ): Promise<{
+    reason: string | null;
+    refusal?: { status: number; body: unknown };
+  }> {
+    const restore = this.restorers()[log.entityType];
+    if (!restore) return { reason: 'entityNotSupported' };
     try {
       await restore(tenantId, log.entityId, user, { dryRun: true });
       // Returned without reaching its write: nothing to bring back.
-      return no('gone');
+      return { reason: 'gone' };
     } catch (e) {
       if (e instanceof RestoreDryRun) return { reason: null };
       if (e instanceof HttpException) {

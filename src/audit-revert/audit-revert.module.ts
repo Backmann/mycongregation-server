@@ -22,6 +22,7 @@ import { ServiceReportsModule } from '../service-reports/service-reports.module'
 import { TalkExchangeModule } from '../talk-exchange/talk-exchange.module';
 import { VisitingSpeakersModule } from '../visiting-speakers/visiting-speakers.module';
 import { PioneerMeetingsModule } from '../pioneer-meetings/pioneer-meetings.module';
+import { AuditLogModule } from '../audit-log/audit-log.module';
 import { AuditRevertService } from './audit-revert.service';
 import { AuditRevertController } from './audit-revert.controller';
 
@@ -55,6 +56,8 @@ import { AuditRevertController } from './audit-revert.controller';
     TalkExchangeModule,
     VisitingSpeakersModule,
     PioneerMeetingsModule,
+    // Lends the journal list the restore check (3 December 2026).
+    AuditLogModule,
   ],
   controllers: [AuditRevertController],
   providers: [AuditRevertService],

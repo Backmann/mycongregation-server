@@ -1,4 +1,5 @@
 import { Injectable, Optional } from '@nestjs/common';
+import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { JOURNAL_RESTORABLE } from './journal-restorable';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Between, FindOptionsWhere, In, LessThan, Repository } from 'typeorm';
@@ -75,6 +76,13 @@ export interface JournalEntry {
   canRevert: boolean;
   /** A deletion since taken back: when. Null otherwise. */
   restoredAt: string | null;
+  /**
+   * A deletion that is the last word on a kept row, but whose restore says
+   * no (a task raised again, the week taken since): why, as the restore
+   * would answer — so the entry says it instead of offering a button that
+   * would (3 December 2026).
+   */
+  restoreRefusal?: RestoreRefusal;
   /** Which item this entry concerns; null when it cannot be resolved. */
   context: JournalContext | null;
 }
@@ -90,6 +98,23 @@ export interface JournalPage {
    */
   names: Record<string, string>;
 }
+
+/** Why a deletion cannot come back: a reason, and the restore's refusal. */
+export interface RestoreRefusal {
+  reason: string;
+  refusal?: { status: number; body: unknown };
+}
+
+/**
+ * Asks each kind's own restore, in a dry run, whether these deletions could
+ * come back. Lent by the audit-revert module (which knows the restores) so
+ * this module, imported by everyone, need not import them all.
+ */
+export type RestoreCheck = (
+  tenantId: string,
+  user: AuthenticatedUser,
+  logs: { id: string; entityType: string; entityId: string }[],
+) => Promise<Map<string, RestoreRefusal>>;
 
 export interface JournalFilters {
   limit?: number;
@@ -156,7 +181,18 @@ export class JournalService {
     private readonly attendanceRepo?: Repository<MeetingAttendance>,
   ) {}
 
-  async find(tenantId: string, filters: JournalFilters): Promise<JournalPage> {
+  private restoreCheck?: RestoreCheck;
+
+  /** Set once by AuditRevertService when the application starts. */
+  useRestoreCheck(check: RestoreCheck): void {
+    this.restoreCheck = check;
+  }
+
+  async find(
+    tenantId: string,
+    filters: JournalFilters,
+    user?: AuthenticatedUser,
+  ): Promise<JournalPage> {
     const limit = Math.min(Math.max(filters.limit ?? 50, 1), 200);
 
     const where: FindOptionsWhere<AuditLog> = { congregationId: tenantId };
@@ -177,6 +213,12 @@ export class JournalService {
       filters.restorable === '1' ||
       filters.restorable === 'true';
     const deletions = await this.deletionStates(tenantId);
+    const refusals = new Map<string, RestoreRefusal>();
+    // The filter must not list what would say no: every candidate is asked
+    // (they are few — about fifty deletions in 4½ months, most not kept).
+    if (wantRestorable && user) {
+      await this.askRestores(tenantId, user, deletions, refusals, null);
+    }
     if (wantRestorable) {
       const ids = [...deletions.restorable];
       // None at all: an id no row has, so the page is honestly empty.
@@ -237,6 +279,12 @@ export class JournalService {
     });
 
     const page = rows.slice(0, limit);
+    if (!wantRestorable && user) {
+      const onPage = new Set(
+        page.filter((r) => r.action === 'DELETE').map((r) => r.id),
+      );
+      await this.askRestores(tenantId, user, deletions, refusals, onPage);
+    }
     const nextCursor =
       rows.length > limit
         ? page[page.length - 1].createdAt.toISOString()
@@ -279,6 +327,9 @@ export class JournalService {
           row.action === 'DELETE'
             ? (deletions.restoredAt.get(row.id) ?? null)
             : null,
+        ...(refusals.has(row.id)
+          ? { restoreRefusal: refusals.get(row.id) }
+          : {}),
         context: contexts.get(row.id) ?? null,
       })),
       nextCursor,
@@ -295,11 +346,15 @@ export class JournalService {
   private async deletionStates(tenantId: string): Promise<{
     restorable: Set<string>;
     restoredAt: Map<string, string>;
+    /** What each restorable deletion is about. */
+    about: Map<string, { entityType: string; entityId: string }>;
   }> {
+    const about = new Map<string, { entityType: string; entityId: string }>();
     const restorable = new Set<string>();
     const restoredAt = new Map<string, string>();
     const manager = this.auditRepo.manager;
-    if (typeof manager?.query !== 'function') return { restorable, restoredAt };
+    if (typeof manager?.query !== 'function')
+      return { restorable, restoredAt, about };
     const types = Object.keys(JOURNAL_RESTORABLE);
     const rows = (await manager.query(
       `WITH d AS (
@@ -349,9 +404,39 @@ export class JournalService {
         [tenantId, list.map((c) => c.entityId)],
       )) as { id: string }[];
       const keptIds = new Set(kept.map((k) => k.id));
-      for (const c of list) if (keptIds.has(c.entityId)) restorable.add(c.log);
+      for (const c of list) {
+        if (!keptIds.has(c.entityId)) continue;
+        restorable.add(c.log);
+        about.set(c.log, { entityType: type, entityId: c.entityId });
+      }
     }
-    return { restorable, restoredAt };
+    return { restorable, restoredAt, about };
+  }
+
+  /**
+   * The restores' own word on the restorable deletions — all of them, or
+   * only `only`. A refused one leaves `restorable` and says why.
+   */
+  private async askRestores(
+    tenantId: string,
+    user: AuthenticatedUser,
+    deletions: {
+      restorable: Set<string>;
+      about: Map<string, { entityType: string; entityId: string }>;
+    },
+    refusals: Map<string, RestoreRefusal>,
+    only: Set<string> | null,
+  ): Promise<void> {
+    if (!this.restoreCheck) return;
+    const logs = [...deletions.restorable]
+      .filter((id) => !only || only.has(id))
+      .map((id) => ({ id, ...deletions.about.get(id)! }));
+    if (logs.length === 0) return;
+    const said = await this.restoreCheck(tenantId, user, logs);
+    for (const [id, why] of said) {
+      deletions.restorable.delete(id);
+      refusals.set(id, why);
+    }
   }
 
   /**
