@@ -940,7 +940,8 @@ export class TerritoryPartsController {
 
   /**
    * Taking and marking streets by a shared link. No limit of their own: the
-   * link is 24 random bytes, so there is nothing to guess, and a person
+   * link carries an HMAC-SHA256 signature (128 bits kept, see
+   * territory-splits.service.ts), so there is nothing to guess, and a person
    * marking a whole territory at once must not be stopped. The global limits
    * hold (3 December 2026; the decorators here were never read).
    */

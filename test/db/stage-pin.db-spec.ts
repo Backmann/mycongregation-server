@@ -52,6 +52,23 @@ describe('stage menu digits: wrong ones are counted per screen (real database)',
     expect((await unlock('4321')).status).toBe(429);
   });
 
+  it('a burst sent at once gets no more than five wrong tries compared', async () => {
+    const auth = h.app.get(AuthService);
+    (
+      auth as unknown as { stagePinWrong: Map<string, number[]> }
+    ).stagePinWrong.delete(stageId);
+    // One listening server: supertest otherwise opens one per request.
+    const srv = h.app.getHttpServer() as import('http').Server;
+    if (!srv.listening) {
+      await new Promise<void>((done) => srv.listen(0, '127.0.0.1', done));
+    }
+    const burst = await Promise.all(
+      Array.from({ length: 20 }, () => unlock('0000')),
+    );
+    expect(burst.filter((r) => r.status === 403)).toHaveLength(5);
+    expect(burst.filter((r) => r.status === 429)).toHaveLength(15);
+  });
+
   it('twenty wrong in an hour, spread out, also make it wait', async () => {
     const auth = h.app.get(AuthService);
     const wrong = (auth as unknown as { stagePinWrong: Map<string, number[]> })

@@ -12,8 +12,8 @@ import { join } from 'node:path';
  *
  * Five older ones were found that way and settled on 3 December 2026: the
  * invitation's two (the service holds limits sized for a hall), the stage
- * menu (now counted per screen in AuthService) and the territory links
- * (nothing to guess). None may come back.
+ * menu (now counted per screen in AuthService) and the territory part links
+ * (signed; nothing to guess). None may come back.
  */
 const LIMITERS = ['short', 'long'];
 

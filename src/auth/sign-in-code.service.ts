@@ -221,19 +221,27 @@ export class SignInCodeService {
       // And a letter, as for a password an administrator set: seven people
       // with notifications off would otherwise learn nothing (3 December
       // 2026). The time is the congregation's own.
+      // The code is made and journalled by now: nothing about the letter
+      // may turn that into a failure for the administrator.
       if (account.email) {
-        await this.mail?.sendSignInCodeByAdmin(
-          account.email,
-          account.uiLanguage,
-          await this.clockTime(
-            account.congregationId,
-            new Date(made.expiresAt),
-          ),
-          {
-            recipientName: (await this.users?.firstNameOf(account.id)) ?? null,
-            loginName: account.loginName,
-          },
-        );
+        try {
+          await this.mail?.sendSignInCodeByAdmin(
+            account.email,
+            account.uiLanguage,
+            await this.clockTime(
+              account.congregationId,
+              new Date(made.expiresAt),
+            ),
+            {
+              recipientName:
+                (await this.users?.firstNameOf(account.id)) ?? null,
+            },
+          );
+        } catch (err) {
+          this.logger.warn(
+            `sign-in-code letter not sent: ${(err as Error).message}`,
+          );
+        }
       }
     }
     return made;

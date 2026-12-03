@@ -186,12 +186,40 @@ describe('sign-in on another device by code (real database)', () => {
         timeZone: tz ?? 'Europe/Berlin',
       }),
     );
-    // His own code, made by himself: no letter.
+    // No address: no letter, and the code is still made.
     spy.mockClear();
-    await make();
-    expect(spy).not.toHaveBeenCalled();
-    spy.mockRestore();
     await h.sql(`UPDATE users SET email = NULL WHERE id = $1`, [user]);
+    expect(
+      (await h.as('admin').post(`/users/${user}/sign-in-code`)).status,
+    ).toBe(201);
+    expect(spy).not.toHaveBeenCalled();
+    // An administrator making one for himself through the same door: no
+    // letter to himself.
+    const [{ id: adminId }] = await h.sql<{ id: string }>(
+      `SELECT id FROM users WHERE login_name = 'dbtest-admin'`,
+    );
+    await h.sql(
+      `UPDATE users SET email = 'admin@example.invalid' WHERE id = $1`,
+      [adminId],
+    );
+    expect(
+      (await h.as('admin').post(`/users/${adminId}/sign-in-code`)).status,
+    ).toBe(201);
+    expect(spy).not.toHaveBeenCalled();
+    // A letter that fails does not fail the code.
+    spy.mockRejectedValueOnce(new Error('smtp down'));
+    await h.sql(
+      `UPDATE users SET email = 'kod.brat@example.invalid' WHERE id = $1`,
+      [user],
+    );
+    expect(
+      (await h.as('admin').post(`/users/${user}/sign-in-code`)).status,
+    ).toBe(201);
+    spy.mockRestore();
+    await h.sql(`UPDATE users SET email = NULL WHERE id IN ($1, $2)`, [
+      user,
+      adminId,
+    ]);
   });
 
   it('the owner’s account is not another administrator’s to open', async () => {

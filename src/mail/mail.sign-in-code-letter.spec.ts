@@ -28,13 +28,16 @@ describe('the letter about a sign-in code made by an administrator', () => {
     const { service, sent } = build();
     await service.sendSignInCodeByAdmin('a@b.org', lang, '17:32', {
       recipientName: 'Вера',
+      // Even if a caller passes it: this person gets in with the code.
       loginName: 'sidorova.vera',
     });
     expect(sent).toHaveLength(1);
     for (const part of [sent[0].html, sent[0].text]) {
       expect(part).toContain(until);
       expect(part).toContain(out);
-      expect(part).toContain('sidorova.vera');
+      // Nothing that sends him to a name and a password (review, 3 Dec).
+      expect(part).not.toContain('sidorova.vera');
+      expect(part).not.toMatch(/тем же именем|same name|gleichen Namen/);
       expect(part).not.toContain('{{time}}');
       expect(part).not.toMatch(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/);
     }
