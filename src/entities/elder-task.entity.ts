@@ -58,6 +58,9 @@ export type TaskAssigneeKind =
   | 'service_committee'
   | 'body_of_elders';
 
+/** One is enough, or each marks his own (R-12). */
+export type TaskCompletion = 'any' | 'each';
+
 /** The recurring things the app puts on the calendar itself. */
 export type TaskKind =
   | 'accounts_audit'
@@ -169,6 +172,14 @@ export class ElderTask {
 
   @Column({ type: 'date', nullable: true })
   dueDate!: string | null;
+
+  /**
+   * When there are several to do it: «any» — one is enough, the first
+   * «Сделано» closes it; «each» — every one marks his own, and the task
+   * closes when the last of them has (R-12, 3 December 2026).
+   */
+  @Column({ type: 'varchar', length: 4, default: 'any' })
+  completion!: TaskCompletion;
 
   @Column({ type: 'varchar', length: 10, default: 'open' })
   status!: 'open' | 'done';

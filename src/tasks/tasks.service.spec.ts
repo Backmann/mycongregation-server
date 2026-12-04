@@ -71,7 +71,12 @@ function svc(tasks: ElderTask[], meetings: EldersMeeting[]) {
     // Publishers — only reached when a task names brothers, which the agenda
     // tests never do.
     { find: async () => [] } as never,
-    { membersOfKind: async () => [] } as never,
+    // Whom each task reaches is not what the agenda tests are about.
+    {
+      resolve: async (_c: string, rows: unknown[]) =>
+        rows.map((task) => ({ task, recipients: [], members: [] })),
+      marksOf: async () => new Map(),
+    } as never,
     { announceAssignment: async () => undefined } as never,
     {
       logCreate: async () => undefined,

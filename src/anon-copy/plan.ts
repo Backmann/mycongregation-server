@@ -390,11 +390,20 @@ export const PLAN: Record<string, TablePlan> = {
   elder_tasks: table(
     copy(`id congregation_id area assignee_publisher_id due_date status
       done_at done_by_id elders_meeting_id created_by_id created_at
-      updated_at assignee_kind due_time kind kind_period deleted_at`),
+      updated_at assignee_kind due_time kind kind_period deleted_at
+      completion`),
     { title: 'label:Задача' },
     remove('details'),
   ),
   elder_task_assignees: copy('task_id publisher_id'),
+  // Whom a task is for beyond named brothers, and who marked it done (R-12):
+  // offices, groups and ids — no words.
+  elder_task_recipients: copy(
+    'id task_id kind responsibility_type service_group_id position',
+  ),
+  elder_task_marks: copy(
+    'task_id recipient_key publisher_id by_user_id done_at',
+  ),
   elder_task_calendar_log: copy('congregation_id kind period created_at'),
   elders_meetings: table(
     copy(`id congregation_id date start_time created_by_id created_at

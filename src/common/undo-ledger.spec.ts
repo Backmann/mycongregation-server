@@ -17,6 +17,7 @@ const UNDONE_OTHERWISE: Record<string, string> = {
   'cleaning DELETE': 'the same group assigned again',
   'duties DELETE :id/place': 'POST duties/:id/restore brings the rows back',
   'local-needs DELETE :id/used': 'itself takes back «used»',
+  'me DELETE tasks/:id/done': 'itself takes back «Сделано» (R-12)',
   'meeting-moves DELETE :week/:kind': 'itself takes a move back',
   'service-groups DELETE :id/publishers/:publisherId':
     'POST service-groups/:id/restore brings the group back',

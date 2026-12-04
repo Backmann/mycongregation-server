@@ -1,4 +1,15 @@
-import { Body, Controller, Get, HttpCode, Patch, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  NotFoundException,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+} from '@nestjs/common';
 import { MeService } from './me.service';
 import { MePendingService } from './me-pending.service';
 import { DataRightsService } from './data-rights.service';
@@ -111,6 +122,45 @@ export class MeController {
     const card = (me as { publisher?: { id?: string } })?.publisher;
     if (!card?.id) return [];
     return this.tasks.myTasks(tenantId, card.id);
+  }
+
+  /**
+   * «Сделано» from the one who does it (R-12, 3 December 2026). Only a task
+   * that reaches him today — refused by the service otherwise. One is
+   * enough: it closes under his name. Each his own: his mark is kept, and the
+   * last one closes it.
+   */
+  @Post('tasks/:id/done')
+  @HttpCode(200)
+  async markTaskDone(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const card = await this.myCard(tenantId, user);
+    return this.tasks.markDone(tenantId, id, card, user.id);
+  }
+
+  /** «Отменить» — his own mark, and the closing it caused; nothing else. */
+  @Delete('tasks/:id/done')
+  async unmarkTaskDone(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const card = await this.myCard(tenantId, user);
+    return this.tasks.unmarkDone(tenantId, id, card, user.id);
+  }
+
+  /** The caller's own card; without one there is no task of his. */
+  private async myCard(
+    tenantId: string,
+    user: AuthenticatedUser,
+  ): Promise<string> {
+    const me = await this.service.myPublisher(tenantId, user.id);
+    const id = (me as { publisher?: { id?: string } })?.publisher?.id;
+    if (!id) throw new NotFoundException('Task not found');
+    return id;
   }
 
   /**
