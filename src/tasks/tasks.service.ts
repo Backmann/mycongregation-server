@@ -764,6 +764,15 @@ export class TasksService {
     return task;
   }
 
+  /** Every named brother on the task, removed cards too (see updateTask). */
+  private async linkedIn(m: EntityManager, taskId: string): Promise<string[]> {
+    const rows: { id: string }[] = await m.query(
+      `SELECT "publisher_id" AS id FROM "elder_task_assignees" WHERE "task_id" = $1`,
+      [taskId],
+    );
+    return rows.map((r) => r.id);
+  }
+
   private marksIn(m: EntityManager, taskId: string): Promise<ElderTaskMark[]> {
     return m.getRepository(ElderTaskMark).find({ where: { taskId } });
   }
@@ -965,6 +974,9 @@ export class TasksService {
     });
     if (!entity) throw new NotFoundException('Task not found');
     const rowsBefore = await this.rowKeys(entity.id);
+    // The names this edit was made against; a link it never saw is not its
+    // to take away (see the save below).
+    const seen = new Set((entity.assignees ?? []).map((a) => a.id));
     const held = [
       ...(entity.assignees ?? []).map((a) => a.id),
       entity.assigneePublisherId,
@@ -1055,7 +1067,31 @@ export class TasksService {
       const fresh = await this.locked(m, congregationId, id);
       applyStatus(fresh);
       const reopening = fresh.status === 'done' && entity.status === 'open';
+      // A brother whose card was removed is not in the loaded names, and
+      // TypeORM 1.x compares them with every link, his too, so the save
+      // would take him off the task: «Отменить» on his card would then bring
+      // him back without it (review of the 1.x upgrade, 4 December 2026).
+      // He keeps his place, as under 0.3, while the task is for named
+      // brothers. Moved to others — a body, an office, a group — with no
+      // names left, it is no longer his, and he does not come back to it.
+      // Read under the lock and against what this edit saw, not «removed
+      // now»: a card restored, or a brother added by another edit, in the
+      // moment between the read and the lock is kept the same way.
+      const away = (await this.linkedIn(m, id)).filter((p) => !seen.has(p));
       const row = await m.getRepository(ElderTask).save(entity);
+      const movedToOthers =
+        row.assigneeKind !== 'people' ||
+        (dto.assigneePublisherIds?.length === 0 &&
+          (plan ? plan.rows.length : rowsBefore.length) > 0);
+      if (away.length && !movedToOthers) {
+        await m
+          .createQueryBuilder()
+          .insert()
+          .into('elder_task_assignees', ['task_id', 'publisher_id'])
+          .values(away.map((p) => ({ task_id: id, publisher_id: p })))
+          .orIgnore()
+          .execute();
+      }
       if (plan) await this.writeRows(m, row.id, plan.rows);
       // The body reopens what it holds is not done: the marks go with the
       // close, and those it is for mark again. They stay in the journal.

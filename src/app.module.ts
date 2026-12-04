@@ -116,8 +116,8 @@ import { AnnouncementsModule } from './announcements/announcements.module';
         entities: [join(__dirname, '**', '*.entity.{ts,js}')],
         migrations: [join(__dirname, 'migrations', '*.{ts,js}')],
         namingStrategy: new SnakeNamingStrategy(),
-        // A null or undefined in a find's where: skipped or refused —
-        // common/where-values.ts (WHERE_INVALID_VALUES).
+        // A null or undefined in a where is refused, always —
+        // common/where-values.ts (WHERE_INVALID_VALUES no longer switches it).
         invalidWhereValuesBehavior: invalidWhereValuesBehavior(),
         synchronize: false,
         autoLoadEntities: true,
