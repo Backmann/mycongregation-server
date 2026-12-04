@@ -1017,6 +1017,18 @@ describe('territory assignments (real database)', () => {
       expect(
         s13.territories.flatMap((t) => t.assignments).some((x) => x.monthOnly),
       ).toBe(true);
+      // The holder's name corrected, the end sent again as it was (the
+      // record sheet sends it all): still «only the month».
+      const same = await h.as('keeper').patch(`/territories/assignments/${a}`, {
+        holderName: 'Держатель Другой',
+        completedOn: given,
+      });
+      expect(same.status).toBe(200);
+      const [kept] = await h.sql<{ month: boolean }>(
+        `SELECT ended_month_only AS month FROM territory_assignments WHERE id = $1`,
+        [a],
+      );
+      expect(kept.month).toBe(true);
       // Corrected to an exact day: no longer «only the month».
       const fix = await h.as('keeper').patch(`/territories/assignments/${a}`, {
         completedOn: addDays(given, 3),

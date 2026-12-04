@@ -1410,6 +1410,10 @@ export class TerritoryAssignmentsService {
     const oldAssignedOn = a.assignedOn;
     const oldDueOn = a.dueOn;
     const wasHeld = !a.completedOn && !a.returnedOn;
+    // The end as it was: sent again unchanged (a correction of the holder or
+    // the day given out), «only the month» stays as it was.
+    const oldEnd = a.completedOn ?? a.returnedOn;
+    const oldMonthOnly = a.endedMonthOnly;
     if (dto.reopen) {
       a.completedOn = null;
       a.returnedOn = null;
@@ -1436,10 +1440,14 @@ export class TerritoryAssignmentsService {
     // first day, or the day given out later in that month (4 December 2026).
     if (dto.completedOn !== undefined || dto.returnedOn !== undefined) {
       const endOn = (a.completedOn ?? a.returnedOn)!;
-      const fixed = this.endDay(endOn, dto.monthOnly, a, true);
-      if (a.completedOn) a.completedOn = fixed;
-      else a.returnedOn = fixed;
-      a.endedMonthOnly = dto.monthOnly === true;
+      if (dto.monthOnly === undefined && endOn === oldEnd) {
+        a.endedMonthOnly = oldMonthOnly;
+      } else {
+        const fixed = this.endDay(endOn, dto.monthOnly, a, true);
+        if (a.completedOn) a.completedOn = fixed;
+        else a.returnedOn = fixed;
+        a.endedMonthOnly = dto.monthOnly === true;
+      }
     }
     const end = a.completedOn ?? a.returnedOn;
     const open = !end;

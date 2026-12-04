@@ -226,6 +226,7 @@ describe('territory duty (real database)', () => {
       expect.objectContaining({
         number: 'D02',
         completedOn: addDays(lastYear, 40),
+        monthOnly: false,
       }),
     ]);
   });
