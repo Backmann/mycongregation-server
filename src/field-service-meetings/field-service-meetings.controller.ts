@@ -22,6 +22,7 @@ import { CreateFieldServiceMeetingDto } from './dto/create-field-service-meeting
 import {
   CancelFieldServiceMeetingDto,
   RestoreFieldServiceMeetingDto,
+  UndeleteFieldServiceMeetingDto,
 } from './dto/cancel-field-service-meeting.dto';
 import { UpdateFieldServiceMeetingDto } from './dto/update-field-service-meeting.dto';
 import { QueryFieldServiceMeetingsDto } from './dto/query-field-service-meetings.dto';
@@ -196,6 +197,21 @@ export class FieldServiceMeetingsController {
     @Body() dto: RestoreFieldServiceMeetingDto,
   ) {
     return this.service.restore(congregationId, id, dto);
+  }
+
+  /** «Отменить» after a delete: the same meeting comes back. */
+  @Post(':id/undelete')
+  @UseGuards(ResponsibilityGuard)
+  @RequireResponsibility(
+    ResponsibilityType.SERVICE_OVERSEER,
+    ResponsibilityType.SERVICE_OVERSEER_ASSISTANT,
+  )
+  undelete(
+    @TenantId() congregationId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UndeleteFieldServiceMeetingDto,
+  ) {
+    return this.service.undelete(congregationId, id, dto.confirmConflicts);
   }
 
   @Delete(':id')

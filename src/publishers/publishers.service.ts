@@ -217,6 +217,12 @@ export interface AccessSummary {
   canViewPrivateData: boolean | null;
 }
 
+/** Tables whose deleted rows are kept only for «Отменить» (30 November 2026). */
+const KEPT_FOR_UNDO: ReadonlySet<string> = new Set([
+  'auxiliary_pioneers',
+  'field_service_meetings',
+]);
+
 @Injectable()
 export class PublishersService {
   private readonly logger = new Logger(PublishersService.name);
@@ -1534,6 +1540,33 @@ export class PublishersService {
     return this.pioneerSpells.history(tenantId, id, today);
   }
 
+  /** «Отменить» after removing a past spell. */
+  async restorePastPioneerSpell(
+    tenantId: string,
+    id: string,
+    spellId: string,
+    actorUserId?: string,
+  ): Promise<PioneerHistory> {
+    const publisher = await this.findOne(tenantId, id);
+    const today = await this.clock.todayFor(tenantId);
+    const back = await this.pioneerSpells.restorePast({
+      congregationId: tenantId,
+      publisherId: id,
+      spellId,
+      todayIso: today,
+    });
+    if (back) {
+      await this.journalPioneerHistory(
+        tenantId,
+        publisher,
+        actorUserId,
+        null,
+        back,
+      );
+    }
+    return this.pioneerSpells.history(tenantId, id, today);
+  }
+
   /** A closed spell written in error, taken out. */
   async removePastPioneerSpell(
     tenantId: string,
@@ -2166,8 +2199,15 @@ export class PublishersService {
       // Table and column names come from information_schema, never from a
       // request; quoted all the same.
       const selfRef = fk.table_name === 'publishers' ? ' AND "id" <> $1' : '';
+      // A deleted period or meeting, kept 30 days only for «Отменить», does
+      // not hold the card (30 November 2026): the purge takes it along
+      // (CASCADE) or lets go of its conductor (SET NULL), as before, when
+      // the row was erased at once.
+      const live = KEPT_FOR_UNDO.has(fk.table_name)
+        ? ' AND "deleted_at" IS NULL'
+        : '';
       const rows: { n: string }[] = await mgr.query(
-        `SELECT COUNT(*)::text AS n FROM "${fk.table_name}" WHERE "${fk.column_name}" = $1${selfRef}`,
+        `SELECT COUNT(*)::text AS n FROM "${fk.table_name}" WHERE "${fk.column_name}" = $1${selfRef}${live}`,
         [id],
       );
       const n = Number(rows[0]?.n ?? '0');

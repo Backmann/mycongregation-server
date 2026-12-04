@@ -3,9 +3,13 @@ import { Throttle } from '@nestjs/throttler';
 import {
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
+  Param,
+  ParseUUIDPipe,
   HttpCode,
+  HttpException,
   HttpStatus,
   Patch,
   Post,
@@ -31,6 +35,8 @@ import {
 import { Public } from './decorators/public.decorator';
 import { StageAllowed } from '../common/stage';
 import { StageUnlockDto } from './dto/stage-unlock.dto';
+import { SignInCodeDto } from './dto/sign-in-code.dto';
+import { SignInCodeService } from './sign-in-code.service';
 import { refusal } from '../common/errors/refusal';
 import { CurrentUser } from './decorators/current-user.decorator';
 import type { AuthenticatedUser } from './decorators/current-user.decorator';
@@ -49,6 +55,7 @@ export class AuthController {
     private readonly authService: AuthService,
     private readonly usersService: UsersService,
     private readonly config: ConfigService,
+    private readonly signInCodes: SignInCodeService,
   ) {}
 
   private get cookieOpts() {
@@ -175,10 +182,12 @@ export class AuthController {
    * Public by necessity — nobody has a session yet, that is the point of it —
    * and rate-limited hard for the same reason. The code alone says who this
    * is, so no address is asked for: the people this door was built for have
-   * none. Guessing is limited per source, here and in the service.
+   * none. Guessing is limited per source in the service — thirty tries per
+   * address per fifteen minutes, sized for a hall's one Wi-Fi. The decorator
+   * that said ten was never read and would have contradicted it; it went on
+   * 3 December 2026 (src/common/throttle-names.spec.ts).
    */
   @Public()
-  @Throttle({ default: { limit: 10, ttl: 600000 } })
   @HttpCode(HttpStatus.OK)
   @Post('invite/redeem')
   async redeemInvite(
@@ -203,12 +212,12 @@ export class AuthController {
    * A fresh invitation code, asked for by the person who needs it.
    *
    * Answers 200 and the same body no matter what happened — see
-   * AuthService.resendInvite. Throttled harder than redeeming: sending mail on
-   * a stranger's behalf deserves a tighter leash than guessing a code, which
+   * AuthService.resendInvite. Throttled harder than redeeming, in the service:
+   * three an hour for one name, thirty from one address — sending mail on a
+   * stranger's behalf deserves a tighter leash than guessing a code, which
    * dies on its own after five tries.
    */
   @Public()
-  @Throttle({ default: { limit: 3, ttl: 600000 } })
   @HttpCode(HttpStatus.OK)
   @Post('invite/resend')
   async resendInvite(@Body() dto: ResendInviteDto, @Req() req: Request) {
@@ -232,6 +241,76 @@ export class AuthController {
     return this.usersService.signedInPlaces(user.id, user.sessionFamilyId);
   }
 
+  /** «Выйти там»: one of one's own sign-ins ended from here. */
+  @Delete('sessions/:id')
+  signOutPlace(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.signInCodes.signOutPlace(user, id);
+  }
+
+  /**
+   * «Войти на другом устройстве» (3 December 2026): a code made here, to be
+   * typed or scanned where one wants to be signed in. Not on the stage
+   * screen — it has no @StageAllowed.
+   */
+  @Post('sign-in-codes')
+  createSignInCode(@CurrentUser() user: AuthenticatedUser) {
+    return this.signInCodes.create(user);
+  }
+
+  /** How the code shown here is doing: waiting, used (where), expired. */
+  @Get('sign-in-codes/:id')
+  signInCodeStatus(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.signInCodes.status(user, id);
+  }
+
+  @Delete('sign-in-codes/:id')
+  cancelSignInCode(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.signInCodes.cancel(user, id);
+  }
+
+  /**
+   * Would this code let one in — asked before it is spent, so the page a
+   * camera opens can ask «где войти?» first. Public by necessity. Codes
+   * that never existed are counted by the service (twenty per address per
+   * ten minutes); this limit is only against floods. Named `long`: the
+   * limiters here are `short` and `long`, and a `default` key is read by
+   * nobody (src/common/throttle-names.spec.ts).
+   */
+  @Public()
+  @Throttle({ long: { limit: 60, ttl: 600_000 } })
+  @HttpCode(HttpStatus.OK)
+  @Post('code/check')
+  checkSignInCode(@Body() dto: SignInCodeDto, @Req() req: Request) {
+    return this.signInCodes.check(dto.code, clientIp(req));
+  }
+
+  /** The code spent here: this device is signed in. */
+  @Public()
+  @Throttle({ long: { limit: 60, ttl: 600_000 } })
+  @HttpCode(HttpStatus.OK)
+  @Post('code/redeem')
+  async redeemSignInCode(
+    @Body() dto: SignInCodeDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.signInCodes.redeem(
+      dto.code,
+      clientIp(req),
+      readClient(req.headers['user-agent'], req.headers[CLIENT_HEADER]),
+    );
+    return this.deliverTokens(req, res, result);
+  }
+
   @Get('me')
   @StageAllowed()
   async me(@CurrentUser() user: AuthenticatedUser) {
@@ -251,22 +330,31 @@ export class AuthController {
 
   /**
    * The stage screen's menu opens with its digits (common/stage.ts). Asked
-   * of the server, not checked on the device, and few tries a minute: four
-   * digits are guessed in minutes by a patient child otherwise.
+   * of the server, not checked on the device, and few tries: four digits are
+   * guessed in half an hour by a script otherwise. The count is the
+   * service's, per screen and of wrong digits only (UsersService.takeStagePinTry)
+   * — the decorator that stood here was never read (3 December 2026).
    */
   @Post('stage/unlock')
   @StageAllowed()
-  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   async stageUnlock(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: StageUnlockDto,
   ): Promise<{ ok: true }> {
+    const ticket = this.usersService.takeStagePinTry(user.id);
+    if (ticket === null) {
+      throw new HttpException(
+        { code: 'RATE_LIMITED' },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
     if (!(await this.usersService.stagePinMatches(user.id, dto.pin))) {
       throw new ForbiddenException(
         refusal('STAGE_PIN_WRONG', 'These are not the digits of this screen.'),
       );
     }
+    this.usersService.giveBackStagePinTry(user.id, ticket);
     return { ok: true };
   }
 

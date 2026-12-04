@@ -1,11 +1,27 @@
-import type { DataSource, EntityTarget, ObjectLiteral } from 'typeorm';
+import { ConductLive } from '../entities/conduct-live.entity';
+import { ConductRun } from '../entities/conduct-run.entity';
+import { MeetingSettings } from '../entities/meeting-settings.entity';
+import { CartLocation } from '../entities/cart-location.entity';
+import { CircuitOverseer } from '../entities/circuit-overseer.entity';
+import { Hall } from '../entities/hall.entity';
+import { IsNull } from 'typeorm';
+import type {
+  DataSource,
+  EntityTarget,
+  FindOperator,
+  ObjectLiteral,
+} from 'typeorm';
 import { Absence } from '../entities/absence.entity';
 import { Assignment } from '../entities/assignment.entity';
 import { AssignmentNotice } from '../entities/assignment-notice.entity';
 import { AuxPioneerApplication } from '../entities/aux-pioneer-application.entity';
+import { AuxiliaryPioneer } from '../entities/auxiliary-pioneer.entity';
 import { CartWeek } from '../entities/cart-week.entity';
 import { CleaningAssignment } from '../entities/cleaning-assignment.entity';
 import { CoVisitItem } from '../entities/co-visit-item.entity';
+import { ElderTask } from '../entities/elder-task.entity';
+import { PioneerSpell } from '../entities/pioneer-spell.entity';
+import { TerritoryNoCall } from '../entities/territory-no-call.entity';
 import { Duty } from '../entities/duty.entity';
 import { ExternalCongregation } from '../entities/external-congregation.entity';
 import { FieldServiceMeeting } from '../entities/field-service-meeting.entity';
@@ -24,6 +40,9 @@ import { SpecialEvent } from '../entities/special-event.entity';
 import { TalkExchange } from '../entities/talk-exchange.entity';
 import { TerritoryRequest } from '../entities/territory-request.entity';
 import { TerritoryAssignment } from '../entities/territory-assignment.entity';
+import { TerritoryBusiness } from '../entities/territory-business.entity';
+import { TerritorySplit } from '../entities/territory-split.entity';
+import { TerritoryRecutProposal } from '../entities/territory-recut.entity';
 import {
   anonymiseNamesBefore,
   countLinesBefore,
@@ -72,8 +91,18 @@ export interface DatedRule {
   keep: RetentionKeep;
   /** Extra condition, as a property → value pair. */
   only?: Record<string, string>;
+  /**
+   * A row whose `column` is empty is dated by this property instead (an
+   * absence without an end is one day long: it ends on its start).
+   */
+  emptyMeans?: string;
   /** Rows that leave with this one through ON DELETE CASCADE. */
   cascades?: string[];
+  /**
+   * Switched on: removed every night, not only counted (R-20, 28 November
+   * 2026: switched on one by one, each once its counts were seen).
+   */
+  on?: true;
 }
 
 export interface SoftDeletedRule {
@@ -88,6 +117,20 @@ export interface SoftDeletedRule {
    * RESTRICTs, or rows that reference this one and would lose their name.
    */
   caution?: string;
+  /**
+   * What still holds the row, whatever its age: the row stays while this
+   * says so (property → operator, joined with AND to the age).
+   */
+  keepWhile?: Record<string, FindOperator<unknown>>;
+  /**
+   * The ids still held by living rows, read in plain SQL with the tables
+   * named: they stay whatever their age.
+   */
+  heldIds?: (ds: DataSource, congregationId: string) => Promise<string[]>;
+  /** Plain words for what keepWhile keeps, for the preview. */
+  kept?: string;
+  /** Switched on: erased every night (R-20), see DatedRule.on. */
+  on?: true;
 }
 
 /**
@@ -130,7 +173,7 @@ export async function deleteAnnouncementsBefore(
   before: string,
 ): Promise<number> {
   const res = (await ds.query(
-    `DELETE FROM meeting_announcements WHERE congregation_id = $1 AND week_start_date < $2::date`,
+    `DELETE FROM meeting_announcements /* deleted_at: kept ones go with their week too */ WHERE congregation_id = $1 AND week_start_date < $2::date`,
     [congregationId, before],
   )) as [unknown, number];
   // The «not needed» marks of suggestions leave with their weeks (R-09).
@@ -145,6 +188,170 @@ const SCHEDULE =
   '§19: «Расписание встреч и список назначений — хранить не следует»; ' +
   'решение 31.10.2026 — 12 месяцев, ради очерёдности';
 const TWELVE_MONTHS: RetentionKeep = { months: 12 };
+
+/** The soft-deleted kinds erased every night (R-20) — keys without «deleted:». */
+const ERASED_NOW: ReadonlySet<string> = new Set([
+  'assignments',
+  'absences',
+  // Kept when deleted only since 30 November 2026, for «Отменить»; nothing
+  // points at either row, so there was nothing old to look at first.
+  'auxiliary-pioneers',
+  'field-service-meetings',
+  // Kept when deleted only since 2 December 2026, for «Отменить»; nothing
+  // points at any of them (a task's brothers go with it).
+  'elder-tasks',
+  'pioneer-spells',
+  'territory-no-calls',
+  // A removed S-13 line: its own walk marks go with it (CASCADE); nothing
+  // else points at a line.
+  'territory-lines',
+  // Undo stage 2 (3 December 2026): nothing points at any of them that a
+  // delete did not already let go of (an elders' meeting's hall is a plain
+  // id; a place is deleted only unused; a wiped run is the week's own).
+  'announcements',
+  'halls',
+  'circuit-overseers',
+  'cart-locations',
+  'meeting-settings',
+  'conduct-runs',
+  'conduct-live',
+  'special-events',
+  'talk-exchange',
+  'visiting-speakers',
+  // Undo stage 3 (3 December 2026): a business's marks are its own
+  // (CASCADE); nothing points at a division; a proposal's remarks go with
+  // it (CASCADE).
+  'territory-businesses',
+  'territory-splits',
+  'territory-recut-proposals',
+]);
+
+/**
+ * A deleted row is not always rubbish (review of R-20 step 1, 28 November
+ * 2026): `deleted_at` also holds what a living visit took away and will give
+ * back. The column of the row itself stays outside every subquery, so no
+ * column of the subquery can stand in for it.
+ */
+const ids = async (
+  ds: DataSource,
+  sql: string,
+  congregationId: string,
+): Promise<string[]> =>
+  ((await ds.query(sql, [congregationId])) as { id: string }[]).map(
+    (r) => r.id,
+  );
+
+/**
+ * Deleted kinds whose undo is short and whose content is personal: kept no
+ * longer than the undo needs (review of undo stage 1, 2 December 2026). A
+ * «do not call» address comes back for ten minutes only; before stage 1 a
+ * delete erased it at once, as the review of addresses expects.
+ */
+const SHORT_KEEP: Readonly<
+  Record<string, Pick<SoftDeletedRule, 'keep' | 'basis'>>
+> = {
+  'territory-no-calls': {
+    keep: { days: 1 },
+    basis:
+      'Снятый адрес «не посещать» не хранят; день — только ради «Отменить» (10 минут)',
+  },
+  // A wiped meeting run: kept only for «Отменить»; a result itself lives
+  // four days.
+  'conduct-runs': {
+    keep: { days: 1 },
+    basis: 'Стёртая проба ведения встречи; день — только ради «Отменить»',
+  },
+  'conduct-live': {
+    keep: { days: 1 },
+    basis: 'Стёртая проба ведения встречи; день — только ради «Отменить»',
+  },
+  'territory-recut-proposals': {
+    keep: { days: 1 },
+    basis:
+      'Удалённое предложение перенарезки с замечаниями братьев; день — только ради «Отменить» (10 минут)',
+  },
+  'territory-splits': {
+    keep: { days: 1 },
+    basis: 'Деление участка на день, снятое; день — только ради «Отменить»',
+  },
+  'territory-lines': {
+    keep: { days: 1 },
+    basis:
+      'Строка S-13, удалённая как ошибочная; день — только ради «Отменить» (10 минут)',
+  },
+};
+
+const STILL_NEEDED: Readonly<
+  Record<string, Pick<SoftDeletedRule, 'keepWhile' | 'heldIds' | 'kept'>>
+> = {
+  // A part hidden by a circuit overseer's visit (co-visit-template hidePart)
+  // comes back when the visit is moved or taken away (revert, restore by id);
+  // any part a visit's revert data names stays, as an older visit without
+  // meeting marks tells the meetings it shaped from those rows (appliedKinds).
+  // A part someone was told about (a mark in assignment_notices) is how he
+  // learns it was taken off him (staleMarks); a removal still waiting for the
+  // programme notice of a meeting not yet held is said in it (changed). Both
+  // let go by themselves: marks of a past meeting go every evening.
+  // (Review of the readers, 28 November 2026.)
+  assignments: {
+    heldIds: (ds, congregationId) =>
+      ids(
+        ds,
+        `SELECT DISTINCT op->>'id' AS id FROM special_events e,
+           jsonb_array_elements(CASE WHEN jsonb_typeof(e.co_revert_data) = 'array'
+             THEN e.co_revert_data ELSE '[]'::jsonb END) op
+         WHERE e.congregation_id = $1
+           AND op->>'id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+         UNION SELECT item_id::text FROM assignment_notices
+         WHERE congregation_id = $1 AND item_type = 'part'
+         UNION SELECT id::text FROM assignments
+         WHERE congregation_id = $1 AND deleted_at IS NOT NULL
+           AND changed_since_publish AND week_start_date >= current_date - 7`,
+        congregationId,
+      ),
+    kept: 'кроме частей, которые скрыл визит районного, и снятых частей, о которых ещё не сказали',
+  },
+  // An entry set aside by a visit, or the overseer's own, comes back with
+  // its note and host when the visit leaves the week or returns
+  // (returnEntry, circuitVisitApplied); one removed with its programme line
+  // comes back with the line. The visit links are foreign keys: a set one
+  // points at an event that still exists, and erasing the event clears it.
+  'talk-exchange': {
+    keepWhile: { setAsideBy: IsNull(), circuitVisitId: IsNull() },
+    heldIds: (ds, congregationId) =>
+      ids(
+        ds,
+        `SELECT DISTINCT talk_exchange_id AS id FROM assignments
+         WHERE congregation_id = $1 AND talk_exchange_id IS NOT NULL`,
+        congregationId,
+      ),
+    kept: 'кроме записей, которые отложил визит или на которые ещё указывает строка программы',
+  },
+  // A card still named by an entry, a part, a card merged into it, or the
+  // speaker a visit took off his slot and puts back on revert (op 'speaker':
+  // erased, the put-back breaks its foreign key and the visit cannot be
+  // taken away). An entry may carry only the card, and merged cards would
+  // come back as duplicates.
+  'visiting-speakers': {
+    heldIds: (ds, congregationId) =>
+      ids(
+        ds,
+        `SELECT visiting_speaker_id AS id FROM talk_exchange
+           WHERE congregation_id = $1 AND visiting_speaker_id IS NOT NULL
+         UNION SELECT visiting_speaker_id FROM assignments
+           WHERE congregation_id = $1 AND visiting_speaker_id IS NOT NULL
+         UNION SELECT merged_into_id FROM visiting_speakers
+           WHERE congregation_id = $1 AND merged_into_id IS NOT NULL
+         UNION SELECT (op->'prev'->>'visitingSpeakerId')::uuid FROM special_events e,
+           jsonb_array_elements(CASE WHEN jsonb_typeof(e.co_revert_data) = 'array'
+             THEN e.co_revert_data ELSE '[]'::jsonb END) op
+         WHERE e.congregation_id = $1 AND op->>'op' = 'speaker'
+           AND op->'prev'->>'visitingSpeakerId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'`,
+        congregationId,
+      ),
+    kept: 'кроме карточек, на которые ещё ссылаются записи, части, объединённые карточки или визит районного',
+  },
+};
 
 export const RETENTION_RULES: RetentionRule[] = [
   {
@@ -267,10 +474,13 @@ export const RETENTION_RULES: RetentionRule[] = [
     kind: 'dated',
     key: 'absences',
     what: 'Отсутствия',
-    basis: 'Решение 31.10.2026 — месяц после окончания',
+    basis:
+      'Решение 31.10.2026 — месяц после окончания; 28.11.2026 (Р-21) — три месяца: недавнее видно при разговоре с братом',
     entity: Absence,
     column: 'endDate',
-    keep: { months: 1 },
+    emptyMeans: 'startDate',
+    keep: { months: 3 },
+    on: true,
   },
   {
     kind: 'dated',
@@ -355,7 +565,7 @@ export const RETENTION_RULES: RetentionRule[] = [
       Number(
         (
           await ds.query(
-            `SELECT COUNT(*)::int AS n FROM meeting_announcements WHERE congregation_id = $1 AND week_start_date < $2::date`,
+            `SELECT COUNT(*)::int AS n FROM meeting_announcements /* deleted_at: kept ones go with their week too */ WHERE congregation_id = $1 AND week_start_date < $2::date`,
             [congregationId, before],
           )
         )[0]?.n ?? 0,
@@ -368,21 +578,53 @@ export const RETENTION_RULES: RetentionRule[] = [
   // «Deleted» rows stay in the table so a deletion can be undone. After
   // thirty days the undo window is over and the row goes for good
   // (decision of 31 October 2026).
+  //
+  // Erased every night since R-20 (28 November 2026) — those whose counts
+  // were seen on the live data. What a living row still leans on stays
+  // (STILL_NEEDED); the rest goes with what is its own:
+  //  - assignments: nothing points at one; a part hidden by a visit stays;
+  //  - absences: nothing points at one;
+  //  - special-events: its own visit items, folder, Memorial rows and the
+  //    absences made for it go with it (CASCADE); a talk set aside for it
+  //    or tied to its visit is freed (SET NULL) and goes the next night;
+  //  - talk-exchange: an absence only loses the link; one a programme line
+  //    or a visit still holds stays;
+  //  - visiting-speakers: only cards nothing names any more; pairs said to
+  //    be two people go with them.
+  // The others stay counted until rows appear and are looked at: groups and
+  // external congregations still referenced by living rows (SET NULL), and
+  // cards and sign-ins (R-20 step 3).
   ...(
     [
       [Assignment, 'assignments'],
       [Absence, 'absences'],
+      [AuxiliaryPioneer, 'auxiliary-pioneers'],
       [CoVisitItem, 'co-visit-items'],
+      [ElderTask, 'elder-tasks'],
       [ExternalCongregation, 'external-congregations'],
+      [FieldServiceMeeting, 'field-service-meetings'],
       [LocalNeedsTopic, 'local-needs-topics'],
       [MemorialItem, 'memorial-items'],
       [PioneerMeeting, 'pioneer-meetings'],
       [PioneerSchool, 'pioneer-schools'],
       [PioneerSchoolHelper, 'pioneer-school-helpers'],
+      [PioneerSpell, 'pioneer-spells'],
       [ServiceGroup, 'service-groups'],
       [ServiceReport, 'service-reports'],
       [SpecialEvent, 'special-events'],
       [TalkExchange, 'talk-exchange'],
+      [TerritoryNoCall, 'territory-no-calls'],
+      [TerritoryAssignment, 'territory-lines'],
+      [TerritoryBusiness, 'territory-businesses'],
+      [TerritorySplit, 'territory-splits'],
+      [TerritoryRecutProposal, 'territory-recut-proposals'],
+      [MeetingAnnouncement, 'announcements'],
+      [Hall, 'halls'],
+      [CircuitOverseer, 'circuit-overseers'],
+      [CartLocation, 'cart-locations'],
+      [MeetingSettings, 'meeting-settings'],
+      [ConductRun, 'conduct-runs'],
+      [ConductLive, 'conduct-live'],
       [VisitingSpeaker, 'visiting-speakers'],
     ] as const
   ).map(
@@ -390,9 +632,13 @@ export const RETENTION_RULES: RetentionRule[] = [
       kind: 'soft-deleted',
       key: `deleted:${key}`,
       what: 'Удалённые записи',
-      basis: 'Решение 31.10.2026 — окончательно стирать через 30 дней',
+      basis:
+        SHORT_KEEP[key]?.basis ??
+        'Решение 31.10.2026 — окончательно стирать через 30 дней',
       entity,
-      keep: { days: 30 },
+      keep: SHORT_KEEP[key]?.keep ?? { days: 30 },
+      ...(STILL_NEEDED[key] ?? {}),
+      ...(ERASED_NOW.has(key) ? { on: true as const } : {}),
     }),
   ),
   {

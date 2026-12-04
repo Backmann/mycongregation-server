@@ -5,6 +5,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import { InjectRepository } from '@nestjs/typeorm';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { In, Repository } from 'typeorm';
@@ -427,6 +428,7 @@ export class AbsencesService {
     tenantId: string,
     id: string,
     user: AuthenticatedUser,
+    opts?: RestoreOptions,
   ): Promise<Absence> {
     const found = await this.repo.findOne({
       where: { id, congregationId: tenantId },
@@ -447,7 +449,21 @@ export class AbsencesService {
           'This absence belongs to a trip or the pioneer school and follows it.',
       });
     }
+    stopIfDryRun(opts);
     await this.repo.restore(id);
+    // The journal says it came back (3 December 2026): before, a restored
+    // absence left its deletion as the last word, and «Вернуть» in the
+    // journal kept offering what was already back.
+    if (found.deletedAt) {
+      await this.auditLog.logEvent({
+        tenantId,
+        entityType: 'absence',
+        entityId: id,
+        action: 'RESTORE',
+        subjectId: found.publisherId,
+        detail: { startDate: found.startDate, endDate: found.endDate },
+      });
+    }
     return this.findOne(tenantId, id, user);
   }
 }

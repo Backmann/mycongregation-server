@@ -114,16 +114,26 @@ describe('AuthService.redeemInvite — the code says who this is', () => {
   it('stops one address guessing codes all afternoon', async () => {
     // Nothing counts attempts per account any more — a wrong code belongs to
     // no account — so this limit is the only thing standing in the way.
+    // Exactly thirty per address per fifteen minutes — sized for a hall's one
+    // Wi-Fi (3 December 2026). A wrong code is itself an HttpException, so
+    // the status is what tells the limit apart from the refusal.
     const { service } = build(null);
-    for (let i = 0; i < 10; i++) {
-      await service
+    const status = (e: unknown) => (e as HttpException).getStatus();
+    for (let i = 0; i < 30; i++) {
+      const e = await service
         .redeemInvite('ZZZZ-ZZZZ', 'correct horse battery', '5.6.7.8')
-        .catch(() => undefined);
+        .catch((x: unknown) => x);
+      expect(status(e)).toBe(400);
     }
-
-    await expect(
-      service.redeemInvite('ZZZZ-ZZZZ', 'correct horse battery', '5.6.7.8'),
-    ).rejects.toThrow(HttpException);
+    const last = await service
+      .redeemInvite('ZZZZ-ZZZZ', 'correct horse battery', '5.6.7.8')
+      .catch((x: unknown) => x);
+    expect(status(last)).toBe(429);
+    // Another address in the same hall is not held up by it.
+    const other = await service
+      .redeemInvite('ZZZZ-ZZZZ', 'correct horse battery', '5.6.7.9')
+      .catch((x: unknown) => x);
+    expect(status(other)).toBe(400);
   });
 
   it('does not ask the account for its address at any point', async () => {

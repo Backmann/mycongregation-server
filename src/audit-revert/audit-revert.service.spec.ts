@@ -25,6 +25,7 @@ import { UserRole } from '../common/enums/user-role.enum';
 
 describe('AuditRevertService', () => {
   let logRepo: any;
+  let rowExists: jest.Mock;
   let responsibilities: any;
   let assignmentsRepo: any;
   let assignments: any;
@@ -64,9 +65,11 @@ describe('AuditRevertService', () => {
   });
 
   beforeEach(() => {
+    rowExists = jest.fn(async () => true);
     logRepo = {
       findOne: jest.fn(async () => entry()),
       count: jest.fn(async () => 0),
+      manager: { getRepository: () => ({ exists: rowExists }) },
     };
     // What the caller holds, and the row a meeting part belongs to — both
     // consulted before anything is put back.
@@ -91,6 +94,13 @@ describe('AuditRevertService', () => {
       halls,
       unused,
       unused,
+      unused,
+      unused,
+      unused,
+      unused,
+      unused,
+      unused,
+      // The deletions' restorers (undo R-03): tasks … pioneer meetings.
       unused,
       unused,
       unused,
@@ -150,6 +160,18 @@ describe('AuditRevertService', () => {
     });
   });
 
+  it('does not offer «Вернуть» for a row that is gone (29 November 2026)', async () => {
+    // Deleted, or erased by the retention rules: nothing to put a value back
+    // into. Pressed, it only answered «not found».
+    rowExists.mockResolvedValue(false);
+
+    const plan = await service.preview('cong-1', 'log-1', admin);
+
+    expect(plan.supported).toBe(false);
+    expect(plan.reason).toBe('gone');
+    expect(rowExists).toHaveBeenCalledWith({ where: { id: 'a-1' } });
+  });
+
   it('refuses a kind of record it does not handle', async () => {
     // Reports and pioneer records are regulated documents; half-handling them
     // would be worse than saying no.
@@ -188,11 +210,22 @@ describe('AuditRevertService', () => {
   });
 
   it('refuses anything that was not an edit', async () => {
-    logRepo.findOne = jest.fn(async () => entry({ action: 'DELETE' }));
+    logRepo.findOne = jest.fn(async () => entry({ action: 'CREATE' }));
 
     const plan = await service.preview('cong-1', 'log-1', admin);
 
     expect(plan.reason).toBe('notAnEdit');
+  });
+
+  it('a deletion of a kind the journal does not bring back says so', async () => {
+    // Undo R-03 (3 December 2026): eleven kinds come back from the journal;
+    // an assignment comes back by the strip only.
+    logRepo.findOne = jest.fn(async () => entry({ action: 'DELETE' }));
+
+    const plan = await service.preview('cong-1', 'log-1', admin);
+
+    expect(plan.supported).toBe(false);
+    expect(plan.reason).toBe('entityNotSupported');
   });
 
   it('refuses an entry whose contents were erased on request', async () => {

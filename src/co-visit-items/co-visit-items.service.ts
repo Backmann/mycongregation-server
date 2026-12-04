@@ -4,11 +4,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import { assertAssignable } from '../common/inactive';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Not, Repository } from 'typeorm';
 import { Responsibility } from '../entities/responsibility.entity';
 import { ResponsibilityType } from '../common/enums/responsibility-type.enum';
+import { assertLiving } from '../common/un-delete';
 import { CoVisitItem } from '../entities/co-visit-item.entity';
 import { SpecialEvent } from '../entities/special-event.entity';
 import { CreateCoVisitItemDto } from './dto/create-co-visit-item.dto';
@@ -616,6 +618,12 @@ export class CoVisitItemsService {
   private async assertVisitEditable(
     congregationId: string,
     specialEventId: string,
+    /**
+     * Write the refusal to the journal. Off for the journal's own dry run
+     * (3 December 2026): asking «could this come back?» is nobody's attempt,
+     * and every page load wrote a new «refused» line.
+     */
+    journal = true,
   ): Promise<void> {
     const event = await this.eventsRepo.findOne({
       where: { id: specialEventId, congregationId },
@@ -625,13 +633,14 @@ export class CoVisitItemsService {
     const over = event.endDate ?? event.date;
     if (over >= (await this.clock.todayFor(congregationId))) return;
 
-    await this.auditLog.logEvent({
-      tenantId: congregationId,
-      entityType: 'co_visit_item',
-      entityId: specialEventId,
-      action: 'DENY',
-      detail: { reason: 'past_visit_frozen', visitEnded: over },
-    });
+    if (journal)
+      await this.auditLog.logEvent({
+        tenantId: congregationId,
+        entityType: 'co_visit_item',
+        entityId: specialEventId,
+        action: 'DENY',
+        detail: { reason: 'past_visit_frozen', visitEnded: over },
+      });
     throw new ConflictException(
       refusal(
         'CO_VISIT_PAST_LOCKED',
@@ -836,6 +845,15 @@ export class CoVisitItemsService {
     await assertAssignable(this.repo.manager, congregationId, [
       dto.assigneePublisherId,
     ]);
+    // A place deleted (and kept for «Отменить») is not one to go to.
+    if (dto.cartLocationId) {
+      await assertLiving(
+        this.repo.manager.getRepository(CartLocation),
+        dto.cartLocationId,
+        congregationId,
+        'Location',
+      );
+    }
     const entity = this.repo.create({
       congregationId,
       specialEventId: dto.specialEventId,
@@ -874,6 +892,14 @@ export class CoVisitItemsService {
       where: { id: item.specialEventId, congregationId },
     });
     if (event) this.assertWifeComes(event, dto);
+    if (dto.cartLocationId) {
+      await assertLiving(
+        this.repo.manager.getRepository(CartLocation),
+        dto.cartLocationId,
+        congregationId,
+        'Location',
+      );
+    }
     await assertAssignable(
       this.repo.manager,
       congregationId,
@@ -1077,6 +1103,7 @@ export class CoVisitItemsService {
     congregationId: string,
     id: string,
     user: AuthenticatedUser,
+    opts?: RestoreOptions,
   ): Promise<void> {
     const item = await this.repo.findOne({
       where: { id, congregationId },
@@ -1086,7 +1113,12 @@ export class CoVisitItemsService {
     if (!item.deletedAt) return;
     await this.assertMayTouch(congregationId, user, [item.kind]);
     // Putting something back is a change to the record too.
-    await this.assertVisitEditable(congregationId, item.specialEventId);
+    await this.assertVisitEditable(
+      congregationId,
+      item.specialEventId,
+      !opts?.dryRun,
+    );
+    stopIfDryRun(opts);
     await this.repo.restore({ id, congregationId });
     await this.auditLog.logEvent({
       tenantId: congregationId,

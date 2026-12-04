@@ -612,6 +612,7 @@ export class AssignmentRemindersService {
          FROM cart_assignments a
          JOIN cart_days d ON d.id = a.day_id
          JOIN cart_weeks w ON w.id = d.week_id
+         -- deleted_at: a place is deleted only when no day uses it
          JOIN cart_locations l ON l.id = d.location_id
         WHERE a.congregation_id = $1 AND w.status = 'published'
           AND d.date BETWEEN $2 AND $3

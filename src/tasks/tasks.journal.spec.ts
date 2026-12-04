@@ -37,7 +37,7 @@ function harness(stored: Partial<ElderTask>) {
     congregationId: 'c1',
     title: 'Поговорить с братом о здоровье',
     details: 'подробности, которые знает только совет',
-    area: 'care',
+    area: 'organisation',
     assigneeKind: 'people',
     assignees: [{ id: 'p2' }, { id: 'p1' }],
     assigneePublisherId: 'p2',
@@ -58,6 +58,7 @@ function harness(stored: Partial<ElderTask>) {
       save: async (e: ElderTask) => ({ ...e, id: e.id ?? 't-new' }),
       create: (e: Partial<ElderTask>) => ({ ...e }),
       remove: async () => undefined,
+      softDelete: async () => undefined,
     } as never,
     {} as never,
     {
@@ -77,7 +78,6 @@ function harness(stored: Partial<ElderTask>) {
       logEvent: async (opts: Record<string, any>) =>
         void calls.push({ method: 'logEvent', opts }),
     } as never,
-    {} as never,
     clockStub(),
   );
   const words = (c: Call) => JSON.stringify(c.opts);
@@ -160,16 +160,12 @@ describe('TasksService — the journal', () => {
 });
 
 /**
- * A MEETING REMOVED LEAVES A LINE.
- *
- * The agenda items go with the meeting — the database cascades — and for a
- * meeting already held they are its record. That used to happen with no
- * entry at all (5 October 2026).
+ * A MEETING REMOVED LEAVES A LINE (5 October 2026) — its date and who
+ * removed it; since 1 December 2026 a meeting carries no agenda.
  */
 describe('TasksService.removeMeeting — the journal', () => {
   function build(opts: {
     meeting?: { id: string; date: string } | null;
-    items?: { id: string; outcome: string | null }[];
     journalFails?: boolean;
   }) {
     const calls: Call[] = [];
@@ -198,33 +194,15 @@ describe('TasksService.removeMeeting — the journal', () => {
           calls.push({ method: 'logEvent', opts: o });
         },
       } as never,
-      {
-        find: async (q: { where: { meetingId: string } }) => {
-          order.push('count');
-          return q.where.meetingId === 'm1' ? (opts.items ?? []) : [];
-        },
-      } as never,
       clockStub(),
     );
     return { service, calls, removed, order };
   }
 
-  const ITEMS = [
-    { id: 'i1', outcome: 'reviewed' },
-    { id: 'i2', outcome: null },
-    { id: 'i3', outcome: 'carried' },
-  ];
-
-  it('names the date, the items and how many carried an outcome', async () => {
-    const { service, calls } = build({ items: ITEMS });
-
+  it('names the date and who removed it', async () => {
+    const { service, calls } = build({});
     const out = await service.removeMeeting('c1', 'm1', 'u-coord');
-
-    expect(out).toEqual({
-      date: '2026-09-05',
-      agendaItems: 3,
-      agendaOutcomes: 2,
-    });
+    expect(out).toEqual({ date: '2026-09-05' });
     expect(calls).toHaveLength(1);
     expect(calls[0].opts).toMatchObject({
       tenantId: 'c1',
@@ -232,48 +210,14 @@ describe('TasksService.removeMeeting — the journal', () => {
       entityId: 'm1',
       action: 'DELETE',
       actorUserId: 'u-coord',
-      detail: { date: '2026-09-05', agendaItems: 3, agendaOutcomes: 2 },
+      detail: { date: '2026-09-05' },
     });
-  });
-
-  // Counted before the cascade takes them, or the entry would always say 0.
-  it('counts the items BEFORE the meeting goes', async () => {
-    const { service, order } = build({ items: ITEMS });
-    await service.removeMeeting('c1', 'm1', 'u1');
-    expect(order).toEqual(['count', 'remove', 'journal']);
-  });
-
-  it('an empty evening is still journalled', async () => {
-    const { service, calls } = build({ items: [] });
-    const out = await service.removeMeeting('c1', 'm1', 'u1');
-    expect(out).toEqual({
-      date: '2026-09-05',
-      agendaItems: 0,
-      agendaOutcomes: 0,
-    });
-    expect(calls).toHaveLength(1);
-  });
-
-  // The journal is read by every administrator; the agenda by the body.
-  it('carries no word of any item', async () => {
-    const { service, calls } = build({
-      items: [{ id: 'i1', outcome: 'reviewed', title: 'тайное' } as never],
-    });
-    await service.removeMeeting('c1', 'm1', 'u1');
-    expect(JSON.stringify(calls)).not.toContain('тайное');
-    expect(Object.keys(calls[0].opts.detail).sort()).toEqual([
-      'agendaItems',
-      'agendaOutcomes',
-      'date',
-    ]);
   });
 
   it('a journal that fails does not bring the removal back', async () => {
-    const { service, removed } = build({ items: ITEMS, journalFails: true });
+    const { service, removed } = build({ journalFails: true });
     await expect(service.removeMeeting('c1', 'm1', 'u1')).resolves.toEqual({
       date: '2026-09-05',
-      agendaItems: 3,
-      agendaOutcomes: 2,
     });
     expect(removed).toEqual(['m1']);
   });

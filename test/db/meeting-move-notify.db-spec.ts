@@ -11,7 +11,7 @@ describe('meeting moves: who is told (real database)', () => {
   const users: Record<string, string> = {};
   const cards: Record<string, string> = {};
 
-  const WEEK = '2027-04-05'; // midweek Wed 7th, weekend Sun 11th
+  const WEEK = '2083-04-05'; // midweek Wed 7th, weekend Sun 11th
   const PAST = '2026-10-05';
 
   beforeAll(async () => {
@@ -79,7 +79,7 @@ describe('meeting moves: who is told (real database)', () => {
 
   it('everyone once; a part or a duty — his own notice instead', async () => {
     const r = await h.as('admin').put(`/meeting-moves/${WEEK}/midweek`, {
-      date: '2027-04-08',
+      date: '2083-04-08',
       time: '18:30',
     });
     expect(r.status).toBe(200);
@@ -104,7 +104,7 @@ describe('meeting moves: who is told (real database)', () => {
 
   it('moving it back is told again, to everyone', async () => {
     await h.as('admin').put(`/meeting-moves/${WEEK}/midweek`, {
-      date: '2027-04-08',
+      date: '2083-04-08',
       time: '18:30',
     });
     await h.sql(
@@ -138,7 +138,7 @@ describe('meeting moves: the confirm screen (real database)', () => {
   let h: Harness;
   let tenantId: string;
   const cards: Record<string, string> = {};
-  const WEEK = '2027-04-05';
+  const WEEK = '2083-04-05';
 
   beforeAll(async () => {
     h = await startHarness();
@@ -167,7 +167,7 @@ describe('meeting moves: the confirm screen (real database)', () => {
     // Away on Thursday 8 April: the draft part and the microphone.
     await h.sql(
       `INSERT INTO absences (congregation_id, publisher_id, start_date, end_date)
-       VALUES ($1, $2, '2027-04-08', NULL), ($1, $3, '2027-04-06', '2027-04-09')`,
+       VALUES ($1, $2, '2083-04-08', NULL), ($1, $3, '2083-04-06', '2083-04-09')`,
       [tenantId, cards.drafted2, cards.mic2],
     );
   });
@@ -178,7 +178,7 @@ describe('meeting moves: the confirm screen (real database)', () => {
   it('who is told, who gets his own notice, who is away on the new day (drafts too)', async () => {
     const r = await h
       .as('admin')
-      .get(`/meeting-moves/${WEEK}/midweek/preview?date=2027-04-08`);
+      .get(`/meeting-moves/${WEEK}/midweek/preview?date=2083-04-08`);
     expect(r.status).toBe(200);
     expect(r.body.members).toBeGreaterThanOrEqual(3);
     expect(r.body.ownNotice).toBe(2);
@@ -193,14 +193,14 @@ describe('meeting moves: the confirm screen (real database)', () => {
     ]);
     const tue = await h
       .as('admin')
-      .get(`/meeting-moves/${WEEK}/midweek/preview?date=2027-04-05`);
+      .get(`/meeting-moves/${WEEK}/midweek/preview?date=2083-04-05`);
     expect(tue.body.away).toEqual([]);
   });
 
   it('only for whoever may move that meeting', async () => {
     const r = await h
       .as('speaker2')
-      .get(`/meeting-moves/${WEEK}/midweek/preview?date=2027-04-08`);
+      .get(`/meeting-moves/${WEEK}/midweek/preview?date=2083-04-08`);
     expect(r.status).toBe(403);
   });
 });

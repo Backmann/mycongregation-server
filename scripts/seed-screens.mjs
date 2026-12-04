@@ -800,6 +800,87 @@ async function main() {
     });
   }
 
+  // 6b. Elders' tasks (3 December 2026): the list beside the chosen task on
+  // a wide screen needs something in each group — late, this week, later —
+  // and one done. The screens' clock is the Tuesday of the CURRENT week.
+  for (const [title, area, due, extra] of [
+    ['Отчёт о счетах в собрание', 'accounts', -3, {}],
+    [
+      'Проверить огнетушители',
+      'other',
+      4,
+      {
+        assigneeKind: 'people',
+        assigneePublisherIds: [byName('Борис')],
+        details: 'В зале и в библиотеке, отметка в журнале проверки.',
+      },
+    ],
+    [
+      'Посещение группы 3',
+      'ministry',
+      40,
+      { assigneeKind: 'service_committee' },
+    ],
+  ]) {
+    await post('/tasks', {
+      title,
+      area,
+      dueDate: iso(addDays(CURRENT, 1 + due)),
+      ...extra,
+    });
+  }
+  // R-12: a task for a responsibility and a brother, each his own part; the
+  // admin (the secretary) has marked his — «1 из 2» on the list and in
+  // «Мои задачи».
+  const shared = await post('/tasks', {
+    title: 'Подготовить зал к конгрессу',
+    area: 'organisation',
+    dueDate: iso(addDays(CURRENT, 9)),
+    completion: 'each',
+    recipients: [
+      { kind: 'responsibility', responsibility: 'secretary' },
+      { kind: 'publisher', publisherId: byName('Борис') },
+    ],
+  });
+  await post(`/me/tasks/${shared.id}/done`);
+  const finished = await post('/tasks', {
+    title: 'Обновить список ключей от зала',
+    area: 'organisation',
+  });
+  await patch(`/tasks/${finished.id}`, { status: 'done' });
+
+  // 6c. Announcements of the current week (4 December 2026): the week beside
+  // the open announcement needs a list in each meeting, a letter among them.
+  for (const [eventType, text, isLetter] of [
+    [
+      'midweek',
+      'В субботу генеральная уборка зала. Начало в 9:00, нужны помощники для окон и кухни.',
+      false,
+    ],
+    [
+      'midweek',
+      'Отчёты о служении за месяц сдайте, пожалуйста, до 20-го числа.',
+      false,
+    ],
+    [
+      'weekend',
+      'Письмо филиала о районном конгрессе\nДорогие братья и сёстры! Программа районного конгресса будет доступна на сайте. Пожалуйста, заранее спланируйте поездку.',
+      true,
+    ],
+    [
+      'weekend',
+      'На следующей неделе встреча для проповеди в субботу начнётся в 9:30 у зала.',
+      false,
+    ],
+  ]) {
+    await post('/announcements', {
+      weekStartDate: iso(CURRENT),
+      eventType,
+      text,
+      isLetter,
+    });
+  }
+
   // 7. Two kinds of failure in the journal, so its screen is not empty.
   for (const message of [
     "TypeError: Cannot read properties of undefined (reading 'title')",

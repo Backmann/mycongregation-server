@@ -17,7 +17,13 @@ describe('TasksService.listTasks — the closer', () => {
     Object.assign(service, {
       tasks: { find: jest.fn().mockResolvedValue(rows) },
       publishers: { find: jest.fn().mockResolvedValue(cards) },
-      addressees: { membersOfKind: jest.fn().mockResolvedValue([]) },
+      // Whom each task reaches is not what these tests are about.
+      addressees: {
+        resolve: jest.fn(async (_c: string, tasks: unknown[]) =>
+          tasks.map((task) => ({ task, recipients: [], members: [] })),
+        ),
+        marksOf: jest.fn().mockResolvedValue(new Map()),
+      },
     });
     return service;
   };

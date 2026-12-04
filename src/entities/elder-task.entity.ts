@@ -1,6 +1,7 @@
 import {
   Column,
   CreateDateColumn,
+  DeleteDateColumn,
   Entity,
   Index,
   JoinColumn,
@@ -57,6 +58,9 @@ export type TaskAssigneeKind =
   | 'service_committee'
   | 'body_of_elders';
 
+/** One is enough, or each marks his own (R-12). */
+export type TaskCompletion = 'any' | 'each';
+
 /** The recurring things the app puts on the calendar itself. */
 export type TaskKind =
   | 'accounts_audit'
@@ -101,7 +105,12 @@ export type TaskKind =
   // without its hour, or elsewhere without its address; closes itself once
   // both are given (27 November 2026). Period: the Memorial's date. Lives in
   // tasks/memorial-details.service.ts.
-  | 'memorial_details';
+  | 'memorial_details'
+  // «Кампания приглашения на Вечерю»: six weeks before a Memorial with no
+  // campaign beginning in those weeks; due three weeks before; closes itself
+  // once the campaign is created (29 November 2026). Period: the Memorial's
+  // date. Lives in tasks/memorial-campaign.service.ts.
+  | 'memorial_campaign';
 
 @Entity('elder_tasks')
 @Index(['congregationId', 'status'])
@@ -164,6 +173,14 @@ export class ElderTask {
   @Column({ type: 'date', nullable: true })
   dueDate!: string | null;
 
+  /**
+   * When there are several to do it: «any» — one is enough, the first
+   * «Сделано» closes it; «each» — every one marks his own, and the task
+   * closes when the last of them has (R-12, 3 December 2026).
+   */
+  @Column({ type: 'varchar', length: 4, default: 'any' })
+  completion!: TaskCompletion;
+
   @Column({ type: 'varchar', length: 10, default: 'open' })
   status!: 'open' | 'done';
 
@@ -195,4 +212,8 @@ export class ElderTask {
 
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt!: Date;
+
+  /** Kept for «Отменить» (2 December 2026); erased after 30 days. */
+  @DeleteDateColumn({ type: 'timestamptz' })
+  deletedAt!: Date | null;
 }

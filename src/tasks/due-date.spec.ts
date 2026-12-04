@@ -51,7 +51,6 @@ describe('a due period becomes a date', () => {
           rescheduleFor: async () => undefined,
         } as never,
         { record: async () => undefined, log: async () => undefined } as never,
-        {} as never,
         clockStub('Europe/Berlin'),
       );
 

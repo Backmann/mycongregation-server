@@ -10,6 +10,9 @@ import { Responsibility } from '../entities/responsibility.entity';
 import { SpecialEvent } from '../entities/special-event.entity';
 import { VisitingSpeakersService } from './visiting-speakers.service';
 import { VisitingSpeakersController } from './visiting-speakers.controller';
+import { Publisher } from '../entities/publisher.entity';
+import { OurRepertoireService } from './our-repertoire.service';
+import { OurRepertoireController } from './our-repertoire.controller';
 
 @Module({
   imports: [
@@ -20,12 +23,13 @@ import { VisitingSpeakersController } from './visiting-speakers.controller';
       Assignment,
       VisitingSpeakerDistinctPair,
       SpecialEvent,
+      Publisher,
     ]),
     AuditLogModule,
     CongregationClockModule,
   ],
-  controllers: [VisitingSpeakersController],
-  providers: [VisitingSpeakersService],
+  controllers: [VisitingSpeakersController, OurRepertoireController],
+  providers: [VisitingSpeakersService, OurRepertoireService],
   exports: [VisitingSpeakersService],
 })
 export class VisitingSpeakersModule {}

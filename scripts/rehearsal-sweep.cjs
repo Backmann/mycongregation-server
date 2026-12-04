@@ -148,7 +148,15 @@ async function main() {
     };
   const app = await NestFactory.createApplicationContext(AppModule, {
     logger: {
-      log: quiet,
+      // The retention lines carry rule keys and counts only (never a row):
+      // what the rules removed from the copy, and what they still count.
+      log: (msg) => {
+        if (
+          typeof msg === 'string' &&
+          /^retention( done: | preview[ :]|: nothing past its time)/.test(msg)
+        )
+          console.log(`  note  ${msg}`);
+      },
       warn: keep('warn'),
       debug: quiet,
       verbose: quiet,

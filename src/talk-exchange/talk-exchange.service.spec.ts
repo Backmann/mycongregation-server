@@ -307,7 +307,7 @@ describe('TalkExchangeService', () => {
       TENANT,
       {
         direction: TalkExchangeDirection.OUTGOING,
-        date: '2026-06-21',
+        date: '2099-06-21',
         publisherId: 'pub-1',
         hostCongregationId: 'ext-1',
         publicTalkId: 'talk-1',
@@ -318,7 +318,7 @@ describe('TalkExchangeService', () => {
     expect(absenceRepo.save).toHaveBeenCalledWith(
       expect.objectContaining({
         publisherId: 'pub-1',
-        startDate: '2026-06-21',
+        startDate: '2099-06-21',
         note: '№42 · Ahlen',
       }),
     );
@@ -328,6 +328,27 @@ describe('TalkExchangeService', () => {
     expect(absenceRepo.save).toHaveBeenCalledWith(
       expect.objectContaining({ talkExchangeId: expect.anything() }),
     );
+  });
+
+  it('writes no new absence for a trip already gone (R-20)', async () => {
+    congregationRepo.findOne.mockResolvedValue({ id: 'ext-1', name: 'Ahlen' });
+    publicTalkRepo.findOne.mockResolvedValue({ id: 'talk-1', number: 42 });
+
+    const result = await service.create(
+      TENANT,
+      {
+        direction: TalkExchangeDirection.OUTGOING,
+        date: '2020-06-21',
+        publisherId: 'pub-1',
+        hostCongregationId: 'ext-1',
+        publicTalkId: 'talk-1',
+      },
+      user(),
+    );
+
+    // The absence a gone trip had is history: none is written again.
+    expect(absenceRepo.save).not.toHaveBeenCalled();
+    expect(result.linkedAbsenceId ?? null).toBeNull();
   });
 
   it('возвращает удалённое отсутствие, а не заводит новое', async () => {

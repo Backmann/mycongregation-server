@@ -2,6 +2,7 @@ import {
   congregationWithoutContacts,
   readsDirectoryContacts,
 } from '../common/directory-privacy';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import {
   ForbiddenException,
   Injectable,
@@ -190,5 +191,44 @@ export class ExternalCongregationsService {
       detail: { name: row.name, city: row.city },
     });
     await this.repo.softDelete(row.id);
+  }
+
+  /**
+   * «Отменить» after a delete: the same congregation, with every speaker,
+   * talk and visit still pointing at it. Twice is once.
+   */
+  async restore(
+    tenantId: string,
+    id: string,
+    user: AuthenticatedUser,
+    opts?: RestoreOptions,
+  ): Promise<ExternalCongregation> {
+    await this.assertCanWrite(user);
+    const row = await this.repo.findOne({
+      where: { id, congregationId: tenantId },
+      withDeleted: true,
+    });
+    if (!row) throw new NotFoundException('Congregation not found');
+    if (!row.deletedAt) return row;
+    stopIfDryRun(opts);
+    const done = await this.repo
+      .createQueryBuilder()
+      .update()
+      .set({ deletedAt: null })
+      .where('id = :id AND congregation_id = :c AND deleted_at IS NOT NULL', {
+        id,
+        c: tenantId,
+      })
+      .execute();
+    if (done.affected) {
+      await this.auditLog.logEvent({
+        tenantId,
+        entityType: 'external_congregation',
+        entityId: row.id,
+        action: 'RESTORE',
+        detail: { name: row.name, city: row.city },
+      });
+    }
+    return this.findOne(tenantId, id);
   }
 }

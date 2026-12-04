@@ -2,6 +2,7 @@ import {
   readsDirectoryContacts,
   speakerWithoutContacts,
 } from '../common/directory-privacy';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import {
   BadRequestException,
   ForbiddenException,
@@ -149,7 +150,7 @@ export class VisitingSpeakersService {
     });
   }
 
-  private static readonly MANAGER_RESPONSIBILITIES = [
+  static readonly MANAGER_RESPONSIBILITIES = [
     // The coordinator of the body of elders answers for the exchange of
     // talks (Lionel, 23 October 2026): the same access as the coordinator.
     ResponsibilityType.BODY_COORDINATOR,
@@ -737,5 +738,35 @@ export class VisitingSpeakersService {
       detail: { firstName: row.firstName, lastName: row.lastName },
     });
     await this.repo.softDelete(row.id);
+  }
+
+  /**
+   * «Отменить» after a deletion (30 November 2026). The card only: what the
+   * journal and the programme hold of the brother was never taken away.
+   */
+  async restore(
+    tenantId: string,
+    id: string,
+    user: AuthenticatedUser,
+    opts?: RestoreOptions,
+  ): Promise<VisitingSpeaker> {
+    await this.assertCanWrite(user);
+    const row = await this.repo.findOne({
+      where: { id, congregationId: tenantId },
+      withDeleted: true,
+    });
+    if (!row) throw new NotFoundException('Visiting speaker not found');
+    if (row.deletedAt) {
+      stopIfDryRun(opts);
+      await this.repo.restore({ id, congregationId: tenantId });
+      await this.auditLog.logEvent({
+        tenantId,
+        entityType: 'visiting_speaker',
+        entityId: row.id,
+        action: 'RESTORE',
+        detail: { firstName: row.firstName, lastName: row.lastName },
+      });
+    }
+    return this.findOne(tenantId, id);
   }
 }

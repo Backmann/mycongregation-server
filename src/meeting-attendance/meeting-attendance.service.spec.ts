@@ -236,7 +236,9 @@ describe('MeetingAttendanceService', () => {
       // The circuit-visit lookup gets nothing; the cancelling one gets the
       // convention that covered the whole week.
       if (types.includes('regional_convention')) {
-        return [{ date: '2026-07-01', endDate: '2027-08-31' }];
+        // Over today whenever the suite runs: it ended 31 August 2027 and
+        // the test would have failed from then (faked-date run, 30 November 2026).
+        return [{ date: '2026-07-01', endDate: '2099-12-31' }];
       }
       return [];
     });

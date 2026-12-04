@@ -1,6 +1,7 @@
 import {
   Column,
   CreateDateColumn,
+  DeleteDateColumn,
   Entity,
   Index,
   JoinColumn,
@@ -32,7 +33,7 @@ import { encryptedTransformer } from '../crypto/encrypted.transformer';
 // the database's, and TypeORM 1.x generates yet another one.
 @Index('UQ_meeting_announcements_source', ['congregationId', 'sourceKey'], {
   unique: true,
-  where: '"source_key" IS NOT NULL',
+  where: '"source_key" IS NOT NULL AND "deleted_at" IS NULL',
 })
 export class MeetingAnnouncement {
   @PrimaryGeneratedColumn('uuid')
@@ -117,4 +118,8 @@ export class MeetingAnnouncement {
 
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt!: Date;
+
+  /** Kept for «Отменить» (undo stage 2, 3 December 2026). */
+  @DeleteDateColumn({ type: 'timestamptz' })
+  deletedAt!: Date | null;
 }

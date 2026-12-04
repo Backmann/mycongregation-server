@@ -1,4 +1,17 @@
-import { Body, Controller, Get, HttpCode, Patch, Post } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  NotFoundException,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { MeService } from './me.service';
 import { MePendingService } from './me-pending.service';
 import { DataRightsService } from './data-rights.service';
@@ -16,6 +29,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { TasksService } from '../tasks/tasks.service';
 import { StageAllowed } from '../common/stage';
+import { refusal } from '../common/errors/refusal';
 
 /**
  * Aggregated "my" views for the signed-in member. Open to any authenticated
@@ -114,6 +128,57 @@ export class MeController {
   }
 
   /**
+   * «Сделано» from the one who does it (R-12, 3 December 2026). Only a task
+   * that reaches him today — refused by the service otherwise. One is
+   * enough: it closes under his name. Each his own: his mark is kept, and the
+   * last one closes it.
+   */
+  @Post('tasks/:id/done')
+  @HttpCode(200)
+  async markTaskDone(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const card = await this.myCard(tenantId, user);
+    return this.tasks.markDone(tenantId, id, card, user.id);
+  }
+
+  /**
+   * «Отменить» — his own marks, and the closing they caused; nothing else.
+   * `?keys=g:…,r:…` — only those recipients: the strip after «Сделано» takes
+   * back what that press marked, not a part marked earlier (4 December 2026).
+   * Without it, the card's «Отменить» takes back his whole part.
+   */
+  @Delete('tasks/:id/done')
+  async unmarkTaskDone(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('keys') keys?: string,
+  ) {
+    const card = await this.myCard(tenantId, user);
+    return this.tasks.unmarkDone(
+      tenantId,
+      id,
+      card,
+      user.id,
+      recipientKeys(keys),
+    );
+  }
+
+  /** The caller's own card; without one there is no task of his. */
+  private async myCard(
+    tenantId: string,
+    user: AuthenticatedUser,
+  ): Promise<string> {
+    const me = await this.service.myPublisher(tenantId, user.id);
+    const id = (me as { publisher?: { id?: string } })?.publisher?.id;
+    if (!id) throw new NotFoundException('Task not found');
+    return id;
+  }
+
+  /**
    * What this person hears about, and the switch for each. Personal settings,
    * so they hang off /me and need no role: everyone decides for themselves.
    */
@@ -207,4 +272,27 @@ export class MeController {
   ) {
     return this.dataRights.eraseMyAccount(tenantId, user.id, dto.password);
   }
+}
+
+/**
+ * `keys` of «Отменить»: recipient keys, comma-separated; anything else is
+ * refused rather than read as «all».
+ */
+function recipientKeys(raw: string | undefined): string[] | undefined {
+  if (raw === undefined) return undefined;
+  const keys = raw.split(',').filter(Boolean);
+  const KEY =
+    /^(p:[0-9a-f-]{36}|g:[0-9a-f-]{36}|r:[a-z_]{1,64}|service_committee|body_of_elders)$/;
+  if (
+    keys.length === 0 ||
+    keys.length > 60 ||
+    !keys.every((k) => KEY.test(k))
+  ) {
+    throw new BadRequestException(
+      refusal('INVALID_FIELD', 'keys are recipient keys.', {
+        fields: [{ field: 'keys', rules: ['matches'] }],
+      }),
+    );
+  }
+  return keys;
 }

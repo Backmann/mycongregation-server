@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -19,6 +20,7 @@ import { DutyType } from '../common/enums/duty-type.enum';
 import { UserRole } from '../common/enums/user-role.enum';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { AuditLogService } from '../audit-log/audit-log.service';
+import { AuditLog } from '../entities/audit-log.entity';
 import { mondayOf } from '../common/week';
 import { CongregationClock } from '../common/congregation-clock.service';
 import {
@@ -695,7 +697,13 @@ export class PioneerSchoolService {
     tenantId: string,
     schoolId: string,
   ): Promise<void> {
-    const days = await this.daysRepo.find({ where: { schoolId } });
+    // Days already gone are history: neither written nor taken away (28
+    // November 2026). Opening a past school wrote its absences again, and
+    // the retention rule (R-20) erased them again the next night.
+    const today = await this.today(tenantId);
+    const days = (await this.daysRepo.find({ where: { schoolId } })).filter(
+      (d) => d.date.slice(0, 10) >= today,
+    );
     if (days.length === 0) return;
     const duties = await this.dutiesRepo.find({
       where: { dayId: In(days.map((d) => d.id)) },
@@ -846,7 +854,197 @@ export class PioneerSchoolService {
         refusal('SCHOOL_ONLY_OWN_ROLE', 'Only a custom role can be removed'),
       );
     }
+    const day = await this.daysRepo.findOne({ where: { id: duty.dayId } });
+    // It went without a word until 1 December 2026 — the one removal in the
+    // application that left no trace. Now journalled, with the role whole as
+    // the entry's «before» (encrypted, never drawn as a line; let go after a
+    // day by the nightly cleanup), so «Отменить» can put it back.
+    await this.auditLog.logEvent({
+      tenantId,
+      entityType: 'pioneer_school_duty',
+      entityId: duty.id,
+      action: 'DELETE',
+      detail: {
+        date: day ? day.date.slice(0, 10) : null,
+        label: duty.customLabel ?? null,
+      },
+      kept: {
+        role: {
+          id: duty.id,
+          dayId: duty.dayId,
+          slotIndex: duty.slotIndex,
+          customLabel: duty.customLabel ?? null,
+          helperId: duty.helperId ?? null,
+        },
+      },
+    });
+    // The entry first: a removal that failed after it leaves an entry for a
+    // role still there, which a restore simply completes; the other order
+    // could lose the role with nothing to bring it back from (review,
+    // 1 December 2026).
     await this.dutiesRepo.delete(duty.id);
+    // Its absence went with it (the database cascades); the rest stand.
+  }
+
+  /**
+   * «Отменить» after the bin (1 December 2026): the very role comes back —
+   * same id, day, label and helper — for ten minutes after it was removed,
+   * by a person, and only while its day still stands. A number taken since
+   * by a new role gives way to the next free one (it only keeps roles apart).
+   * A helper since removed is not put back; the role comes back empty. The
+   * helper's absence at our meeting is written again, as for any role.
+   */
+  async restoreCustomDuty(
+    tenantId: string,
+    schoolId: string,
+    dutyId: string,
+    user: AuthenticatedUser,
+  ): Promise<PioneerSchoolDuty> {
+    this.assertCanEdit(user);
+    await this.getSchool(tenantId, schoolId);
+    const last = await this.dutiesRepo.manager.findOne(AuditLog, {
+      where: {
+        congregationId: tenantId,
+        entityType: 'pioneer_school_duty',
+        entityId: dutyId,
+        action: Not('DENY'),
+      },
+      order: { createdAt: 'DESC' },
+    });
+    const role = last?.beforeJson
+      ? ((
+          JSON.parse(last.beforeJson) as {
+            role?: {
+              id: string;
+              dayId: string;
+              slotIndex: number;
+              customLabel: string | null;
+              helperId: string | null;
+            };
+          }
+        ).role ?? null)
+      : null;
+    const already = await this.dutiesRepo.findOne({
+      where: { id: dutyId, congregationId: tenantId },
+    });
+    if (already) {
+      const ofThisSchool = await this.daysRepo.findOne({
+        where: { id: already.dayId, schoolId },
+      });
+      if (!ofThisSchool) throw new NotFoundException('Duty not found');
+      // Back already. Put back by a tap whose absence or journal step failed
+      // (the last entry still the removal): finish those now, so the second
+      // tap completes the first instead of returning a half-done role.
+      if (last?.action === 'DELETE') {
+        await this.finishRestore(tenantId, schoolId, ofThisSchool, already);
+      }
+      return already;
+    }
+    if (
+      !role ||
+      last?.action !== 'DELETE' ||
+      last.source !== 'user' ||
+      Date.now() - last.createdAt.getTime() > SCHOOL_UNDO_WINDOW_MS
+    ) {
+      throw new ConflictException(
+        refusal(
+          'SCHOOL_ROLE_NOT_RESTORABLE',
+          'This role can no longer be brought back; add it again.',
+        ),
+      );
+    }
+    const day = await this.daysRepo.findOne({
+      where: { id: role.dayId, schoolId },
+    });
+    if (!day) {
+      throw new ConflictException(
+        refusal(
+          'SCHOOL_ROLE_NOT_RESTORABLE',
+          'This role can no longer be brought back; add it again.',
+        ),
+      );
+    }
+    // His removal from the helpers' list since takes him off days from today
+    // on and leaves past ones (removeHelper): the role comes back by the same
+    // rule — on a past day with his name, ahead of today empty.
+    const found = role.helperId
+      ? await this.helpersRepo.findOne({
+          where: { id: role.helperId, congregationId: tenantId },
+          withDeleted: true,
+        })
+      : null;
+    const helper =
+      found &&
+      (!found.deletedAt || day.date.slice(0, 10) < (await this.today(tenantId)))
+        ? found
+        : null;
+    // No «may he be assigned» test: it is the same person on the same role,
+    // as an unchanged helper on assignDuty — and a card gone inactive since
+    // must not keep the role itself from coming back (review, 1 December).
+    // Two tries: a new role added to the same day at the same moment can take
+    // the number this one picked; the second try picks again after it.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const custom = await this.dutiesRepo.find({
+        where: { dayId: day.id, dutyType: DutyType.CUSTOM },
+      });
+      const slotIndex = custom.some((r) => r.slotIndex === role.slotIndex)
+        ? Math.max(...custom.map((r) => r.slotIndex)) + 1
+        : role.slotIndex;
+      try {
+        await this.dutiesRepo.insert({
+          id: role.id,
+          congregationId: tenantId,
+          dayId: day.id,
+          dutyType: DutyType.CUSTOM,
+          slotIndex,
+          customLabel: role.customLabel,
+          helperId: helper ? helper.id : null,
+        });
+      } catch (e) {
+        if ((e as { code?: string }).code !== '23505') throw e;
+        // Two taps at once: the other one put it back and finishes it.
+        const back = await this.dutiesRepo.findOne({ where: { id: role.id } });
+        if (back) return back;
+        continue;
+      }
+      const saved = (await this.dutiesRepo.findOne({
+        where: { id: role.id },
+      }))!;
+      await this.finishRestore(tenantId, schoolId, day, saved);
+      return saved;
+    }
+    throw new ConflictException(
+      refusal(
+        'SCHOOL_ROLE_NOT_RESTORABLE',
+        'This role can no longer be brought back; add it again.',
+      ),
+    );
+  }
+
+  /** His absence at our meetings again, and the entry saying it came back. */
+  private async finishRestore(
+    tenantId: string,
+    schoolId: string,
+    day: PioneerSchoolDay,
+    role: PioneerSchoolDuty,
+  ): Promise<void> {
+    await this.syncAbsencesForSchool(tenantId, schoolId);
+    await this.auditLog.logEvent({
+      tenantId,
+      entityType: 'pioneer_school_duty',
+      entityId: role.id,
+      action: 'RESTORE',
+      detail: { date: day.date.slice(0, 10), label: role.customLabel ?? null },
+      kept: {
+        role: {
+          id: role.id,
+          dayId: role.dayId,
+          slotIndex: role.slotIndex,
+          customLabel: role.customLabel ?? null,
+          helperId: role.helperId ?? null,
+        },
+      },
+    });
   }
 
   // --------------------------------------------------------------- helpers
@@ -1073,3 +1271,6 @@ export class PioneerSchoolService {
     );
   }
 }
+
+/** How long after the bin «Отменить» may put a role of the school back. */
+const SCHOOL_UNDO_WINDOW_MS = 10 * 60 * 1000;

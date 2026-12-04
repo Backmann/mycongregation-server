@@ -18,6 +18,7 @@ describe('MeetingSettingsService', () => {
     create: jest.Mock;
     save: jest.Mock;
     remove: jest.Mock;
+    softDelete: jest.Mock;
   };
   let congRepo: { findOne: jest.Mock; save: jest.Mock };
   let attendanceRepo: { find: jest.Mock };
@@ -31,6 +32,7 @@ describe('MeetingSettingsService', () => {
       create: jest.fn((x) => x),
       save: jest.fn((x) => Promise.resolve({ id: x.id ?? 'm1', ...x })),
       remove: jest.fn().mockResolvedValue(undefined),
+      softDelete: jest.fn().mockResolvedValue(undefined),
     };
     congRepo = {
       findOne: jest.fn(),
@@ -177,7 +179,11 @@ describe('MeetingSettingsService', () => {
         const row = { id: 'v2', congregationId: 'cong-1', effectiveFrom };
         repo.findOne.mockResolvedValue(row);
         await service.remove('cong-1', 'v2');
-        expect(repo.remove).toHaveBeenCalledWith(row);
+        // Kept for «Отменить» (undo stage 2), not erased.
+        expect(repo.softDelete).toHaveBeenCalledWith({
+          id: 'v2',
+          congregationId: 'cong-1',
+        });
         expect(audit.logEvent).toHaveBeenCalledWith(
           expect.objectContaining({
             entityType: 'meeting_settings',

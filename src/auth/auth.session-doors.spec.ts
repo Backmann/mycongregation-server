@@ -1,6 +1,11 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import type { Request, Response } from 'express';
+// expo-server-sdk (pulled in via the sign-in code's notice) is ESM-only and
+// breaks under Jest — mock the push service before the controller resolves it.
+jest.mock('../push-notifications/push-notifications.service', () => ({
+  PushNotificationsService: class PushNotificationsServiceMock {},
+}));
 import { AuthController } from './auth.controller';
 import { AUTH_MODE_HEADER, REFRESH_COOKIE } from './refresh-cookie';
 
@@ -28,12 +33,16 @@ describe('AuthController — the doors that hand out a session', () => {
       resetPassword: jest.fn(async () => tokens),
       redeemInvite: jest.fn(async () => tokens),
     };
+    const signInCodes = {
+      redeem: jest.fn(async () => tokens),
+    };
     const controller = new AuthController(
       authService as never,
       {} as never,
       { get: () => undefined } as never,
+      signInCodes as never,
     );
-    return { controller, authService };
+    return { controller, authService, signInCodes };
   };
 
   const browser = () =>
@@ -89,6 +98,10 @@ describe('AuthController — the doors that hand out a session', () => {
       'an invitation finished by code',
       (c, req, res) =>
         c.redeemInvite({ code: 'ABCD2345', password: 'x' } as never, req, res),
+    ],
+    [
+      'a sign-in code from another device (3 December 2026)',
+      (c, req, res) => c.redeemSignInCode({ code: 'ABCD2345' }, req, res),
     ],
   ];
 

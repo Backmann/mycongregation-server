@@ -119,7 +119,8 @@ describe('GroupVisitTasksService', () => {
   });
 
   it('re-opens itself when the visit that closed it disappears', async () => {
-    // A meeting is deleted OUTRIGHT — no soft delete, no trace. So the visit
+    // A deleted meeting is gone for every reader (kept only for «Отменить»,
+    // since 30 November 2026). So the visit
     // that covered a group can vanish, and a task closed on its strength would
     // assert something untrue for the rest of the year.
     const { service, updates } = build({

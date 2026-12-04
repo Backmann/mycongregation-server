@@ -192,4 +192,15 @@ export class PioneerSchoolController {
   ) {
     return this.service.removeCustomDuty(tenantId, id, dutyId, user);
   }
+
+  /** «Отменить» after the bin: the very role comes back (1 December 2026). */
+  @Post(':id/duties/:dutyId/restore')
+  restoreCustomDuty(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('dutyId', ParseUUIDPipe) dutyId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.restoreCustomDuty(tenantId, id, dutyId, user);
+  }
 }

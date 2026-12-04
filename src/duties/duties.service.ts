@@ -20,6 +20,7 @@ import {
   Repository,
 } from 'typeorm';
 import { Duty } from '../entities/duty.entity';
+import { AuditLog } from '../entities/audit-log.entity';
 import { Assignment } from '../entities/assignment.entity';
 import { Publisher } from '../entities/publisher.entity';
 import { Congregation } from '../entities/congregation.entity';
@@ -920,6 +921,7 @@ export class DutiesService {
         customLabel: duty.customLabel ?? IsNull(),
       },
     });
+    const kept = rows.map(snapshotOf);
     await this.repo.remove(rows);
     await this.auditLog.logEvent({
       tenantId: congregationId,
@@ -932,7 +934,9 @@ export class DutiesService {
         label: duty.customLabel ?? null,
         rows: rows.length,
       },
+      kept: { rows: kept, whole: true },
     });
+    await this.tellMemorialRemoved(congregationId, kept, duty);
   }
 
   async remove(congregationId: string, id: string): Promise<void> {
@@ -942,6 +946,18 @@ export class DutiesService {
       duty.weekStartDate,
       duty.eventType,
     );
+    const kept = [snapshotOf(duty)];
+    // The last row of its place: the bin took the place away whole.
+    const siblings = await this.repo.count({
+      where: {
+        congregationId,
+        weekStartDate: duty.weekStartDate,
+        eventType: duty.eventType,
+        dutyType: duty.dutyType,
+        customLabel: duty.customLabel ?? IsNull(),
+        id: Not(duty.id),
+      },
+    });
     await this.repo.remove(duty);
     await this.auditLog.logEvent({
       tenantId: congregationId,
@@ -954,7 +970,246 @@ export class DutiesService {
         eventType: duty.eventType,
         label: duty.customLabel ?? null,
       },
+      kept: { rows: kept, whole: siblings === 0 },
     });
+    await this.tellMemorialRemoved(congregationId, kept, duty);
+  }
+
+  /**
+   * Taken off an announced Memorial by the bin, the brother hears it — as
+   * he does when someone is put in his place (assign). Until 1 December 2026
+   * only a replacement told him; a removal left him expecting to serve.
+   */
+  private async tellMemorialRemoved(
+    congregationId: string,
+    rows: DutySnapshot[],
+    duty: { weekStartDate: string; eventType: EventType },
+  ): Promise<void> {
+    if (duty.eventType !== EventType.MEMORIAL) return;
+    for (const r of rows) {
+      if (!r.publisherId) continue;
+      await this.memorial?.tellChange(congregationId, duty.weekStartDate, {
+        added: null,
+        removed: r.publisherId,
+        label: r.customLabel || r.dutyType,
+      });
+    }
+  }
+
+  /**
+   * The rows, back in one go — or none. A place of its own whose number was
+   * given to a new place since takes the next free one (the number only
+   * keeps rows apart); a place of the code's list whose slot is filled is
+   * refused. Nor does it come back into a sheet whose order has moved under
+   * it: a row at its old position must be its own place, and its own place
+   * must still stand where it stood.
+   */
+  private putBack(
+    congregationId: string,
+    rows: DutySnapshot[],
+    /** The deletion took the place away whole, not one row of it. */
+    whole: boolean,
+  ): Promise<Duty[]> {
+    const { weekStartDate, eventType } = rows[0];
+    return this.repo.manager.transaction(async (m) => {
+      const sheet = await m.find(Duty, {
+        where: { congregationId, weekStartDate, eventType },
+      });
+      const samePlace = (a: DutySnapshot | Duty, b: DutySnapshot | Duty) =>
+        a.dutyType === b.dutyType &&
+        (a.customLabel ?? null) === (b.customLabel ?? null);
+      // A place of its own gone whole (no row of it left) whose position a
+      // new place took since goes to the end; anything else at its old
+      // position, or its own place standing elsewhere, means the sheet moved
+      // under it.
+      const wholeCustomGone =
+        whole &&
+        rows.every(
+          (r) =>
+            r.dutyType === DutyType.CUSTOM &&
+            !sheet.some((c) => samePlace(c, r)),
+        );
+      let order = rows;
+      if (
+        wholeCustomGone &&
+        sheet.some((c) => rows.some((r) => c.sortOrder === r.sortOrder))
+      ) {
+        const end = Math.max(0, ...sheet.map((c) => c.sortOrder)) + 1;
+        order = rows.map((r) => ({ ...r, sortOrder: end }));
+      }
+      const moved = order.some((r) =>
+        sheet.some((c) =>
+          c.sortOrder === r.sortOrder
+            ? !samePlace(c, r)
+            : r.dutyType === DutyType.CUSTOM && samePlace(c, r),
+        ),
+      );
+      if (moved) {
+        throw new ConflictException(
+          refusal(
+            'DUTY_SHEET_CHANGED',
+            'The sheet has changed since; nothing was brought back.',
+          ),
+        );
+      }
+      const used = new Set(sheet.map((c) => `${c.dutyType}:${c.slotIndex}`));
+      const taken = order.some((r) => used.has(`${r.dutyType}:${r.slotIndex}`));
+      // A slot filled since is refused — a refilled sheet, a brother added
+      // to the same place — except for a place of its own deleted whole,
+      // whose number only kept rows apart: it comes back under fresh
+      // numbers, in its old order (review, 1 December 2026).
+      if (taken && !wholeCustomGone) {
+        throw new ConflictException(
+          refusal(
+            'DUTY_SLOT_TAKEN',
+            'That place has been filled since; nothing was brought back.',
+          ),
+        );
+      }
+      let values = order;
+      if (taken) {
+        let next =
+          Math.max(
+            -1,
+            ...sheet
+              .filter((c) => c.dutyType === DutyType.CUSTOM)
+              .map((c) => c.slotIndex),
+          ) + 1;
+        values = [...order]
+          .sort((a, b) => a.slotIndex - b.slotIndex)
+          .map((r) => ({ ...r, slotIndex: next++ }));
+      }
+      await m.insert(
+        Duty,
+        values.map((r) => ({ ...r, congregationId })),
+      );
+      return m.find(Duty, {
+        where: { congregationId, id: In(rows.map((r) => r.id)) },
+        order: { sortOrder: 'ASC', slotIndex: 'ASC' },
+      });
+    });
+  }
+
+  /**
+   * «Отменить» after the bin (1 December 2026): the very rows come back —
+   * same ids, places, order, people, notes — from the snapshot the deletion
+   * kept in the journal. Not soft deletion: a kept row would hold its slot
+   * (uq_duty_slot), and «Заполнить неделю» inserts with ON CONFLICT DO
+   * NOTHING, so the sheet would silently lack the place.
+   *
+   * Only the last word on that duty, and only a person's deletion; not into
+   * a frozen week; not over a slot someone has filled since (all or none);
+   * not with a person who may no longer serve. The warnings of an ordinary
+   * assignment come back with it, and an announced Memorial tells the
+   * brother he is on again.
+   */
+  async restore(
+    congregationId: string,
+    id: string,
+  ): Promise<{ duties: Duty[]; warnings: DutyWarning[] }> {
+    // Through the entity, not raw SQL: «before» is stored encrypted.
+    const last = await this.repo.manager.findOne(AuditLog, {
+      where: {
+        congregationId,
+        entityType: 'duty',
+        entityId: id,
+        action: Not('DENY'),
+      },
+      order: { createdAt: 'DESC' },
+    });
+    const snapshot = last?.beforeJson
+      ? (JSON.parse(last.beforeJson) as {
+          rows?: DutySnapshot[];
+          whole?: boolean;
+        })
+      : null;
+    const rows = snapshot?.rows ?? [];
+    if (last?.action === 'RESTORE') {
+      // Twice is once — while the rows are still there to show it.
+      const back = await this.repo.find({
+        where: { congregationId, id: In(rows.map((r) => r.id)) },
+      });
+      if (back.length === rows.length) return { duties: back, warnings: [] };
+    }
+    if (
+      last?.action !== 'DELETE' ||
+      last.source !== 'user' ||
+      rows.length === 0
+    ) {
+      throw new ConflictException(
+        refusal('DUTY_NOT_RESTORABLE', 'This duty cannot be brought back.'),
+      );
+    }
+    // «Отменить» is for the moment after the bin, not for weeks later: the
+    // sheet keeps changing without a word on this duty — a place renamed,
+    // moved, dropped from the template — and an old row put back into it
+    // would split a place or bring back one nobody keeps (review,
+    // 1 December 2026).
+    if (Date.now() - last.createdAt.getTime() > DUTY_UNDO_WINDOW_MS) {
+      throw new ConflictException(
+        refusal(
+          'DUTY_UNDO_EXPIRED',
+          'Too late to bring this duty back; add it again.',
+        ),
+      );
+    }
+    const { weekStartDate, eventType } = rows[0];
+    await this.assertEditable(congregationId, weekStartDate, eventType);
+    await assertAssignable(
+      this.repo.manager,
+      congregationId,
+      rows.map((r) => r.publisherId),
+    );
+    const ids = rows.map((r) => r.id);
+    let restored: Duty[];
+    try {
+      restored = await this.putBack(congregationId, rows, !!snapshot?.whole);
+    } catch (e) {
+      // Two taps at once: the other one put them back first.
+      if ((e as { code?: string }).code !== '23505') throw e;
+      const back = await this.repo.find({
+        where: { congregationId, id: In(ids) },
+      });
+      if (back.length !== ids.length) {
+        // Or a sheet filled in that very moment took a slot.
+        throw new ConflictException(
+          refusal(
+            'DUTY_SLOT_TAKEN',
+            'That place has been filled since; nothing was brought back.',
+          ),
+        );
+      }
+      return { duties: back, warnings: [] };
+    }
+    await this.auditLog.logEvent({
+      tenantId: congregationId,
+      entityType: 'duty',
+      entityId: id,
+      action: 'RESTORE',
+      subjectId: rows.length === 1 ? (rows[0].publisherId ?? null) : null,
+      detail: {
+        weekStartDate,
+        eventType,
+        label: rows[0].customLabel ?? null,
+        ...(rows.length > 1 ? { rows: rows.length } : {}),
+      },
+      kept: { rows, whole: !!snapshot?.whole },
+    });
+    const warnings = new Set<DutyWarning>();
+    for (const d of restored) {
+      if (!d.publisherId) continue;
+      for (const w of await this.conflicts(congregationId, d, d.publisherId)) {
+        warnings.add(w);
+      }
+      if (d.eventType === EventType.MEMORIAL) {
+        await this.memorial?.tellChange(congregationId, d.weekStartDate, {
+          added: d.publisherId,
+          removed: null,
+          label: d.customLabel || d.dutyType,
+        });
+      }
+    }
+    return { duties: restored, warnings: [...warnings] };
   }
 
   // ─── The congregation's places ───────────────────────────────────────────
@@ -1551,4 +1806,34 @@ export interface MonthOfDuties {
     /** The day of the last duty before this month, or null. */
     lastDutyBefore: string | null;
   }[];
+}
+
+/** How long after the bin «Отменить» may put a duty back. */
+const DUTY_UNDO_WINDOW_MS = 10 * 60 * 1000;
+
+/** A deleted duty row, whole — enough to put the very row back. */
+interface DutySnapshot {
+  id: string;
+  weekStartDate: string;
+  eventType: EventType;
+  dutyType: DutyType;
+  slotIndex: number;
+  sortOrder: number;
+  customLabel: string | null;
+  publisherId: string | null;
+  notes: string | null;
+}
+
+function snapshotOf(d: Duty): DutySnapshot {
+  return {
+    id: d.id,
+    weekStartDate: d.weekStartDate,
+    eventType: d.eventType,
+    dutyType: d.dutyType,
+    slotIndex: d.slotIndex,
+    sortOrder: d.sortOrder,
+    customLabel: d.customLabel ?? null,
+    publisherId: d.publisherId ?? null,
+    notes: d.notes ?? null,
+  };
 }

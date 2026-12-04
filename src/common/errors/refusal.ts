@@ -23,6 +23,7 @@ export const REFUSAL_CODES = [
   // ---- said by the shared machinery ----
   'INVALID_FIELD',
   'NEEDS_RESPONSIBILITY',
+  'REPERTOIRE_CHANGED',
   'NEEDS_ROLE',
   // ---- the screen on the stage (common/stage.ts) ----
   'STAGE_SCREEN_ONLY',
@@ -120,6 +121,12 @@ export const REFUSAL_CODES = [
   'LOGIN_NAME_TAKEN',
   'LOGIN_SHARED_EMAIL',
   'RATE_LIMITED',
+  // Sign-in on another device by code (3 December 2026).
+  'SIGN_IN_CODE_INVALID',
+  'SIGN_IN_CODE_OLD',
+  'SIGN_IN_CODE_WAIT',
+  'SIGN_IN_CODE_INACTIVE',
+  'SIGN_IN_CODE_STAGE',
   'WEAK_PASSWORD',
   'OWNER_PROTECTED',
   'OWN_ROLE',
@@ -168,6 +175,15 @@ export const REFUSAL_CODES = [
   'CART_SLOT_PAST',
   'CART_DAY_LOCKED',
   'CART_DAY_HAS_PEOPLE',
+  // A day or week people asked for is called off, not deleted; «Отменить»
+  // after deleting the layout (3 December 2026).
+  'CART_DAY_HAS_REQUESTS',
+  'CART_WEEK_HAS_REQUESTS',
+  'CART_WEEK_TAKEN',
+  'CART_NOT_RESTORABLE',
+  'CART_UNDO_EXPIRED',
+  'CART_PLACE_GONE',
+  'CART_DAY_TAKEN',
   'CART_ALREADY_REQUESTED',
   'CART_BAD_SPAN',
   'CART_PARTNER_UNKNOWN',
@@ -252,6 +268,26 @@ export const REFUSAL_CODES = [
   // ---- talks, local needs, the elders' agenda ----
   'TALK_SLOT_NOBODY',
   'TALK_WEEK_TAKEN',
+  // Put away by the application (a visit, a move), not deleted: no undo.
+  'TALK_NOT_RESTORABLE',
+  // «Отменить» after a delete (30 November 2026): what the application took
+  // away itself does not come back; a begun period only for those who may
+  // delete one.
+  'AUX_NOT_RESTORABLE',
+  'AUX_RESTORE_STARTED',
+  'AUX_PUBLISHER_GONE',
+  'FS_NOT_RESTORABLE',
+  'DUTY_NOT_RESTORABLE',
+  'DUTY_SLOT_TAKEN',
+  'DUTY_SHEET_CHANGED',
+  'DUTY_UNDO_EXPIRED',
+  'TASK_RAISED_AGAIN',
+  'NO_CALL_UNDO_EXPIRED',
+  'TERRITORY_LINE_UNDO_EXPIRED',
+  'SCHEDULE_VERSION_TAKEN',
+  'ANNOUNCEMENT_BACK_ALREADY',
+  'CONDUCT_RUN_STARTED_AGAIN',
+  'SCHOOL_ROLE_NOT_RESTORABLE',
   'TALK_SWAP_VISIT_WEEK',
   'TALK_MOVE_VISIT_WEEK',
   'TALKS_SET_ASIDE_FORBIDDEN',
@@ -384,6 +420,10 @@ export const REFUSAL_CODES = [
   // a territory divided between groups (13 November 2026)
   'TERRITORY_SPLIT_EXISTS',
   'TERRITORY_SPLIT_NOT_YOURS',
+  // «Отменить» refused (undo stage 3, 3 December 2026)
+  'TERRITORY_BUSINESS_BACK_ALREADY',
+  'TERRITORY_RECUT_GONE',
+  'TERRITORY_RECUT_UNDO_EXPIRED',
   'TERRITORY_NO_STREETS',
   'TERRITORY_ALL_WALKED',
   'TERRITORY_SPLIT_BUSINESS',
@@ -417,6 +457,17 @@ export const REFUSAL_CODES = [
   // ---- the general cleaning is an event (25 November 2026) ----
   'CLEANING_GENERAL_IS_EVENT',
   'EVENT_GENERAL_CLEANING_ONLY',
+  // The service overseer and his assistant keep the campaign only (Memorial R-40).
+  'EVENT_CAMPAIGN_ONLY',
+  // Two narrow rights at once: the kinds he keeps, listed (`kinds`).
+  'EVENT_KINDS_ONLY',
+  // «15 часов подсобным» on a campaign: an elder's decision.
+  'EVENT_REDUCED_HOURS_ELDERS',
+  // ---- tasks done by the doer himself (R-12, 3 December 2026) ----
+  // Somebody else's «Сделано» (one is enough) or the body closed it first.
+  'TASK_CLOSED',
+  // He is no longer among those it is for (the office changed hands).
+  'NOT_ON_TASK',
 ] as const;
 
 export type RefusalCode = (typeof REFUSAL_CODES)[number];

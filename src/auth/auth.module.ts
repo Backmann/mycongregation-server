@@ -8,10 +8,16 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { SignInCodeService } from './sign-in-code.service';
+import { SignInCodeAdminController } from './sign-in-code-admin.controller';
+import { AuditLogModule } from '../audit-log/audit-log.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
     UsersModule,
+    AuditLogModule,
+    NotificationsModule,
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
       imports: [ConfigModule],
@@ -29,9 +35,10 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard';
       },
     }),
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, SignInCodeAdminController],
   providers: [
     AuthService,
+    SignInCodeService,
     JwtStrategy,
     {
       provide: APP_GUARD,

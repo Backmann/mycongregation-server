@@ -72,6 +72,13 @@ export interface PendingItem {
   id?: string;
   /** What a brother called the task. Data, not screen text — never translated. */
   title?: string;
+  /**
+   * A task the app raised itself: its kind and period, from which the app
+   * writes its name — its title is only a placeholder (the kind), and Home
+   * showed it raw («pioneer_meeting · просрочено…», 29 November 2026).
+   */
+  taskKind?: string | null;
+  taskPeriod?: string | null;
   /** The last day it can be done, or null when nothing is pressing. */
   dueOn: string | null;
   /** True when that day has passed — judged by the congregation's clock. */
@@ -121,11 +128,15 @@ export class MePendingService {
     const horizon = addDaysISO(today, TASK_HORIZON_DAYS);
     for (const task of myTasks) {
       if (!task.dueDate) continue;
+      // His part is done; the others' is theirs (R-12).
+      if (task.myDone) continue;
       if (task.dueDate > horizon) continue;
       items.push({
         kind: 'task',
         id: task.id,
         title: task.title,
+        taskKind: task.kind ?? null,
+        taskPeriod: task.kindPeriod ?? null,
         dueOn: task.dueDate,
         overdue: task.dueDate < today,
       });

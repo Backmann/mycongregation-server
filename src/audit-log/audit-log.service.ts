@@ -296,6 +296,16 @@ export class AuditLogService {
     actorUserId?: string | null;
     subjectId?: string | null;
     detail?: Record<string, any>;
+    /** The application's own step — see actorOf. */
+    system?: boolean;
+    /**
+     * What a deletion took away, kept so «Отменить» can put the very rows
+     * back (duties, 1 December 2026). Stored as the entry's «before»: the
+     * journal screen reads «before» only for changed fields, which a
+     * deletion has none of, so it is never shown as a line; erasing a
+     * person's data clears it with every other «before».
+     */
+    kept?: Record<string, any>;
   }): Promise<void> {
     await this.auditRepo.save(
       this.auditRepo.create({
@@ -303,9 +313,9 @@ export class AuditLogService {
         entityType: opts.entityType,
         entityId: opts.entityId,
         action: opts.action,
-        ...this.actorOf(opts.actorUserId),
+        ...this.actorOf(opts.actorUserId, opts.system),
         subjectId: opts.subjectId ?? null,
-        beforeJson: null,
+        beforeJson: opts.kept ? JSON.stringify(opts.kept) : null,
         afterJson: opts.detail ? JSON.stringify(opts.detail) : null,
         changedFields: [],
       }),
@@ -421,6 +431,28 @@ export class AuditLogService {
    * months ≈ 365 days). Enforces the storage-limitation period stated in the
    * privacy policy (GDPR Art. 5(1)(e)). Returns the number of rows removed.
    */
+  /**
+   * A deleted duty's snapshot serves «Отменить» for ten minutes; after a
+   * day it is let go (1 December 2026) — it holds who stood where and the
+   * place's note, and an entry for a whole place names nobody as its
+   * subject, so an erasure request would not find it. The entry itself,
+   * and its plain facts, stay for the journal's year. A deleted day or week
+   * of the stand's layout keeps its snapshot the same way (3 December 2026).
+   */
+  async forgetDutySnapshots(): Promise<number> {
+    const result = await this.auditRepo
+      .createQueryBuilder()
+      .update()
+      .set({ beforeJson: null })
+      .where(
+        `entity_type IN ('duty', 'pioneer_school_duty', 'cart_day', 'cart_week')
+         AND action IN ('DELETE', 'RESTORE')
+         AND before_json IS NOT NULL AND created_at < now() - interval '1 day'`,
+      )
+      .execute();
+    return result.affected ?? 0;
+  }
+
   async cleanupOldAuditLogs(retentionDays = 365): Promise<number> {
     const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
     const result = await this.auditRepo.delete({ createdAt: LessThan(cutoff) });

@@ -183,4 +183,16 @@ export class CartWeeksController {
   ) {
     await this.service.deleteWeek(congregationId, id);
   }
+
+  /** «Отменить» after deleting a week nobody asked for (3 December 2026). */
+  @Post(':id/restore')
+  @HttpCode(204)
+  @UseGuards(ResponsibilityGuard)
+  @Arranges()
+  async undelete(
+    @TenantId() congregationId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    await this.service.undeleteWeek(congregationId, id);
+  }
 }

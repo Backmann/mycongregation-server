@@ -15,6 +15,8 @@
  * One per line, in quotes — the app's gate reads them as text.
  */
 export const NOTIFICATION_TYPES = [
+  // A new sign-in by code, or a code an administrator made (3 December 2026).
+  'sign_in_new',
   'publisher_status_change',
   'task_assigned',
   'task_tomorrow',

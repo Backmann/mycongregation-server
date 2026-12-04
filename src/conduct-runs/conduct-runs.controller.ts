@@ -3,6 +3,8 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
+  Post,
   Put,
   Query,
   UseGuards,
@@ -79,5 +81,17 @@ export class ConductRunsController {
     @Query('kind') kind?: string,
   ) {
     return this.service.drop(user, week, conductKind(kind));
+  }
+
+  /** «Отменить» after «это была проба»: the same result and run come back. */
+  @Post('restore')
+  @HttpCode(200)
+  restore(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('week') week: string,
+    @Query('kind') kind: string | undefined,
+    @Query('at') at: string,
+  ) {
+    return this.service.restore(user, week, conductKind(kind), at);
   }
 }

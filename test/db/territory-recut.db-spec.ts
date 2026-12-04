@@ -361,16 +361,19 @@ describe('the draft of re-cutting (real database)', () => {
     ]);
   });
 
-  it('a proposal taken out goes with its remarks; the journal names no remark', async () => {
+  it('a proposal taken out is out of the draft, kept with its remarks for «Отменить»; the journal names no remark', async () => {
     const p = await proposalOf('Big1');
     const r = await h.as('keeper').delete(`/territory-recut/proposals/${p.id}`);
     expect(r.status).toBe(200);
+    expect(await proposalOf('Big1')).toBeUndefined();
+    // Undo stage 3: kept, remarks and all, until the retention rules erase
+    // it with them (CASCADE).
     expect(
       await h.sql(
         `SELECT 1 FROM territory_recut_remarks WHERE proposal_id = $1`,
         [p.id],
       ),
-    ).toEqual([]);
+    ).not.toEqual([]);
     const journal = await h
       .as('admin')
       .get('/journal?entityType=territory&limit=50');

@@ -79,4 +79,20 @@ export class CartLocationsController {
   ) {
     await this.service.remove(congregationId, id);
   }
+
+  /** «Отменить» after a delete: the same place comes back. */
+  @Post(':id/restore')
+  @HttpCode(200)
+  @UseGuards(ResponsibilityGuard)
+  @RequireResponsibility(
+    ResponsibilityType.PUBLIC_WITNESSING,
+    ResponsibilityType.SERVICE_OVERSEER,
+    ResponsibilityType.SERVICE_OVERSEER_ASSISTANT,
+  )
+  restore(
+    @TenantId() congregationId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.restore(congregationId, id);
+  }
 }

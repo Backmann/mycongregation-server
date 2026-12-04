@@ -115,6 +115,7 @@ column aux_pioneer_applications.updated_at
 column auxiliary_pioneers.congregation_id
 column auxiliary_pioneers.created_at
 column auxiliary_pioneers.created_by
+column auxiliary_pioneers.deleted_at
 column auxiliary_pioneers.end_month
 column auxiliary_pioneers.id
 column auxiliary_pioneers.note
@@ -171,6 +172,7 @@ column cart_days.week_id
 column cart_locations.address
 column cart_locations.congregation_id
 column cart_locations.created_at
+column cart_locations.deleted_at
 column cart_locations.equipment_at
 column cart_locations.id
 column cart_locations.is_active
@@ -205,6 +207,7 @@ column cart_weeks.updated_at
 column cart_weeks.week_start_date
 column circuit_overseers.congregation_id
 column circuit_overseers.created_at
+column circuit_overseers.deleted_at
 column circuit_overseers.first_name
 column circuit_overseers.id
 column circuit_overseers.is_primary
@@ -295,6 +298,7 @@ column conduct_live.congregation_id
 column conduct_live.controller_device_id
 column conduct_live.controller_seen_at
 column conduct_live.controller_user_id
+column conduct_live.deleted_at
 column conduct_live.epoch
 column conduct_live.event_type
 column conduct_live.id
@@ -305,6 +309,7 @@ column conduct_live.updated_at
 column conduct_live.week_start_date
 column conduct_runs.congregation_id
 column conduct_runs.created_at
+column conduct_runs.deleted_at
 column conduct_runs.event_type
 column conduct_runs.id
 column conduct_runs.planned_sec
@@ -354,12 +359,25 @@ column elder_task_calendar_log.congregation_id
 column elder_task_calendar_log.created_at
 column elder_task_calendar_log.kind
 column elder_task_calendar_log.period
+column elder_task_marks.by_user_id
+column elder_task_marks.done_at
+column elder_task_marks.publisher_id
+column elder_task_marks.recipient_key
+column elder_task_marks.task_id
+column elder_task_recipients.id
+column elder_task_recipients.kind
+column elder_task_recipients.position
+column elder_task_recipients.responsibility_type
+column elder_task_recipients.service_group_id
+column elder_task_recipients.task_id
 column elder_tasks.area
 column elder_tasks.assignee_kind
 column elder_tasks.assignee_publisher_id
+column elder_tasks.completion
 column elder_tasks.congregation_id
 column elder_tasks.created_at
 column elder_tasks.created_by_id
+column elder_tasks.deleted_at
 column elder_tasks.details
 column elder_tasks.done_at
 column elder_tasks.done_by_id
@@ -372,22 +390,6 @@ column elder_tasks.kind_period
 column elder_tasks.status
 column elder_tasks.title
 column elder_tasks.updated_at
-column elders_meeting_items.area
-column elders_meeting_items.congregation_id
-column elders_meeting_items.created_at
-column elders_meeting_items.created_by_id
-column elders_meeting_items.id
-column elders_meeting_items.meeting_id
-column elders_meeting_items.minutes
-column elders_meeting_items.outcome
-column elders_meeting_items.outcome_note
-column elders_meeting_items.position
-column elders_meeting_items.presenter_publisher_id
-column elders_meeting_items.source_text
-column elders_meeting_items.source_url
-column elders_meeting_items.task_id
-column elders_meeting_items.title
-column elders_meeting_items.updated_at
 column elders_meetings.approved_at
 column elders_meetings.approved_by_id
 column elders_meetings.closing_prayer_publisher_id
@@ -397,7 +399,6 @@ column elders_meetings.created_by_id
 column elders_meetings.date
 column elders_meetings.hall_id
 column elders_meetings.id
-column elders_meetings.minute_taker_publisher_id
 column elders_meetings.note
 column elders_meetings.opening_prayer_publisher_id
 column elders_meetings.place_text
@@ -424,6 +425,7 @@ column field_service_meetings.conductor_publisher_id
 column field_service_meetings.congregation_id
 column field_service_meetings.created_at
 column field_service_meetings.day_of_week
+column field_service_meetings.deleted_at
 column field_service_meetings.id
 column field_service_meetings.is_general
 column field_service_meetings.moved_from_date
@@ -485,6 +487,7 @@ column field_service_template_slots.updated_at
 column halls.address
 column halls.congregation_id
 column halls.created_at
+column halls.deleted_at
 column halls.id
 column halls.is_default
 column halls.name
@@ -566,6 +569,7 @@ column meeting_announcements.carried_from
 column meeting_announcements.congregation_id
 column meeting_announcements.created_at
 column meeting_announcements.created_by_user_id
+column meeting_announcements.deleted_at
 column meeting_announcements.dismissed_at
 column meeting_announcements.event_type
 column meeting_announcements.id
@@ -604,6 +608,7 @@ column meeting_moves.week_start_date
 column meeting_settings.address
 column meeting_settings.congregation_id
 column meeting_settings.created_at
+column meeting_settings.deleted_at
 column meeting_settings.effective_from
 column meeting_settings.id
 column meeting_settings.microphone_slots
@@ -718,6 +723,7 @@ column pioneer_schools.updated_at
 column pioneer_spells.congregation_id
 column pioneer_spells.created_at
 column pioneer_spells.created_by
+column pioneer_spells.deleted_at
 column pioneer_spells.end_month
 column pioneer_spells.id
 column pioneer_spells.no_quota_decided_on
@@ -860,6 +866,11 @@ column responsibilities.congregation_id
 column responsibilities.id
 column responsibilities.type
 column responsibilities.user_id
+column server_errors_daily.count
+column server_errors_daily.day
+column server_errors_daily.kind
+column server_errors_daily.last_at
+column server_errors_daily.route
 column service_groups.assistant_publisher_id
 column service_groups.congregation_id
 column service_groups.created_at
@@ -896,6 +907,19 @@ column service_reports.submitted_at
 column service_reports.submitted_by_id
 column service_reports.submitted_on_behalf_of
 column service_reports.updated_at
+column sign_in_codes.cancelled_at
+column sign_in_codes.code_hash
+column sign_in_codes.congregation_id
+column sign_in_codes.created_at
+column sign_in_codes.expires_at
+column sign_in_codes.id
+column sign_in_codes.issued_by_id
+column sign_in_codes.issued_session_id
+column sign_in_codes.used_at
+column sign_in_codes.used_kind
+column sign_in_codes.used_platform
+column sign_in_codes.used_session_id
+column sign_in_codes.user_id
 column songs.created_at
 column songs.duration_sec
 column songs.id
@@ -981,6 +1005,7 @@ column territory_assignments.completed_on
 column territory_assignments.congregation_id
 column territory_assignments.created_at
 column territory_assignments.created_by_user_id
+column territory_assignments.deleted_at
 column territory_assignments.due_on
 column territory_assignments.extended
 column territory_assignments.for_group_id
@@ -1014,6 +1039,7 @@ column territory_business_visits.state
 column territory_businesses.congregation_id
 column territory_businesses.created_at
 column territory_businesses.created_by_user_id
+column territory_businesses.deleted_at
 column territory_businesses.id
 column territory_businesses.kind
 column territory_businesses.lat
@@ -1026,6 +1052,7 @@ column territory_no_calls.address
 column territory_no_calls.congregation_id
 column territory_no_calls.created_at
 column territory_no_calls.created_by_user_id
+column territory_no_calls.deleted_at
 column territory_no_calls.id
 column territory_no_calls.noted_on
 column territory_no_calls.review_on
@@ -1036,6 +1063,7 @@ column territory_recut_proposals.approved_at
 column territory_recut_proposals.base
 column territory_recut_proposals.congregation_id
 column territory_recut_proposals.created_at
+column territory_recut_proposals.deleted_at
 column territory_recut_proposals.hold_ids
 column territory_recut_proposals.id
 column territory_recut_proposals.keep
@@ -1095,6 +1123,7 @@ column territory_splits.assignment_id
 column territory_splits.congregation_id
 column territory_splits.created_at
 column territory_splits.day
+column territory_splits.deleted_at
 column territory_splits.id
 column territory_splits.left_out
 column territory_splits.made_by_user_id
@@ -1219,8 +1248,6 @@ fk elder_task_assignees.FK_4a9d21636a153860eb0f803afda (publisher_id)
 fk elder_task_assignees.FK_930c35e56a69e50aec4ab6705c7 (task_id)
 fk elder_tasks.FK_12e359ae1da3c8c37d51e6fa473 (congregation_id)
 fk elder_tasks.FK_bea92ddd549a8e94d5cbf400c1e (elders_meeting_id)
-fk elders_meeting_items.FK_5bcaaaca84aadde053b5351e86f (presenter_publisher_id)
-fk elders_meeting_items.FK_840a1eace9a9d286099ba386c96 (meeting_id)
 fk elders_meetings.FK_c8b16e3eddb6a3fd75329cac7dc (congregation_id)
 fk external_congregations.FK_08b93b497e2c2b04ca4281e60f8 (congregation_id)
 fk field_service_meetings.FK_38ae9c086e956dd12f8b10649aa (service_group_id)
@@ -1259,6 +1286,8 @@ fk service_reports.FK_30cb8eb7325ab83d657f3ce4f70 (submitted_by_id)
 fk service_reports.FK_73e651c4752f39b8fa3d48e1f84 (congregation_id)
 fk service_reports.FK_74bb4678ceff5f5128cdfddc2bf (publisher_id)
 fk service_reports.FK_769fc9f5a4ecf4ea2469450f03d (last_edited_by_id)
+fk sign_in_codes.FK_sign_in_codes_congregation (congregation_id)
+fk sign_in_codes.FK_sign_in_codes_user (user_id)
 fk special_events.FK_664143bd1309e2487ba8cad0ff6 (congregation_id)
 fk talk_exchange.FK_38e91405632ba81f4e622cdb924 (public_talk_id)
 fk talk_exchange.FK_3dd08d04e085d8324589d0595ac (publisher_id)
@@ -1313,15 +1342,18 @@ index co_visit_folders.UQ_co_visit_folders_event (special_event_id)
 index co_visit_items.IDX_54ea9bd79d17e7789c99681125 (congregation_id,special_event_id)
 index co_visit_items.IDX_795bc15d86218735ef32212972 (deleted_at)
 index conduct_live.IDX_9f404c0e155b3d62331251662e (updated_at)
+index conduct_live.UQ_conduct_live_week (congregation_id,week_start_date,event_type,room,practice)
 index conduct_runs.IDX_8162203eb8eebc93e84b37fa34 (saved_at)
+index conduct_runs.UQ_conduct_runs_week (congregation_id,week_start_date,event_type,room)
 index duties.IDX_753d816ccff44cf51c5efee0bd (congregation_id,publisher_id)
 index duties.IDX_f65d97d03cb73a30268ae9911c (congregation_id,week_start_date,event_type)
 index duty_places.IDX_0ef258daa43fc07c8651714f3b (congregation_id,meeting_kind)
 index elder_task_assignees.IDX_4a9d21636a153860eb0f803afd (publisher_id)
 index elder_task_assignees.IDX_930c35e56a69e50aec4ab6705c (task_id)
+index elder_task_marks.IDX_elder_task_marks_publisher (publisher_id)
+index elder_task_recipients.IDX_elder_task_recipients_task (task_id)
 index elder_tasks.IDX_e1cc01a3a887dd52d8fa0a40b3 (congregation_id,status)
 index elder_tasks.IDX_edbd460b996ec139ec24343dfe (congregation_id,elders_meeting_id)
-index elders_meeting_items.IDX_0a68d830734ce33fb72f4b7ff2 (congregation_id,meeting_id,position)
 index elders_meetings.IDX_60fdb8c6d45b4ffa7d65b9d8a5 (congregation_id,date)
 index external_congregations.IDX_08b93b497e2c2b04ca4281e60f (congregation_id)
 index external_congregations.IDX_1d09f0bf3bbebe501a54da9b01 (congregation_id,name)
@@ -1342,6 +1374,7 @@ index meeting_announcements.IDX_0804af7a0a9e78a137c7ad15dd (congregation_id,week
 index meeting_announcements.UQ_meeting_announcements_source (congregation_id,source_key)
 index meeting_attendance.IDX_8aa4cb5f56c29a12e4b5c54ae5 (congregation_id,date)
 index meeting_settings.IDX_3609d8586834f837352a0a6295 (congregation_id,effective_from)
+index meeting_settings.uq_meeting_settings_cong_effective (congregation_id,effective_from)
 index memorial_items.IDX_98fda57f638982477e81f850b5 (congregation_id,special_event_id)
 index memorial_items.IDX_ab9aaff490b2823c091d9db234 (deleted_at)
 index not_held_clearances.IDX_ec9ff2e2f30f94f148c6008283 (congregation_id,week_start_date)
@@ -1388,6 +1421,8 @@ index service_log_entries.IDX_e2b41e55bd6abada728529ed6e (user_id)
 index service_reports.IDX_73e651c4752f39b8fa3d48e1f8 (congregation_id)
 index service_reports.IDX_74bb4678ceff5f5128cdfddc2b (publisher_id)
 index service_reports.IDX_cef1b9122aba101f7e7f212373 (report_month)
+index sign_in_codes.IDX_sign_in_codes_code_hash (code_hash)
+index sign_in_codes.IDX_sign_in_codes_user_id (user_id)
 index songs.IDX_6b918c2533980572985f54e49d (is_active)
 index special_events.IDX_664143bd1309e2487ba8cad0ff (congregation_id)
 index special_events.IDX_b121f03d18bc386b58ed95a2a3 (date)
@@ -1455,8 +1490,9 @@ pk duties.PK_f35c74c0ad8c80299ca5d511f95
 pk duty_places.PK_6b0cba5206822d30cb67d3584f7
 pk elder_task_assignees.PK_70c436355f25103ee79bf95a908
 pk elder_task_calendar_log.PK_4ee18184b55158024ac60a94d22
+pk elder_task_marks.PK_elder_task_marks
+pk elder_task_recipients.PK_elder_task_recipients
 pk elder_tasks.PK_5b4277b430de6cf7afdcbbea6f7
-pk elders_meeting_items.PK_d70a352c9d5cdc38744671285ac
 pk elders_meetings.PK_7228e21bd3a63be11485e417e87
 pk external_congregations.PK_19c3f625afa6ec95cc79002e3b1
 pk field_service_meetings.PK_60ae72cd7cef33fd99238fb9ffa
@@ -1502,9 +1538,11 @@ pk reminder_log.PK_c113d227b2fabdbdb73f91c7456
 pk report_month_closures.PK_b4451d8bd2155649122d57beead
 pk report_snapshots.PK_b72010989c40cd0883ed90f674a
 pk responsibilities.PK_e22aa58654a4ecfe29d882b85eb
+pk server_errors_daily.PK_server_errors_daily
 pk service_groups.PK_c541600efebc3f4fefd3d082ef3
 pk service_log_entries.PK_5c950006ed072e5e1b5dfb71945
 pk service_reports.PK_e5a32eeb2a4641510a3b9bbf844
+pk sign_in_codes.PK_sign_in_codes
 pk songs.PK_e504ce8ad2e291d3a1d8f1ea2f4
 pk special_events.PK_872fcb3effc72ddc6a289a6059b
 pk talk_exchange.PK_f35a2ad02bbd1576afd0433d445
@@ -1561,8 +1599,9 @@ table duties
 table duty_places
 table elder_task_assignees
 table elder_task_calendar_log
+table elder_task_marks
+table elder_task_recipients
 table elder_tasks
-table elders_meeting_items
 table elders_meetings
 table external_congregations
 table field_service_meetings
@@ -1608,9 +1647,11 @@ table reminder_log
 table report_month_closures
 table report_snapshots
 table responsibilities
+table server_errors_daily
 table service_groups
 table service_log_entries
 table service_reports
+table sign_in_codes
 table songs
 table special_events
 table talk_exchange
@@ -1638,12 +1679,9 @@ unique cart_weeks.uq_cart_week_congregation_week (congregation_id,week_start_dat
 unique cleaning_assignments.uq_cleaning_slot (congregation_id,week_start_date,slot_type)
 unique co_visit_told.UQ_co_visit_told_person (special_event_id,publisher_id)
 unique conduct_averages.UQ_cb8c2452ba8af2118933b053297 (congregation_id,event_type,measure)
-unique conduct_live.UQ_f99823fcf3073f85e904b140f32 (congregation_id,week_start_date,event_type,room,practice)
-unique conduct_runs.UQ_da0d1eb4e1172d77c49172c1d6e (congregation_id,week_start_date,event_type,room)
 unique duties.uq_duty_slot (congregation_id,week_start_date,event_type,duty_type,slot_index)
 unique meeting_attendance.UQ_6896f302d06d24b1941d845fbd4 (congregation_id,date,event_type)
 unique meeting_moves.uq_meeting_move_week_kind (congregation_id,week_start_date,event_type)
-unique meeting_settings.uq_meeting_settings_cong_effective (congregation_id,effective_from)
 unique pioneer_school_days.uq_pioneer_school_day (school_id,date)
 unique pioneer_school_duties.uq_pioneer_school_duty (day_id,duty_type,slot_index)
 unique public_talks.UQ_b62da6669f824af65f8fc9e83cc (number)

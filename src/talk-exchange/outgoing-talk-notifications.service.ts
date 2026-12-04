@@ -46,7 +46,7 @@ const live = (f: OutgoingFacts | null): f is OutgoingFacts =>
   !!f.publisherId &&
   f.status !== TalkExchangeStatus.DID_NOT_HAPPEN;
 
-type Tone = 'assigned' | 'changed' | 'cancelled';
+type Tone = 'assigned' | 'changed' | 'cancelled' | 'restored';
 
 const STR: Record<
   SupportedLanguage,
@@ -62,6 +62,7 @@ const STR: Record<
       assigned: 'Вам назначена речь в другом собрании',
       changed: 'Изменилась ваша речь в другом собрании',
       cancelled: 'Речь в другом собрании отменена',
+      restored: 'Речь в другом собрании снова в силе',
     },
     tentative: 'предварительно',
     cancelledTail: 'готовиться не нужно',
@@ -72,6 +73,7 @@ const STR: Record<
       assigned: 'You have a talk in another congregation',
       changed: 'Your talk in another congregation has changed',
       cancelled: 'Your talk in another congregation is cancelled',
+      restored: 'Your talk in another congregation stands again',
     },
     tentative: 'tentative',
     cancelledTail: 'no need to prepare',
@@ -82,6 +84,7 @@ const STR: Record<
       assigned: 'Sie haben einen Vortrag in einer anderen Versammlung',
       changed: 'Ihr Vortrag in einer anderen Versammlung hat sich geändert',
       cancelled: 'Ihr Vortrag in einer anderen Versammlung entfällt',
+      restored: 'Ihr Vortrag in einer anderen Versammlung findet doch statt',
     },
     tentative: 'vorläufig',
     cancelledTail: 'keine Vorbereitung nötig',
@@ -169,6 +172,28 @@ export class OutgoingTalkNotificationsService {
     }
   }
 
+  /**
+   * The deletion of his trip was undone (30 November 2026): «снова в силе»,
+   * with the day, the place and the talk — not the words of a new trip.
+   * Never throws, as announce.
+   */
+  async announceRestored(
+    congregationId: string,
+    entryId: string,
+    facts: OutgoingFacts | null,
+  ): Promise<void> {
+    try {
+      if (!live(facts)) return;
+      const today = await this.clock.todayFor(congregationId);
+      if (facts.date < today) return;
+      await this.say(congregationId, entryId, facts, 'restored');
+    } catch (err) {
+      this.logger.warn(
+        `outgoing talk ${entryId}: restore not announced: ${(err as Error).message}`,
+      );
+    }
+  }
+
   private async say(
     congregationId: string,
     entryId: string,
@@ -197,7 +222,14 @@ export class OutgoingTalkNotificationsService {
     // One press, one message — and the next press is news again (the same
     // rule as the schedule's: a key built from the facts would swallow «to
     // him, to another, back to him»). Ten seconds absorb a double tap.
-    const stamp = Math.floor(Date.now() / 10_000).toString(36);
+    // A cancellation and its undo are news every time (30 November 2026):
+    // «удалено → отменено → удалено» inside ten seconds lost the second
+    // «отменена», and the brother thought he was going. They cannot be a
+    // double tap — a deleted entry cannot be deleted again.
+    const stamp =
+      tone === 'cancelled' || tone === 'restored'
+        ? Date.now().toString(36)
+        : Math.floor(Date.now() / 10_000).toString(36);
 
     await this.notifications.notify({
       tenantId: congregationId,

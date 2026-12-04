@@ -369,7 +369,10 @@ describe('DutiesService — a meeting an event took away has no duties', () => {
   // rested on one line in one client effect. Any other way in walked past it.
   // A week in the FUTURE on purpose: the past-freeze rule fires first, and a
   // past week would have every one of these refused for the wrong reason.
-  const WEEK = '2027-04-05'; // Monday; midweek Thursday 8th, weekend Sunday 11th
+  // A week far ahead, so the freeze of past meetings never reaches it: it was
+  // 2027, and the tests would have failed from April 2027 (found by running
+  // the suite on a faked date, 30 November 2026). 2083 has 2027's weekdays.
+  const WEEK = '2083-04-05'; // Monday; midweek Thursday 8th, weekend Sunday 11th
 
   function build(events: any[]) {
     const qb: any = {
@@ -431,8 +434,8 @@ describe('DutiesService — a meeting an event took away has no duties', () => {
     const { svc, qb } = build([
       {
         type: 'regional_convention',
-        date: '2027-04-09',
-        endDate: '2027-04-11',
+        date: '2083-04-09',
+        endDate: '2083-04-11',
       },
     ]);
     await expect(
@@ -444,7 +447,7 @@ describe('DutiesService — a meeting an event took away has no duties', () => {
   it('refuses for the meeting the Memorial took, and allows the other one', async () => {
     // Wednesday Memorial: the midweek meeting gives way, the weekend one is
     // held as usual.
-    const events = [{ type: 'memorial', date: '2027-04-07', endDate: null }];
+    const events = [{ type: 'memorial', date: '2083-04-07', endDate: null }];
     const a = build(events);
     await expect(
       a.svc.generateWeek('c1', { weekStartDate: WEEK, eventType: MIDWEEK }),
@@ -462,7 +465,7 @@ describe('DutiesService — a meeting an event took away has no duties', () => {
     const { svc, qb } = build([
       {
         type: 'special_talk',
-        date: '2027-04-08',
+        date: '2083-04-08',
         endDate: null,
         replacesMeeting: true,
       },
@@ -534,7 +537,8 @@ describe('DutiesService.generateWeek — the Memorial evening', () => {
    * can be renamed or removed without a release. A different hall — and the
    * Memorial is sometimes held in a rented room — wants different names.
    */
-  const WEEK = '2027-03-22'; // Monday; the Memorial falls on it
+  // Far ahead for the same reason (2083 has 2027's weekdays).
+  const WEEK = '2083-03-22'; // Monday; the Memorial falls on it
 
   function build(memorial: unknown, previous: any[] = [], language = 'ru') {
     const qb: any = {
@@ -599,7 +603,7 @@ describe('DutiesService.generateWeek — the Memorial evening', () => {
   const memorialEvent = {
     id: 'ev-1',
     type: 'memorial',
-    date: '2027-03-22',
+    date: '2083-03-22',
     endDate: null,
   };
 

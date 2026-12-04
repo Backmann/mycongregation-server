@@ -57,6 +57,9 @@ const CHECKED_IN_SERVICE: Record<string, string> = {
   'territory-recut':
     'service: TerritoryAccessService — keepers draw the draft; the committee remarks and records its decision',
   'visiting-speakers': 'service: talk coordinators',
+  // The repertoire of our own speakers (1 December 2026): the same people
+  // as the guest directory, checked in OurRepertoireService.assertKeeps.
+  'our-speakers': 'service: talk coordinators',
   'web-push-subscriptions': 'the caller\u2019s own browser',
 };
 

@@ -182,6 +182,30 @@ describe('anonymise', () => {
       expect(findLeaks(copy, names, plan)).toEqual([]);
     });
 
+    it('does not read public map data as names (28 November 2026)', () => {
+      const names = new Map([['linden', 'last' as const]]);
+      const copy: Tables = {
+        map_streets: [{ name: 'Lindenstraße' }, { name: 'Am Linden' }],
+        map_addresses: [{ street: 'Am Linden', oid: 'DENWLinden01' }],
+        map_places: [{ name: 'Linden' }],
+        map_houses: [{ official_id: 'DENW Linden' }],
+        map_roads: [{ kind: 'Linden' }],
+        // The same word typed by a person is still read.
+        territories: [{ note: 'Am Linden' }],
+      };
+      const plan: Record<string, TablePlan> = {
+        map_streets: { name: 'copy' },
+        map_addresses: { street: 'copy', oid: 'copy' },
+        map_places: { name: 'copy' },
+        map_houses: { official_id: 'copy' },
+        map_roads: { kind: 'copy' },
+        territories: { note: 'copy' },
+      };
+      expect(findLeaks(copy, names, plan)).toEqual([
+        { table: 'territories', column: 'note', what: 'name', count: 1 },
+      ]);
+    });
+
     it('does not read the code’s own keys as names — a value still is', () => {
       // 30 October 2026: a brother named Christian and nine cards with the
       // «christian_life» capability stopped the live copy.

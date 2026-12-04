@@ -12,14 +12,14 @@ import { ElderTaskCalendarLog } from '../entities/elder-task-calendar-log.entity
 import { CalendarTasksService } from './calendar-tasks.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { TaskRemindersService } from './task-reminders.service';
-import { EldersMeetingItem } from '../entities/elders-meeting-item.entity';
-import { AgendaItemsService } from './agenda-items.service';
+import { EldersMeetingRightsService } from './elders-meeting-rights.service';
 import { AuditLogModule } from '../audit-log/audit-log.module';
 import { CongregationClockModule } from '../common/congregation-clock.module';
 
 import { InactiveHoldsService } from './inactive-holds.service';
 import { AdminNotElderService } from './admin-not-elder.service';
 import { MemorialDetailsService } from './memorial-details.service';
+import { MemorialCampaignService } from './memorial-campaign.service';
 import { SpecialEvent } from '../entities/special-event.entity';
 import { PossibleDuplicateService } from './possible-duplicate.service';
 import { PublisherDistinctPair } from '../entities/publisher-distinct-pair.entity';
@@ -47,7 +47,6 @@ import { TalkExchange } from '../entities/talk-exchange.entity';
       Responsibility,
       Congregation,
       ElderTaskCalendarLog,
-      EldersMeetingItem,
       Assignment,
       Duty,
       CartAssignment,
@@ -65,14 +64,16 @@ import { TalkExchange } from '../entities/talk-exchange.entity';
     TaskAddresseesService,
     CalendarTasksService,
     TaskRemindersService,
-    AgendaItemsService,
+    EldersMeetingRightsService,
     InactiveHoldsService,
     AdminNotElderService,
     PossibleDuplicateService,
     MemorialDetailsService,
+    MemorialCampaignService,
   ],
   exports: [
     MemorialDetailsService,
+    MemorialCampaignService,
     InactiveHoldsService,
     AdminNotElderService,
     PossibleDuplicateService,
@@ -80,7 +81,7 @@ import { TalkExchange } from '../entities/talk-exchange.entity';
     TaskAddresseesService,
     CalendarTasksService,
     TaskRemindersService,
-    AgendaItemsService,
+    EldersMeetingRightsService,
   ],
 })
 export class TasksModule {}

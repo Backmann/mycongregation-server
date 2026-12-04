@@ -7,6 +7,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import { assertAssignable } from '../common/inactive';
 import { InjectRepository } from '@nestjs/typeorm';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -26,6 +27,7 @@ import { CongregationClock } from '../common/congregation-clock.service';
 import { mondayOf } from '../common/week';
 import { UserRole } from '../common/enums/user-role.enum';
 import { ResponsibilityType } from '../common/enums/responsibility-type.enum';
+import { NARROW_KEEPERS } from './narrow-keepers';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { EventNotificationsService } from './event-notifications.service';
 import { MemorialService } from '../memorial/memorial.service';
@@ -58,6 +60,9 @@ const JOURNAL_FIELDS = [
   'meetingTime',
   'meetingAddress',
   'coWifeComes',
+  // Who opened a month to 15 hours for every auxiliary pioneer must be seen
+  // (review of 29 November: the switch now has more hands).
+  'auxReducedHours',
 ] as const;
 
 function journalView(e: SpecialEvent): Record<string, unknown> {
@@ -213,10 +218,13 @@ export class SpecialEventsService {
   /**
    * WHO KEEPS AN EVENT OF THIS KIND (25 November 2026, R-09): the
    * administrators and the coordinator of the body of elders every kind; the
-   * cleaning coordinator the general cleaning and nothing else. `before` is
-   * the kind the event has now (null for a new one), `after` the kind it will
-   * have: neither may be another's — so he cannot turn a cleaning into a
-   * convention, nor a convention into his cleaning to delete it.
+   * cleaning coordinator the general cleaning and nothing else; since 29
+   * November 2026 (Memorial R-40) the service overseer and his assistant the
+   * campaign and nothing else — they arrange the congregation's ministry, and
+   * the Memorial's campaign task is theirs. `before` is the kind the event has
+   * now (null for a new one), `after` the kind it will have: neither may be
+   * another's — so nobody turns his own kind into a convention, nor a
+   * convention into his own kind to delete it.
    */
   async assertKeeps(
     user: AuthenticatedUser,
@@ -224,17 +232,70 @@ export class SpecialEventsService {
     after: string | null | undefined,
   ): Promise<void> {
     if (await this.canManage(user)) return;
-    const own = (t: string | null | undefined) => t === GENERAL_CLEANING_TYPE;
-    const cleaner = await this.holds(user, [
-      ResponsibilityType.CLEANING_COORDINATOR,
-    ]);
-    if (cleaner && own(after) && (before === undefined || own(before))) {
-      return;
+    for (const { holders, kind } of NARROW_KEEPERS) {
+      const own = (t: string | null | undefined) => t === kind;
+      if (
+        own(after) &&
+        (before === undefined || own(before)) &&
+        (await this.holds(user, holders))
+      ) {
+        return;
+      }
+    }
+    // The refusal names what THIS person keeps. Holding two narrow rights
+    // (the cleaning coordinator who is also the service overseer) he keeps
+    // two kinds, and either single sentence was half wrong (review of 29
+    // November 2026; Lionel 30 November: «самым сильным путём»).
+    const kept: string[] = [];
+    for (const { holders, kind } of NARROW_KEEPERS) {
+      if (await this.holds(user, holders)) kept.push(kind);
+    }
+    if (kept.length > 1) {
+      throw new ForbiddenException(
+        refusal(
+          'EVENT_KINDS_ONLY',
+          `Keeps these kinds of event only: ${kept.join(', ')}.`,
+          { kinds: kept },
+        ),
+      );
+    }
+    if (kept[0] === 'campaign') {
+      throw new ForbiddenException(
+        refusal(
+          'EVENT_CAMPAIGN_ONLY',
+          'The service overseer keeps the campaign only.',
+        ),
+      );
     }
     throw new ForbiddenException(
       refusal(
         'EVENT_GENERAL_CLEANING_ONLY',
         'The cleaning coordinator keeps the general cleaning only.',
+      ),
+    );
+  }
+
+  /**
+   * «15 ЧАСОВ ПОДСОБНЫМ» — an elder's decision (Lionel, 30 November 2026).
+   *
+   * The switch on a campaign opens a month to 15 hours for EVERY auxiliary
+   * pioneer. The service overseer's assistant keeps campaigns (R-40), and he
+   * may be a ministerial servant — who does not decide such things. He keeps
+   * the campaign; turning the switch on or off is for an elder or an
+   * administrator. Sending the value it already has changes nothing and
+   * passes, so an old form that sends every field still saves.
+   */
+  assertSetsReducedHours(
+    user: AuthenticatedUser,
+    was: boolean,
+    will: boolean,
+  ): void {
+    if (was === will) return;
+    if (user.role === UserRole.ADMIN || user.role === UserRole.ELDER) return;
+    throw new ForbiddenException(
+      refusal(
+        'EVENT_REDUCED_HOURS_ELDERS',
+        'Only an elder or an administrator turns 15 hours on or off.',
       ),
     );
   }
@@ -515,7 +576,11 @@ export class SpecialEventsService {
     dto: CreateSpecialEventDto,
     user?: AuthenticatedUser,
   ): Promise<SpecialEvent> {
-    if (user) await this.assertKeeps(user, undefined, dto.type ?? null);
+    oneOther(dto);
+    if (user) {
+      await this.assertKeeps(user, undefined, dto.type ?? null);
+      this.assertSetsReducedHours(user, false, dto.auxReducedHours === true);
+    }
     this.assertDates(dto.date, dto.endDate);
     assertEventShape(dto, null);
     await this.assertMemorial(tenantId, dto);
@@ -598,16 +663,28 @@ export class SpecialEventsService {
     dto: UpdateSpecialEventDto,
     user?: AuthenticatedUser,
   ): Promise<SpecialEvent> {
+    oneOther(dto);
     const event = await this.findOne(tenantId, id);
     if (event.deletedAt) {
       throw new NotFoundException('Special event not found');
     }
+    // A row stored as the word before this: read as what it means, so its
+    // own form sent back unchanged is not a change of kind (a past event
+    // would refuse it, EVENT_PAST_LOCKED).
+    oneOther(event);
     if (user) {
       await this.assertKeeps(
         user,
         event.type ?? null,
         dto.type !== undefined ? dto.type : event.type,
       );
+      if (dto.auxReducedHours !== undefined) {
+        this.assertSetsReducedHours(
+          user,
+          !!event.auxReducedHours,
+          !!dto.auxReducedHours,
+        );
+      }
     }
     await assertAssignable(
       this.specialEventsRepo.manager,
@@ -849,6 +926,9 @@ export class SpecialEventsService {
   ): Promise<void> {
     const event = await this.findOne(tenantId, id);
     await this.assertKeeps(user, event.type ?? null, event.type ?? null);
+    // Already removed: nothing to do. Before, a second DELETE wrote the
+    // journal again and could send «cancelled» to everyone a second time.
+    if (event.deletedAt) return;
     const today = await this.clock.todayFor(tenantId);
     const over = lastDay(event) < today;
     if (over && user.role !== UserRole.ADMIN) {
@@ -886,6 +966,7 @@ export class SpecialEventsService {
     tenantId: string,
     id: string,
     user?: AuthenticatedUser,
+    opts?: RestoreOptions,
   ): Promise<SpecialEvent> {
     const found = await this.findOne(tenantId, id);
     if (user) {
@@ -894,6 +975,7 @@ export class SpecialEventsService {
     if (found.type === CIRCUIT_OVERSEER_VISIT_TYPE && found.deletedAt) {
       await this.assertVisitWeekFree(tenantId, found.date, found.id);
     }
+    stopIfDryRun(opts);
     await this.specialEventsRepo.restore({ id, congregationId: tenantId });
     const event = await this.findOne(tenantId, id);
     const applied = await this.coVisitTemplate.apply(event);
@@ -904,10 +986,28 @@ export class SpecialEventsService {
       );
     }
     if (found.deletedAt) {
+      // The journal says it came back (3 December 2026), as it said it went.
+      await this.auditLog.logEvent({
+        tenantId,
+        entityType: 'special_event',
+        entityId: id,
+        action: 'RESTORE',
+        detail: { title: applied.title, date: applied.date },
+      });
       await this.eventNotifications.announce(applied, 'restored');
     }
     await this.schoolsFollow(tenantId);
     await this.absencesFollow(applied.id);
     return this.present(applied, true);
   }
+}
+
+/**
+ * «Другое» is ONE thing (1 December 2026, events review): the app saves it as
+ * no kind at all, and the API also took the word 'other' and stored it — two
+ * spellings of one answer, and every reader would have to know both. The
+ * word is turned into no kind before anything reads it.
+ */
+function oneOther(dto: { type?: string | null }): void {
+  if (dto.type === 'other') dto.type = null;
 }

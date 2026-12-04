@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { RestoreOptions, stopIfDryRun } from '../common/restore-dry-run';
 import { assertAssignable } from '../common/inactive';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Between, In, IsNull, LessThanOrEqual, Not, Repository } from 'typeorm';
@@ -752,6 +753,74 @@ export class PioneerMeetingsService {
     return { ok: true };
   }
 
+  /**
+   * «Отменить» after a delete: the same meeting stands again, by the rules
+   * a meeting is kept by — not on a day already past, not with a conductor
+   * who can no longer be given it — and those told it was cancelled hear it
+   * is on after all. Twice is once.
+   */
+  async restore(
+    tenantId: string,
+    user: AuthenticatedUser,
+    id: string,
+    opts?: RestoreOptions,
+  ): Promise<PioneerMeetingDetail> {
+    await this.assertManage(tenantId, user);
+    const m = await this.meetings.findOne({
+      where: { id, congregationId: tenantId },
+      withDeleted: true,
+    });
+    if (!m) {
+      throw new NotFoundException(
+        refusal('PIONEER_MEETING_NOT_FOUND', 'No such meeting.'),
+      );
+    }
+    if (!m.deletedAt) return this.get(tenantId, user, id);
+    await this.assertNotPast(m);
+    await assertAssignable(this.meetings.manager, tenantId, conductorIdsOf(m));
+    // Once a season: not beside a meeting arranged for it since.
+    const season = seasonYearOf(dayOf(m.date));
+    if (season !== null) {
+      const { from, to } = seasonOf(season);
+      const other = await this.meetings.findOne({
+        where: { congregationId: tenantId, date: Between(from, to) },
+      });
+      if (other) {
+        throw new BadRequestException(
+          refusal(
+            'PIONEER_MEETING_SEASON_TAKEN',
+            'This season already has its meeting with the pioneers.',
+            { date: dayOf(other.date), meetingId: other.id },
+          ),
+        );
+      }
+    }
+    stopIfDryRun(opts);
+    const done = await this.meetings
+      .createQueryBuilder()
+      .update()
+      .set({ deletedAt: null })
+      .where('id = :id AND congregation_id = :c AND deleted_at IS NOT NULL', {
+        id,
+        c: tenantId,
+      })
+      .execute();
+    if (done.affected) {
+      await this.audit.logEvent({
+        tenantId,
+        entityType: 'pioneer_meeting',
+        entityId: id,
+        action: 'RESTORE',
+        actorUserId: user.id,
+        detail: { date: String(m.date).slice(0, 10) },
+      });
+      // Told with the deletion it undoes (see send): kept on `m` until now.
+      await this.announce(m, 'restored');
+      await this.syncTask(tenantId, serviceYearOfDay(String(m.date)), user.id);
+    }
+    return this.get(tenantId, user, id);
+  }
+
   // ---- telling ------------------------------------------------------------
 
   /** The sign-ins of the invited and the conductor, minus whoever is gone. */
@@ -906,6 +975,11 @@ export class PioneerMeetingsService {
           m.conductorName,
           m.secondConductorPublisherId,
           m.secondConductorName,
+          // A meeting cancelled, brought back and cancelled again is told
+          // each time: the deletion it is about tells one from the other.
+          news === 'cancelled' || news === 'restored'
+            ? String(m.deletedAt?.getTime() ?? '')
+            : '',
         ].join('|'),
       )
       .digest('hex')

@@ -52,6 +52,7 @@ function build(
     save: jest.fn(async (v: Record<string, unknown>) => ({ id: 'new', ...v })),
     findOne: jest.fn(async () => (opts.row ? { ...opts.row } : null)),
     delete: jest.fn(async () => ({ affected: 1 })),
+    softDelete: jest.fn(async () => ({ affected: 1 })),
   };
   const pubRepo = {
     // The tenant is part of the lookup: a card of another congregation is
@@ -187,7 +188,7 @@ describe('a field-service meeting already held', () => {
     await expect(svc.remove(CONG, 'm-held')).rejects.toBeInstanceOf(
       ConflictException,
     );
-    expect(repo.delete).not.toHaveBeenCalled();
+    expect(repo.softDelete).not.toHaveBeenCalled();
     expect(notify.notify).not.toHaveBeenCalled();
   });
 });

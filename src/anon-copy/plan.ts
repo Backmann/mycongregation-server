@@ -71,8 +71,23 @@ function table(...parts: Record<string, Rule>[]): Record<string, Rule> {
 const copy = (columns: string) => as('copy', columns);
 const remove = (columns: string) => as('null', columns);
 
-/** Catalogues shared by everybody: no person's text in them. */
-export const CATALOGUES = new Set(['songs', 'public_talks']);
+/**
+ * Catalogues shared by everybody: no person's text in them. The map tables
+ * are public data — OpenStreetMap and the official addresses of the land —
+ * and a street or a place may well carry a word that is also somebody's
+ * name: read as names, they made the live copy refuse itself on 28 November
+ * 2026 (streets 383, places 83, address ids 39, house ids 22, street names 19).
+ * Anything typed by a person about a building stays outside this list.
+ */
+export const CATALOGUES = new Set([
+  'songs',
+  'public_talks',
+  'map_houses',
+  'map_places',
+  'map_addresses',
+  'map_streets',
+  'map_roads',
+]);
 
 export const PLAN: Record<string, TablePlan> = {
   // ── not copied at all ────────────────────────────────────────────────
@@ -80,6 +95,8 @@ export const PLAN: Record<string, TablePlan> = {
   audit_logs: 'skip',
   /** Secrets. */
   refresh_sessions: 'skip',
+  /** A code to sign in on another device: ten minutes of life, nothing to copy. */
+  sign_in_codes: 'skip',
   /** Secret calendar links (7 November 2026). */
   calendar_feeds: 'skip',
   calendar_feed_retired: 'skip',
@@ -87,6 +104,17 @@ export const PLAN: Record<string, TablePlan> = {
   agenda_seen: 'skip',
   /** Failures met in the app: technical, thirty days, of no use to a copy. */
   client_errors: 'skip',
+  /** The server's 5xx by route and class: technical, thirty days. */
+  server_errors_daily: 'skip',
+  /**
+   * What a migration kept so that its down can put things back (1937: event
+   * titles before; 1943: the general-cleaning rows moved into events). Only
+   * a rollback reads them; a copy has no use for them. Missing here, they
+   * stopped the copy on production — found by the database test
+   * test/db/anon-plan.db-spec.ts (28 November 2026).
+   */
+  special_events_title_1937: 'skip',
+  cleaning_general_1943: 'skip',
   not_held_clearances: 'skip',
   not_held_alerts: 'skip',
   /** Addresses of real devices. */
@@ -151,7 +179,7 @@ export const PLAN: Record<string, TablePlan> = {
     'id congregation_id speaker_a_id speaker_b_id created_by_user_id created_at',
   ),
   circuit_overseers: table(
-    copy('id congregation_id created_at updated_at role is_primary'),
+    copy('id congregation_id created_at updated_at role is_primary deleted_at'),
     { first_name: 'first', last_name: 'last', wife_name: 'wife' },
   ),
   pioneer_school_helpers: table(
@@ -210,7 +238,7 @@ export const PLAN: Record<string, TablePlan> = {
   cleaning_assignments: copy(`id congregation_id week_start_date slot_type
     service_group_id created_at updated_at windows thorough_planned_at`),
   cart_locations: table(
-    copy('id congregation_id kind is_active created_at updated_at'),
+    copy('id congregation_id kind is_active created_at updated_at deleted_at'),
     { name: 'label:Точка' },
     remove('address equipment_at'),
     copy('permit_until'),
@@ -243,7 +271,7 @@ export const PLAN: Record<string, TablePlan> = {
       conductor_publisher_id created_at updated_at is_general
       service_group_id service_overseer_visit service_overseer_publisher_id
       service_overseer_assistant_id published_at cancelled_at moved_from_date
-      territory_id`),
+      territory_id deleted_at`),
     { address: 'label:Адрес', source_url: 'url' },
     // Free text, like the theme: a notice or the reason a meeting was called
     // off may name a brother's flat.
@@ -277,7 +305,8 @@ export const PLAN: Record<string, TablePlan> = {
   ),
   meeting_settings: table(
     copy(`id congregation_id effective_from midweek_dow midweek_time
-      weekend_dow weekend_time microphone_slots created_at updated_at`),
+      weekend_dow weekend_time microphone_slots created_at updated_at
+      deleted_at`),
     { address: 'label:Адрес' },
   ),
   // A meeting moved for one week: the day and hour are no one's; the place
@@ -287,10 +316,13 @@ export const PLAN: Record<string, TablePlan> = {
       created_at updated_at`),
     { address: 'label:Адрес' },
   ),
-  halls: table(copy('id congregation_id is_default created_at updated_at'), {
-    name: 'label:Зал',
-    address: 'label:Адрес',
-  }),
+  halls: table(
+    copy('id congregation_id is_default created_at updated_at deleted_at'),
+    {
+      name: 'label:Зал',
+      address: 'label:Адрес',
+    },
+  ),
   special_events: table(
     copy(`id congregation_id type date replaces_meeting created_at updated_at
       deleted_at end_date co_midweek_dow co_role
@@ -358,24 +390,27 @@ export const PLAN: Record<string, TablePlan> = {
   elder_tasks: table(
     copy(`id congregation_id area assignee_publisher_id due_date status
       done_at done_by_id elders_meeting_id created_by_id created_at
-      updated_at assignee_kind due_time kind kind_period`),
+      updated_at assignee_kind due_time kind kind_period deleted_at
+      completion`),
     { title: 'label:Задача' },
     remove('details'),
   ),
   elder_task_assignees: copy('task_id publisher_id'),
+  // Whom a task is for beyond named brothers, and who marked it done (R-12):
+  // offices, groups and ids — no words.
+  elder_task_recipients: copy(
+    'id task_id kind responsibility_type service_group_id position',
+  ),
+  elder_task_marks: copy(
+    'task_id recipient_key publisher_id by_user_id done_at',
+  ),
   elder_task_calendar_log: copy('congregation_id kind period created_at'),
   elders_meetings: table(
     copy(`id congregation_id date start_time created_by_id created_at
-      updated_at hall_id minute_taker_publisher_id approved_at
+      updated_at hall_id approved_at
       approved_by_id opening_prayer_publisher_id
       closing_prayer_publisher_id`),
     remove('note place_text'),
-  ),
-  elders_meeting_items: table(
-    copy(`id congregation_id meeting_id position presenter_publisher_id
-      minutes outcome task_id created_by_id created_at updated_at area`),
-    { title: 'label:Пункт', source_url: 'url' },
-    remove('source_text outcome_note'),
   ),
   local_needs_topics: table(
     copy(`id congregation_id speaker_publisher_id used_week created_by_id
@@ -424,7 +459,7 @@ export const PLAN: Record<string, TablePlan> = {
     copy(`id congregation_id territory_id publisher_id for_group_id assigned_on
       due_on completed_on returned_on method extended imported
       created_by_user_id created_at updated_at link_created_at paper_wanted_at
-      transferred`),
+      transferred deleted_at`),
     { holder_name: 'full', for_group_name: 'label:Группа' },
     // A working link must not reach a copy: the hash is dropped.
     remove('link_hash'),
@@ -459,7 +494,7 @@ export const PLAN: Record<string, TablePlan> = {
   map_places: copy('congregation_id osm_id kind name lon lat'),
   /** A business territory's list: shops and offices, never people. */
   territory_businesses: copy(`id congregation_id territory_id osm_id name kind
-    lon lat created_by_user_id created_at updated_at`),
+    lon lat created_by_user_id created_at updated_at deleted_at`),
   /** Marks while a territory is out: only a state and a day. */
   territory_business_visits: copy(
     'id congregation_id business_id assignment_id state on_date',
@@ -479,14 +514,15 @@ export const PLAN: Record<string, TablePlan> = {
   ),
   territory_recut_proposals: copy(`id congregation_id recut_id kind
     territory_ids base lines suggested_lines keep numbers keep_id queue state
-    approved_at lines_changed_at reopened_at applied_at hold_ids created_at updated_at`),
+    approved_at lines_changed_at reopened_at applied_at hold_ids created_at updated_at
+    deleted_at`),
   /** A remark is a person's own words: a numbered stand-in. */
   territory_recut_remarks: table(
     copy('id congregation_id proposal_id user_id ok created_at updated_at'),
     { text: 'label:Замечание' },
   ),
   territory_splits: copy(`id congregation_id territory_id assignment_id day
-    parts left_out made_by_user_id created_at mode start`),
+    parts left_out made_by_user_id created_at mode start deleted_at`),
   /** «Street walked» while a territory is out: houses and a time, no person. */
   territory_street_marks: copy(
     'id congregation_id assignment_id street_key homes marked_at',
@@ -519,7 +555,8 @@ export const PLAN: Record<string, TablePlan> = {
   ),
   pioneer_spells: table(
     copy(`id congregation_id publisher_id pioneer_type start_month end_month
-      no_quota_decided_on no_quota_ended_on created_by created_at updated_at`),
+      no_quota_decided_on no_quota_ended_on created_by created_at updated_at
+      deleted_at`),
     remove('note'),
   ),
   aux_pioneer_applications: table(
@@ -534,7 +571,7 @@ export const PLAN: Record<string, TablePlan> = {
   ),
   auxiliary_pioneers: table(
     copy(`id congregation_id publisher_id start_month end_month
-      until_cancelled created_by created_at updated_at reduced_months`),
+      until_cancelled created_by created_at updated_at deleted_at reduced_months`),
     remove('note'),
   ),
   absences: table(

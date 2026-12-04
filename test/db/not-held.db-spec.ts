@@ -17,10 +17,37 @@ describe('assignments on meetings that are not held (real database)', () => {
   let markusUser = '';
   let adminUser = '';
 
-  const CONGRESS = '2027-03-22'; // convention Fri 26th — Sun 28th
-  const VISIT = '2027-03-15'; // circuit overseer: midweek moves to Tuesday
-  const MEMORIAL = '2027-04-05'; // Memorial on Thursday 8th: takes the midweek
-  const REPLACED = '2027-04-26'; // an event on Sunday 2nd May replaces the weekend
+  // Weeks AHEAD OF TODAY, inside the year the service looks at — counted
+  // from today, not written down: fixed weeks of 2027 would have fallen out
+  // of that year, or into the past, and failed the suite (found by running
+  // it on a faked date, 30 November 2026).
+  const addDays = (iso: string, n: number) => {
+    const d = new Date(`${iso}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+  };
+  const today = new Date().toISOString().slice(0, 10);
+  const thisMonday = addDays(
+    today,
+    -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7),
+  );
+  // About fifteen weeks ahead; a week later while the convention's three
+  // days would cross into another month (its notice names them as «26–28
+  // марта»).
+  let base = addDays(thisMonday, 15 * 7);
+  while (addDays(base, 11).slice(0, 7) !== addDays(base, 13).slice(0, 7)) {
+    base = addDays(base, 7);
+  }
+  const VISIT = base; // circuit overseer: midweek moves to Tuesday
+  const CONGRESS = addDays(base, 7); // convention Fri — Sun of this week
+  const MEMORIAL = addDays(base, 21); // Memorial on Thursday: takes the midweek
+  const REPLACED = addDays(base, 42); // an event on its Sunday replaces the weekend
+  const ruDay = (iso: string) =>
+    new Date(`${iso}T12:00:00Z`).toLocaleDateString('ru-RU', {
+      day: 'numeric',
+      month: 'long',
+      timeZone: 'UTC',
+    });
   const PAST = '2026-10-26'; // convention Fri 30th Oct — Sun 1st Nov: past
 
   type Meeting = {
@@ -120,7 +147,9 @@ describe('assignments on meetings that are not held (real database)', () => {
     )[0].id;
   };
   const congress = () =>
-    event('regional_convention', '2027-03-26', { end_date: '2027-03-28' });
+    event('regional_convention', addDays(CONGRESS, 4), {
+      end_date: addDays(CONGRESS, 6),
+    });
   const status = async (id: string) =>
     (
       await h.sql<{ status: string; changed: boolean }>(
@@ -131,8 +160,8 @@ describe('assignments on meetings that are not held (real database)', () => {
   const notice = (userId: string, itemType: 'part' | 'duty', itemId: string) =>
     h.sql(
       `INSERT INTO assignment_notices (congregation_id, user_id, item_type, item_id, meeting_date, meeting_kind, label_key)
-       VALUES ($1, $2, $3, $4, '2027-03-28', 'weekend', 'x')`,
-      [tenant, userId, itemType, itemId],
+       VALUES ($1, $2, $3, $4, $5, 'weekend', 'x')`,
+      [tenant, userId, itemType, itemId, addDays(CONGRESS, 6)],
     );
   const notices = async () =>
     (
@@ -256,18 +285,18 @@ describe('assignments on meetings that are not held (real database)', () => {
   });
 
   it('the circuit overseer’s week is held (on Tuesday): nothing to show', async () => {
-    await event('circuit_overseer_visit', '2027-03-16', {
-      end_date: '2027-03-21',
+    await event('circuit_overseer_visit', addDays(VISIT, 1), {
+      end_date: addDays(VISIT, 6),
     });
     await part(VISIT, 'midweek', 'bible_reading', anna);
     expect((await view('admin')).meetings).toEqual([]);
   });
 
   it('the Memorial takes the midweek only; an event «instead of the meeting» takes its day', async () => {
-    await event('memorial', '2027-04-08', { time: '19:30' });
+    await event('memorial', addDays(MEMORIAL, 3), { time: '19:30' });
     await part(MEMORIAL, 'midweek', 'bible_reading', anna);
     await part(MEMORIAL, 'weekend', 'watchtower_reader', peter);
-    await event('other', '2027-05-02', { replaces_meeting: true });
+    await event('other', addDays(REPLACED, 6), { replaces_meeting: true });
     await part(REPLACED, 'weekend', 'watchtower_reader', peter);
     await part(REPLACED, 'midweek', 'bible_reading', anna);
     const v = await view('admin');
@@ -324,6 +353,137 @@ describe('assignments on meetings that are not held (real database)', () => {
     expect(audit?.action).toBe('DELETE');
   });
 
+  // 1 December 2026, events review: «quietly» left a brother who had switched
+  // off the notices of events with his part simply gone. Each one whose part
+  // or duty is taken off is now told — as an assignment notice, once.
+  const toldOff = async (userId: string) =>
+    h.sql<{
+      key: string;
+      title: string;
+      body: string;
+      data: { type: string; eventType: string };
+    }>(
+      `SELECT dedupe_key AS key, title, body, data FROM notification_outbox
+        WHERE user_id = $1 AND dedupe_key LIKE 'not-held:%'
+        ORDER BY created_at`,
+      [userId],
+    );
+  const dropToldOff = () =>
+    h.sql(`DELETE FROM notification_outbox WHERE dedupe_key LIKE 'not-held:%'`);
+
+  it('whoever loses a part or a duty is told, in his words, once — what and why', async () => {
+    await dropToldOff();
+    await congress();
+    await part(CONGRESS, 'weekend', 'watchtower_reader', anna);
+    await duty(CONGRESS, 'weekend', 'attendant', anna);
+    await part(CONGRESS, 'midweek', 'bible_reading', anna);
+    const r = await clear('admin', CONGRESS, 'weekend');
+    expect(r.status).toBe(200);
+    const told = await toldOff(annaUser);
+    expect(told).toHaveLength(1);
+    expect(told[0].key).toBe(`not-held:${r.body.clearanceId}:${annaUser}`);
+    expect(told[0].title).toBe('Ваши назначения сняты');
+    expect(told[0].body).toContain('Выходная встреча');
+    expect(told[0].body).toContain('не проводится — на этой неделе конгресс');
+    expect(told[0].body).toContain('Снято:');
+    expect(told[0].body).not.toContain('Чтение Библии');
+    expect(told[0].data).toMatchObject({
+      type: 'schedule_changed',
+      eventType: 'weekend',
+    });
+    // Another press finds nothing left and tells nobody again.
+    expect((await clear('admin', CONGRESS, 'weekend')).status).toBe(409);
+    expect(await toldOff(annaUser)).toHaveLength(1);
+    await dropToldOff();
+  });
+
+  it('switched off «events» does not keep it from him; a draft part is not told', async () => {
+    await dropToldOff();
+    await h.sql(
+      `INSERT INTO notification_preferences (user_id, category, enabled) VALUES ($1, 'events', false)
+       ON CONFLICT DO NOTHING`,
+      [annaUser],
+    );
+    try {
+      await congress();
+      await part(CONGRESS, 'midweek', 'bible_reading', anna, {
+        status: 'draft',
+      });
+      await duty(CONGRESS, 'midweek', 'attendant', anna);
+      const r = await clear('admin', CONGRESS, 'midweek');
+      expect(r.status).toBe(200);
+      const told = await toldOff(annaUser);
+      expect(told).toHaveLength(1);
+      expect(told[0].body).toContain('Будняя встреча');
+      expect(told[0].body).not.toContain('Чтение Библии');
+    } finally {
+      await h.sql(`DELETE FROM notification_preferences WHERE user_id = $1`, [
+        annaUser,
+      ]);
+      await dropToldOff();
+    }
+  });
+
+  it('«Вернуть» before it reached a phone: the notice is withdrawn and nothing else is said', async () => {
+    await dropToldOff();
+    await congress();
+    await duty(CONGRESS, 'weekend', 'attendant', anna);
+    const r = await clear('admin', CONGRESS, 'weekend');
+    expect(r.status).toBe(200);
+    expect(await toldOff(annaUser)).toHaveLength(1);
+    const back = await h
+      .as('admin')
+      .post(`/not-held/restore/${r.body.clearanceId}`);
+    expect(back.status).toBeLessThan(300);
+    expect(await toldOff(annaUser)).toEqual([]);
+    const said = await h.sql(
+      `SELECT 1 FROM notification_outbox WHERE user_id = $1 AND dedupe_key LIKE 'not-held-back:%'`,
+      [annaUser],
+    );
+    expect(said).toEqual([]);
+  });
+
+  it('«Вернуть» after he read it: he hears it is his again, once', async () => {
+    await dropToldOff();
+    await congress();
+    await duty(CONGRESS, 'weekend', 'attendant', anna);
+    const r = await clear('admin', CONGRESS, 'weekend');
+    await h.sql(
+      `UPDATE notification_outbox SET status = 'sent', sent_at = now() WHERE dedupe_key LIKE 'not-held:%'`,
+    );
+    const back = await h
+      .as('admin')
+      .post(`/not-held/restore/${r.body.clearanceId}`);
+    expect(back.status).toBeLessThan(300);
+    const said = await h.sql<{ title: string; body: string }>(
+      `SELECT title, body FROM notification_outbox WHERE user_id = $1 AND dedupe_key = $2`,
+      [annaUser, `not-held-back:${r.body.clearanceId}:${annaUser}`],
+    );
+    expect(said).toHaveLength(1);
+    expect(said[0].title).toBe('Назначение снова в программе');
+    expect(said[0].body).toContain('Выходная встреча');
+    await h.sql(
+      `DELETE FROM notification_outbox WHERE dedupe_key LIKE 'not-held-back:%'`,
+    );
+    await dropToldOff();
+  });
+
+  it('only what this press takes off: duties alone name no part', async () => {
+    await dropToldOff();
+    await congress();
+    await part(CONGRESS, 'weekend', 'watchtower_reader', anna);
+    await duty(CONGRESS, 'weekend', 'attendant', anna);
+    const r = await clear('admin', CONGRESS, 'weekend', {
+      parts: false,
+      duties: true,
+    });
+    expect(r.status).toBe(200);
+    const [told] = await toldOff(annaUser);
+    expect(told).toBeDefined();
+    expect(told.body).not.toContain('Сторожевой');
+    await dropToldOff();
+  });
+
   it('a held meeting is refused; so is a past one', async () => {
     await part(VISIT, 'midweek', 'bible_reading', anna);
     const held = await clear('admin', VISIT, 'midweek');
@@ -347,7 +507,7 @@ describe('assignments on meetings that are not held (real database)', () => {
     });
     const booked = await h.as('admin').post('/talk-exchange', {
       direction: 'incoming',
-      date: '2027-03-28',
+      date: addDays(CONGRESS, 6),
       speakerName: 'Гюнтер Майер',
     });
     expect(booked.status).toBe(201);
@@ -465,7 +625,7 @@ describe('assignments on meetings that are not held (real database)', () => {
     await h.app.get(NotHeldService).alert(tenant);
     const [told] = await outbox(markusUser);
     expect(told.title).toBe(
-      'Событие regional_convention 26–28 марта: 2 назначения без встречи',
+      `Событие regional_convention ${new Date(`${addDays(CONGRESS, 4)}T12:00:00Z`).getUTCDate()}–${ruDay(addDays(CONGRESS, 6))}: 2 назначения без встречи`,
     );
   });
 
@@ -554,7 +714,7 @@ describe('assignments on meetings that are not held (real database)', () => {
     expect(await run()).toBe(0);
     const told = await outbox(markusUser);
     expect(told.map((x) => x.title)).toEqual([
-      'Встреча 24 марта снова проводится',
+      `Встреча ${ruDay(addDays(CONGRESS, 2))} снова проводится`,
     ]);
   });
 
@@ -565,7 +725,7 @@ describe('assignments on meetings that are not held (real database)', () => {
     });
     const booked = await h.as('admin').post('/talk-exchange', {
       direction: 'incoming',
-      date: '2027-03-28',
+      date: addDays(CONGRESS, 6),
       speakerName: 'Гюнтер Майер',
     });
     expect(booked.status).toBe(201);

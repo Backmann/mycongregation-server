@@ -11,7 +11,7 @@ describe('meeting moves: the API (real database)', () => {
   const users: Record<string, string> = {};
 
   // Settings: midweek Wednesday 19:00, weekend Sunday 10:00.
-  const WEEK = '2027-04-05'; // Wed 7th, Sun 11th
+  const WEEK = '2083-04-05'; // Wed 7th, Sun 11th
   const PAST = '2026-10-05'; // Wed 7 October, long past
 
   beforeAll(async () => {
@@ -80,7 +80,7 @@ describe('meeting moves: the API (real database)', () => {
     it('everyone reads; a publisher may not move', async () => {
       expect((await h.as('publisher1').get('/meeting-moves')).status).toBe(200);
       const r = await put('publisher1', WEEK, 'midweek', {
-        date: '2027-04-08',
+        date: '2083-04-08',
         time: '18:30',
       });
       expect(r.status).toBe(403);
@@ -89,18 +89,18 @@ describe('meeting moves: the API (real database)', () => {
 
     it('the Life and Ministry overseer moves the midweek meeting, not the weekend one', async () => {
       const ok = await put('lmoverseer', WEEK, 'midweek', {
-        date: '2027-04-08',
+        date: '2083-04-08',
         time: '18:30',
       });
       expect(ok.status).toBe(200);
       expect(ok.body.to).toEqual({
-        date: '2027-04-08',
+        date: '2083-04-08',
         time: '18:30',
         address: null,
       });
-      expect(ok.body.from).toEqual({ date: '2027-04-07', time: '19:00' });
+      expect(ok.body.from).toEqual({ date: '2083-04-07', time: '19:00' });
       const no = await put('lmoverseer', WEEK, 'weekend', {
-        date: '2027-04-10',
+        date: '2083-04-10',
         time: '10:00',
       });
       expect(no.status).toBe(403);
@@ -108,7 +108,7 @@ describe('meeting moves: the API (real database)', () => {
 
     it('the body coordinator moves the weekend meeting', async () => {
       const r = await put('bodycoord', WEEK, 'weekend', {
-        date: '2027-04-10',
+        date: '2083-04-10',
         time: '15:00',
         address: 'Stadthalle Hamm',
       });
@@ -123,7 +123,7 @@ describe('meeting moves: the API (real database)', () => {
         'outside the week',
         WEEK,
         'midweek',
-        { date: '2027-04-12', time: '19:00' },
+        { date: '2083-04-12', time: '19:00' },
         400,
         'MOVE_OUTSIDE_WEEK',
       ],
@@ -131,7 +131,7 @@ describe('meeting moves: the API (real database)', () => {
         'onto the other meeting’s day',
         WEEK,
         'midweek',
-        { date: '2027-04-11', time: '19:00' },
+        { date: '2083-04-11', time: '19:00' },
         400,
         'MOVE_OTHER_MEETING_DAY',
       ],
@@ -139,7 +139,7 @@ describe('meeting moves: the API (real database)', () => {
         'nothing different',
         WEEK,
         'midweek',
-        { date: '2027-04-07', time: '19:00' },
+        { date: '2083-04-07', time: '19:00' },
         400,
         'MOVE_SAME_AS_USUAL',
       ],
@@ -148,7 +148,7 @@ describe('meeting moves: the API (real database)', () => {
         WEEK,
         'midweek',
         {
-          date: '2027-04-07',
+          date: '2083-04-07',
           time: '19:00',
           address: ' Musterstraße 1, 59065 Hamm ',
         },
@@ -157,9 +157,9 @@ describe('meeting moves: the API (real database)', () => {
       ],
       [
         'a week not given by its Monday',
-        '2027-04-06',
+        '2083-04-06',
         'midweek',
-        { date: '2027-04-08', time: '19:00' },
+        { date: '2083-04-08', time: '19:00' },
         400,
         'WEEK_NOT_MONDAY',
       ],
@@ -167,7 +167,7 @@ describe('meeting moves: the API (real database)', () => {
         'an unknown meeting',
         WEEK,
         'memorial',
-        { date: '2027-04-08', time: '19:00' },
+        { date: '2083-04-08', time: '19:00' },
         400,
         'INVALID_FIELD',
       ],
@@ -179,7 +179,7 @@ describe('meeting moves: the API (real database)', () => {
 
     it('a bad hour, by the field', async () => {
       const r = await put('admin', WEEK, 'midweek', {
-        date: '2027-04-08',
+        date: '2083-04-08',
         time: '25:00',
       });
       expect(r.status).toBe(400);
@@ -189,16 +189,16 @@ describe('meeting moves: the API (real database)', () => {
       await event({
         type: 'circuit_overseer_visit',
         date: WEEK,
-        end_date: '2027-04-11',
+        end_date: '2083-04-11',
         co_midweek_dow: 2,
       });
       const mw = await put('admin', WEEK, 'midweek', {
-        date: '2027-04-08',
+        date: '2083-04-08',
         time: '19:00',
       });
       expect([mw.status, codeOf(mw)]).toEqual([409, 'MOVE_VISIT_WEEK']);
       const we = await put('admin', WEEK, 'weekend', {
-        date: '2027-04-10',
+        date: '2083-04-10',
         time: '10:00',
       });
       expect(we.status).toBe(200);
@@ -207,11 +207,11 @@ describe('meeting moves: the API (real database)', () => {
     it('a meeting a convention cancels', async () => {
       await event({
         type: 'regional_convention',
-        date: '2027-04-09',
-        end_date: '2027-04-11',
+        date: '2083-04-09',
+        end_date: '2083-04-11',
       });
       const r = await put('admin', WEEK, 'midweek', {
-        date: '2027-04-08',
+        date: '2083-04-08',
         time: '19:00',
       });
       expect([r.status, codeOf(r)]).toEqual([409, 'MOVE_NOT_HELD']);
@@ -220,12 +220,12 @@ describe('meeting moves: the API (real database)', () => {
     it('a day an event keeps «with changes» — the new one or the usual one', async () => {
       await event({
         type: 'other',
-        date: '2027-04-08',
+        date: '2083-04-08',
         meeting_mode: 'changed',
         meeting_time: '18:00',
       });
       const onNew = await put('admin', WEEK, 'midweek', {
-        date: '2027-04-08',
+        date: '2083-04-08',
         time: '19:00',
       });
       expect([onNew.status, codeOf(onNew)]).toEqual([
@@ -237,12 +237,12 @@ describe('meeting moves: the API (real database)', () => {
       ]);
       await event({
         type: 'other',
-        date: '2027-04-07',
+        date: '2083-04-07',
         meeting_mode: 'changed',
         meeting_address: 'Stadthalle',
       });
       const onUsual = await put('admin', WEEK, 'midweek', {
-        date: '2027-04-08',
+        date: '2083-04-08',
         time: '19:00',
       });
       expect([onUsual.status, codeOf(onUsual)]).toEqual([
@@ -257,26 +257,26 @@ describe('meeting moves: the API (real database)', () => {
       expect(
         (
           await put('admin', WEEK, 'midweek', {
-            date: '2027-04-08',
+            date: '2083-04-08',
             time: '18:30',
           })
         ).status,
       ).toBe(200);
       const again = await put('admin', WEEK, 'midweek', {
-        date: '2027-04-06',
+        date: '2083-04-06',
         time: '19:30',
       });
       expect(again.status).toBe(200);
-      expect(again.body.from).toEqual({ date: '2027-04-08', time: '18:30' });
+      expect(again.body.from).toEqual({ date: '2083-04-08', time: '18:30' });
       const rows = await h.sql<{ date: string }>(
         `SELECT to_char(date, 'YYYY-MM-DD') AS date FROM meeting_moves WHERE congregation_id = $1`,
         [tenantId],
       );
-      expect(rows).toEqual([{ date: '2027-04-06' }]);
+      expect(rows).toEqual([{ date: '2083-04-06' }]);
       const back = await h.as('admin').delete(`/meeting-moves/${WEEK}/midweek`);
       expect(back.status).toBe(200);
       expect(back.body.to).toEqual({
-        date: '2027-04-07',
+        date: '2083-04-07',
         time: '19:00',
         address: null,
       });

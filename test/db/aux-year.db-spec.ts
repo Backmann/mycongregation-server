@@ -172,6 +172,34 @@ describe('auxiliary service by years (real database)', () => {
     ).toBe(403);
   });
 
+  it('her own years: the same as her card, for herself only (2 December 2026)', async () => {
+    const card = await h
+      .as('over')
+      .get(`/auxiliary-pioneers/publisher/${cards.anna}`);
+    const own = await h.as('anna').get('/auxiliary-pioneers/year/mine');
+    expect(own.status).toBe(200);
+    // Entered by the secretary, never applied for online — and still hers.
+    expect(own.body).toEqual(card.body);
+    expect(own.body.totalMonths).toBe(2);
+    // Another reader gets his own, not hers: the route takes no id at all.
+    const lena = await h.as('lena').get('/auxiliary-pioneers/year/mine');
+    expect(lena.status).toBe(200);
+    // Hers is her own «until cancelled», not Anna's two months.
+    expect(lena.body.totalMonths).toBeGreaterThan(0);
+    expect(lena.body.years[0].cells[0].untilCancelled).toBe(true);
+    expect(lena.body).not.toEqual(own.body);
+    // A login without a card in this congregation: an empty view, no error.
+    await h.addUser({ login: 'nocard', role: 'publisher' });
+    const none = await h.as('nocard').get('/auxiliary-pioneers/year/mine');
+    expect(none.status).toBe(200);
+    expect(none.body).toEqual({
+      totalMonths: 0,
+      since: null,
+      pending: null,
+      years: [],
+    });
+  });
+
   it('she ends her own «until cancelled»; the month must make sense', async () => {
     const tooEarly = await h
       .as('lena')

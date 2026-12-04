@@ -12,13 +12,15 @@
  * See task-areas.spec.ts: it is the guard for the fourth place.
  *
  * ADDING AN AREA: put it here, write a migration widening the CHECK on
- * elder_tasks and elders_meeting_items, and add the word to the app's locales.
+ * elder_tasks, and add the word to the app's locales.
+ *
+ * «care» (забота о возвещателях в особых обстоятельствах) left on 1 December
+ * 2026 with the agenda: a task in it says no less than a question would.
  * The test will tell you if you forget the migration.
  */
 export const TASK_AREAS = [
   'ministry',
   'teaching',
-  'care',
   'organisation',
   // Reading a letter to the congregation is neither organisation nor accounts,
   // and it is the one kind of task with an hour attached to it.
@@ -30,7 +32,4 @@ export const TASK_AREAS = [
 export type TaskArea = (typeof TASK_AREAS)[number];
 
 /** The tables whose CHECK constraint must list exactly these areas. */
-export const TABLES_CONSTRAINED_BY_AREA = [
-  'elder_tasks',
-  'elders_meeting_items',
-] as const;
+export const TABLES_CONSTRAINED_BY_AREA = ['elder_tasks'] as const;

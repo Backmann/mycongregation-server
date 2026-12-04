@@ -39,7 +39,6 @@ import {
   PreviewDivisionDto,
   TakeStreetDto,
 } from './dto/split.dto';
-import { Throttle } from '@nestjs/throttler';
 import {
   AddBusinessesDto,
   EditBusinessDto,
@@ -503,6 +502,16 @@ export class TerritoriesController {
     return this.given.remove(user, id);
   }
 
+  /** «Отменить» after removing a line: the same line, within minutes. */
+  @Post('assignments/:id/restore')
+  @HttpCode(200)
+  restoreAssignment(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.given.restore(user, id);
+  }
+
   // «Не посещать» kept by hand (12 November 2026).
   @Get('no-calls/review')
   noCallsReview(@CurrentUser() user: AuthenticatedUser) {
@@ -542,6 +551,16 @@ export class TerritoriesController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.noCalls.remove(user, id);
+  }
+
+  /** «Отменить» after a delete: the same address comes back. */
+  @Post('no-calls/:id/restore')
+  @HttpCode(200)
+  restoreNoCall(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.noCalls.restore(user, id);
   }
 
   /** The card corrected by hand (12 November 2026). */
@@ -733,6 +752,15 @@ export class TerritoriesController {
     return this.splits.remove(user, id);
   }
 
+  /** «Отменить» after taking the day's division away (undo stage 3). */
+  @Post('divisions/:id/restore')
+  restoreDivision(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.splits.restore(user, id);
+  }
+
   /** A street of a pair that has not started, taken into another part. */
   @Put('divisions/:id/take')
   takeStreet(
@@ -836,6 +864,15 @@ export class TerritoriesController {
     return this.businesses.remove(user, id);
   }
 
+  /** «Отменить» after taking a business off the list (undo stage 3). */
+  @Post('businesses/:id/restore')
+  businessRestore(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.businesses.restore(user, id);
+  }
+
   @Put('businesses/:id/mark')
   businessMark(
     @CurrentUser() user: AuthenticatedUser,
@@ -901,8 +938,14 @@ export class TerritoryPartsController {
     res.status(200).json(out);
   }
 
+  /**
+   * Taking and marking streets by a shared link. No limit of their own: the
+   * link carries an HMAC-SHA256 signature (128 bits kept, see
+   * territory-splits.service.ts), so there is nothing to guess, and a person
+   * marking a whole territory at once must not be stopped. The global limits
+   * hold (3 December 2026; the decorators here were never read).
+   */
   @Public()
-  @Throttle({ default: { limit: 30, ttl: 600000 } })
   @Put(':token/take')
   async take(
     @Param('token') token: string,
@@ -916,7 +959,6 @@ export class TerritoryPartsController {
   }
 
   @Public()
-  @Throttle({ default: { limit: 60, ttl: 600000 } })
   @Put(':token/mark')
   async mark(
     @Param('token') token: string,

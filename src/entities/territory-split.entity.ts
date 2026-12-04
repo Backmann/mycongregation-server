@@ -1,6 +1,7 @@
 import {
   Column,
   CreateDateColumn,
+  DeleteDateColumn,
   Entity,
   Index,
   PrimaryGeneratedColumn,
@@ -14,7 +15,11 @@ import type { PlanPart, Pt, SplitMode } from '../territories/split';
  * of a day holds for everyone; doing it again replaces it.
  */
 @Entity('territory_splits')
-@Index('UQ_territory_splits_day', ['assignmentId', 'day'], { unique: true })
+// One per day among the living (undo stage 3: a removed one is kept a day).
+@Index('UQ_territory_splits_day', ['assignmentId', 'day'], {
+  unique: true,
+  where: '"deleted_at" IS NULL',
+})
 export class TerritorySplit {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -53,4 +58,8 @@ export class TerritorySplit {
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
+
+  /** Removed, kept a day for «Отменить» (undo R-11, stage 3). */
+  @DeleteDateColumn({ type: 'timestamptz', name: 'deleted_at' })
+  deletedAt!: Date | null;
 }

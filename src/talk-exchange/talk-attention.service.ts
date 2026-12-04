@@ -189,6 +189,8 @@ const STR: Record<
     needsBody: (day: string, host: string) => string;
     deletedTitle: string;
     deletedBody: (day: string, host: string) => string;
+    tripRestoredTitle: string;
+    tripRestoredBody: (day: string, host: string) => string;
     riskTitle: string;
     absence: (day: string, host: string) => string;
     departed: (day: string, host: string) => string;
@@ -212,6 +214,9 @@ const STR: Record<
     deletedTitle: 'Поездка от нас удалена',
     deletedBody: (day, host) =>
       `${day} · ${host} — запись удалена; если там ждут докладчика, предупредите собрание`,
+    tripRestoredTitle: 'Поездка от нас снова в силе',
+    tripRestoredBody: (day, host) =>
+      `${day} · ${host} — удаление отменено, запись вернулась`,
     riskTitle: 'Поездка под вопросом',
     absence: (day, host) =>
       `${day} · ${host}: у брата в этот день отсутствие. Уточните, поедет ли он`,
@@ -241,6 +246,9 @@ const STR: Record<
     deletedTitle: 'Vortragsreise von uns gelöscht',
     deletedBody: (day, host) =>
       `${day} · ${host} — Eintrag gelöscht; falls dort ein Redner erwartet wird, bitte die Versammlung informieren`,
+    tripRestoredTitle: 'Vortragsreise von uns gilt wieder',
+    tripRestoredBody: (day, host) =>
+      `${day} · ${host} — das Löschen wurde rückgängig gemacht, der Eintrag ist zurück`,
     riskTitle: 'Vortragsreise fraglich',
     absence: (day, host) =>
       `${day} · ${host}: Der Bruder ist an diesem Tag abwesend. Bitte klären, ob er fährt`,
@@ -270,6 +278,9 @@ const STR: Record<
     deletedTitle: 'A trip from us was deleted',
     deletedBody: (day, host) =>
       `${day} · ${host} — the entry was deleted; if a speaker is expected there, let the congregation know`,
+    tripRestoredTitle: 'A trip from us stands again',
+    tripRestoredBody: (day, host) =>
+      `${day} · ${host} — the deletion was undone, the entry is back`,
     riskTitle: 'Talk trip in question',
     absence: (day, host) =>
       `${day} · ${host}: the brother is away that day. Check whether he is going`,
@@ -815,13 +826,50 @@ export class TalkAttentionService {
           title: STR[l].deletedTitle,
           body: STR[l].deletedBody(shortDay(date, l), host ?? STR[l].elsewhere),
         }),
-        `talk-attention:deleted:${entry.id}`,
+        // Every deletion is news — after an undo the entry can go again
+        // (30 November 2026); a key of the entry alone swallowed the second.
+        `talk-attention:deleted:${entry.id}:${Date.now()}`,
         {},
         actorUserId,
       );
     } catch (err) {
       this.logger.warn(
         `talk attention ${entry.id}: deletion not announced: ${(err as Error).message}`,
+      );
+    }
+  }
+
+  /**
+   * The deletion of a trip was undone (30 November 2026): those told «удалена»
+   * hear it stands again — one notice per undo, the same people.
+   */
+  async tripRestored(
+    tenantId: string,
+    entry: Pick<TalkExchange, 'id' | 'date' | 'hostCongregationId'>,
+    actorUserId: string,
+  ): Promise<void> {
+    try {
+      const date = String(entry.date).slice(0, 10);
+      if (date < (await this.today(tenantId))) return;
+      const host = await this.hostName(tenantId, entry.hostCongregationId);
+      await this.say(
+        tenantId,
+        entry.id,
+        date,
+        (l) => ({
+          title: STR[l].tripRestoredTitle,
+          body: STR[l].tripRestoredBody(
+            shortDay(date, l),
+            host ?? STR[l].elsewhere,
+          ),
+        }),
+        `talk-attention:restored:${entry.id}:${Date.now()}`,
+        {},
+        actorUserId,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `talk attention ${entry.id}: restore not announced: ${(err as Error).message}`,
       );
     }
   }

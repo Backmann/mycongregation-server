@@ -184,4 +184,14 @@ export class TalkExchangeController {
   ) {
     return this.service.remove(tenantId, id, user);
   }
+
+  /** «Отменить» after a deletion: the entry and what went with it, back. */
+  @Post(':id/restore')
+  restore(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.restore(tenantId, id, user);
+  }
 }

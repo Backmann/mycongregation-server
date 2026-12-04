@@ -73,13 +73,16 @@ export class SpecialEventsController {
     return this.service.findOneFor(tenantId, id, user);
   }
 
-  // The cleaning coordinator passes the guard for the general cleaning; the
-  // service lets him keep that kind only (assertKeeps, R-09).
+  // The cleaning coordinator passes the guard for the general cleaning, the
+  // service overseer and his assistant for the campaign; the service lets
+  // each keep that kind only (assertKeeps, R-09, Memorial R-40).
   @Post()
   @UseGuards(ResponsibilityGuard)
   @RequireResponsibility(
     ResponsibilityType.BODY_COORDINATOR,
     ResponsibilityType.CLEANING_COORDINATOR,
+    ResponsibilityType.SERVICE_OVERSEER,
+    ResponsibilityType.SERVICE_OVERSEER_ASSISTANT,
   )
   create(
     @TenantId() tenantId: string,
@@ -94,6 +97,8 @@ export class SpecialEventsController {
   @RequireResponsibility(
     ResponsibilityType.BODY_COORDINATOR,
     ResponsibilityType.CLEANING_COORDINATOR,
+    ResponsibilityType.SERVICE_OVERSEER,
+    ResponsibilityType.SERVICE_OVERSEER_ASSISTANT,
   )
   update(
     @TenantId() tenantId: string,
@@ -129,6 +134,8 @@ export class SpecialEventsController {
   @RequireResponsibility(
     ResponsibilityType.BODY_COORDINATOR,
     ResponsibilityType.CLEANING_COORDINATOR,
+    ResponsibilityType.SERVICE_OVERSEER,
+    ResponsibilityType.SERVICE_OVERSEER_ASSISTANT,
   )
   remove(
     @TenantId() tenantId: string,
@@ -143,6 +150,8 @@ export class SpecialEventsController {
   @RequireResponsibility(
     ResponsibilityType.BODY_COORDINATOR,
     ResponsibilityType.CLEANING_COORDINATOR,
+    ResponsibilityType.SERVICE_OVERSEER,
+    ResponsibilityType.SERVICE_OVERSEER_ASSISTANT,
   )
   restore(
     @TenantId() tenantId: string,
