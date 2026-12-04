@@ -764,6 +764,21 @@ export class TasksService {
     return task;
   }
 
+  /** Named brothers on the task whose cards are removed (see updateTask). */
+  private async linksOfRemoved(
+    m: EntityManager,
+    taskId: string,
+  ): Promise<string[]> {
+    const rows: { id: string }[] = await m.query(
+      `SELECT a."publisher_id" AS id
+         FROM "elder_task_assignees" a
+         JOIN "publishers" p ON p."id" = a."publisher_id"
+        WHERE a."task_id" = $1 AND p."deleted_at" IS NOT NULL`,
+      [taskId],
+    );
+    return rows.map((r) => r.id);
+  }
+
   private marksIn(m: EntityManager, taskId: string): Promise<ElderTaskMark[]> {
     return m.getRepository(ElderTaskMark).find({ where: { taskId } });
   }
@@ -1055,7 +1070,23 @@ export class TasksService {
       const fresh = await this.locked(m, congregationId, id);
       applyStatus(fresh);
       const reopening = fresh.status === 'done' && entity.status === 'open';
+      // A brother whose card was removed is not in the loaded names, and
+      // TypeORM 1.x compares them with every link, his too, so the save
+      // would take him off the task: «Отменить» on his card would then bring
+      // him back without it (review of the 1.x upgrade, 4 December 2026).
+      // He keeps his place, as under 0.3, while the task is for named
+      // brothers; switching it to a body clears the names, his with them.
+      const away = await this.linksOfRemoved(m, id);
       const row = await m.getRepository(ElderTask).save(entity);
+      if (away.length && row.assigneeKind === 'people') {
+        await m
+          .createQueryBuilder()
+          .insert()
+          .into('elder_task_assignees', ['task_id', 'publisher_id'])
+          .values(away.map((p) => ({ task_id: id, publisher_id: p })))
+          .orIgnore()
+          .execute();
+      }
       if (plan) await this.writeRows(m, row.id, plan.rows);
       // The body reopens what it holds is not done: the marks go with the
       // close, and those it is for mark again. They stay in the journal.
