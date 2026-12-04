@@ -376,7 +376,10 @@ export class TaskAddresseesService {
     if (task.completion !== 'each') return people;
     const [resolved] = await this.resolve(task.congregationId, [task]);
     const marks = (await this.marksOf([task.id])).get(task.id) ?? [];
-    const done = new Set(marks.map((x) => x.recipientKey));
+    const done = satisfied(
+      resolved.recipients.map((r) => r.key),
+      marks,
+    );
     const waiting = new Set(
       resolved.recipients
         .filter((r) => !done.has(r.key))
@@ -533,4 +536,27 @@ export function recipientSpecs(
     }
   }
   return out;
+}
+
+/**
+ * Which of these recipients are marked done — the one rule every reader
+ * uses (R-12).
+ *
+ * A recipient is marked by a mark under its own key. A brother named by
+ * himself is also marked by a mark of his under another «p:» key: only he
+ * can make a «p:» mark, and a card merge moves his marks to the kept card
+ * but cannot rewrite the old card's id inside the key (review, 4 December
+ * 2026).
+ */
+export function satisfied(
+  keys: string[],
+  marks: { recipientKey: string; publisherId: string | null }[],
+): Set<string> {
+  const own = new Set(marks.map((x) => x.recipientKey));
+  const byPerson = new Set(
+    marks
+      .filter((x) => x.recipientKey.startsWith('p:') && x.publisherId)
+      .map((x) => `p:${x.publisherId}`),
+  );
+  return new Set(keys.filter((k) => own.has(k) || byPerson.has(k)));
 }

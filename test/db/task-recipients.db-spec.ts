@@ -339,6 +339,7 @@ describe('task recipients and the doer’s «Сделано» (real database)', 
     });
     const r = await h.as('groupover').post(`/me/tasks/${t.id}/done`);
     expect(r.body.mine).toHaveLength(2);
+    expect(r.body.progress).toEqual({ done: 2, of: 2 });
     expect(r.body.status).toBe('done');
   });
 
@@ -466,7 +467,18 @@ describe('task recipients and the doer’s «Сделано» (real database)', 
       .as('admin')
       .patch(`/tasks/${t.id}`, { title: 'Задача, правка' })
       .then((r) => r);
-    await new Promise((r) => setTimeout(r, 500));
+    // Wait until the edit is really waiting at the lock, not merely sent.
+    for (let i = 0; i < 100; i++) {
+      const [w] = await h.sql<{ n: number }>(
+        `SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted`,
+      );
+      if (w.n > 0) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const [waiting] = await h.sql<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted`,
+    );
+    expect(waiting.n).toBeGreaterThan(0);
     await q.query(
       `UPDATE elder_tasks SET status = 'done', done_at = now() WHERE id = $1`,
       [t.id],
@@ -511,6 +523,22 @@ describe('task recipients and the doer’s «Сделано» (real database)', 
   });
 
   it('a sister is refused on the old path too', async () => {
+    // She is an active card: the refusal is for being a sister, not inactive.
+    const [card0] = await h.sql<{ status: string | null }>(
+      `SELECT status FROM publishers WHERE id = $1`,
+      [card.sisterone],
+    );
+    expect(card0.status).not.toBe('inactive');
+    const t = await create({
+      assigneeKind: 'people',
+      assigneePublisherIds: [],
+    });
+    const patched = await h.as('admin').patch(`/tasks/${t.id}`, {
+      assigneeKind: 'people',
+      assigneePublisherIds: [card.sisterone],
+    });
+    expect(patched.status).toBe(400);
+    expect(patched.body.code).toBe('PERSON_NOT_ASSIGNABLE');
     const r = await h.as('admin').post('/tasks', {
       title: 'Задача',
       assigneeKind: 'people',
@@ -518,6 +546,93 @@ describe('task recipients and the doer’s «Сделано» (real database)', 
     });
     expect(r.status).toBe(400);
     expect(r.body.code).toBe('PERSON_NOT_ASSIGNABLE');
+  });
+
+  it('the app on phones today taking off the last one not yet marked closes it too', async () => {
+    const t = await create({
+      completion: 'each',
+      recipients: [
+        { kind: 'publisher', publisherId: card.groupover },
+        { kind: 'publisher', publisherId: card.namedbro },
+      ],
+    });
+    await h.as('groupover').post(`/me/tasks/${t.id}/done`);
+    // What today's form sends: the old fields, no `recipients`.
+    const r = await h.as('admin').patch(`/tasks/${t.id}`, {
+      assigneeKind: 'people',
+      assigneePublisherIds: [card.groupover],
+    });
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe('done');
+  });
+
+  it('the other brother of a group may take back the group’s «Сделано»', async () => {
+    const t = await create({
+      recipients: [{ kind: 'service_group', serviceGroupId: group }],
+    });
+    await h.as('groupover').post(`/me/tasks/${t.id}/done`);
+    const assist = (await h.as('groupassist').get('/me/tasks')).body as View[];
+    expect(assist.find((x) => x.id === t.id)).toBeUndefined();
+    const back = await h.as('groupassist').delete(`/me/tasks/${t.id}/done`);
+    expect(back.status).toBe(200);
+    expect(back.body.status).toBe('open');
+    expect(back.body.myDone).toBe(false);
+  });
+
+  it('a brother’s mark still counts after his card was merged (the old id stays in the key)', async () => {
+    const t = await create({
+      completion: 'each',
+      recipients: [
+        { kind: 'publisher', publisherId: card.namedbro },
+        { kind: 'service_group', serviceGroupId: group },
+      ],
+    });
+    await h.as('namedbro').post(`/me/tasks/${t.id}/done`);
+    // As a merge leaves it: the mark moved to his card, the key not.
+    await h.sql(
+      `UPDATE elder_task_marks SET recipient_key = 'p:00000000-0000-4000-8000-0000000000aa' WHERE task_id = $1`,
+      [t.id],
+    );
+    const mineNow = (await mine('namedbro')).find((x) => x.id === t.id)!;
+    expect(mineNow.myDone).toBe(true);
+    expect(mineNow.progress).toEqual({ done: 1, of: 2 });
+    // And the close counts it too: the group's mark is the last one.
+    const last = await h.as('groupover').post(`/me/tasks/${t.id}/done`);
+    expect(last.body.status).toBe('done');
+  });
+
+  it('a recipient added while a «Сделано» waits at the lock is not closed over', async () => {
+    const t = await create({
+      completion: 'each',
+      recipients: [{ kind: 'service_group', serviceGroupId: group }],
+    });
+    const q = h.db.createQueryRunner();
+    await q.connect();
+    await q.startTransaction();
+    await q.query(`SELECT 1 FROM elder_tasks WHERE id = $1 FOR UPDATE`, [t.id]);
+    const mark = h
+      .as('groupover')
+      .post(`/me/tasks/${t.id}/done`)
+      .then((r) => r);
+    for (let i = 0; i < 100; i++) {
+      const [w] = await h.sql<{ n: number }>(
+        `SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted`,
+      );
+      if (w.n > 0) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    // An edit commits a second recipient meanwhile.
+    await q.query(
+      `INSERT INTO elder_task_recipients (task_id, kind, responsibility_type, position)
+       VALUES ($1, 'responsibility', 'attendance_recorder', 1)`,
+      [t.id],
+    );
+    await q.commitTransaction();
+    await q.release();
+    const r = await mark;
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe('open');
+    expect(r.body.progress).toEqual({ done: 1, of: 2 });
   });
 
   it('somebody added later hears of it now; those already told are not told again', async () => {

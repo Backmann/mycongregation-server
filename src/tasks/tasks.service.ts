@@ -27,6 +27,7 @@ import {
   ResolvedRecipient,
   ResolvedTask,
   TaskAddresseesService,
+  satisfied,
 } from './task-addressees.service';
 import { TaskRemindersService } from './task-reminders.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -453,11 +454,18 @@ export class TasksService {
     );
 
     return resolved.map(({ task, recipients, members }) => {
-      const byKey = new Map(
-        (marks.get(task.id) ?? []).map((x) => [x.recipientKey, x]),
-      );
+      const list = marks.get(task.id) ?? [];
+      const byKey = new Map(list.map((x) => [x.recipientKey, x]));
       const views = recipients.map((r) => {
-        const mark = byKey.get(r.key);
+        const mark =
+          byKey.get(r.key) ??
+          (r.kind === 'publisher'
+            ? list.find(
+                (x) =>
+                  x.recipientKey.startsWith('p:') &&
+                  x.publisherId === r.publisher.id,
+              )
+            : undefined);
         return {
           ...recipientView(r),
           key: r.key,
@@ -544,61 +552,85 @@ export class TasksService {
     publisherId: string,
     userId: string,
   ): Promise<MyTaskView> {
-    const whom = await this.recipientsFor(congregationId, id, publisherId);
-    const outcome = await this.tasks.manager.transaction(async (m) => {
-      const task = await this.locked(m, congregationId, id);
-      if (task.status !== 'open') {
+    // Whom it is for is read before the lock; under it, the shape of the
+    // recipients is read again, and if an edit changed it in between the
+    // whole thing is asked once more (review, 4 December 2026).
+    for (let attempt = 0; ; attempt++) {
+      const whom = await this.recipientsFor(congregationId, id, publisherId);
+      const outcome = await this.tasks.manager.transaction(async (m) => {
+        const task = await this.locked(m, congregationId, id);
+        if ((await this.shapeOf(m, task)) !== whom.shape) return null;
+        if (task.status !== 'open') {
+          throw new ConflictException(
+            refusal('TASK_CLOSED', 'This task is already done.'),
+          );
+        }
+        const before = await this.marksIn(m, id);
+        const done = satisfied(whom.all, before);
+        // His part: every recipient he is reached through that is not yet
+        // marked. Group 1's overseer marks it for the group; if he is also
+        // the secretary, the secretary's part is his too.
+        const fresh = whom.mine.filter((k) => !done.has(k));
+        // One moment for his marks and the close they cause: «Отменить»
+        // reopens only a close made by a mark (review, 4 December 2026).
+        const now = new Date();
+        if (fresh.length) {
+          await m
+            .createQueryBuilder()
+            .insert()
+            .into(ElderTaskMark)
+            .values(
+              fresh.map((recipientKey) => ({
+                taskId: id,
+                recipientKey,
+                publisherId,
+                byUserId: userId,
+                doneAt: now,
+              })),
+            )
+            .orIgnore()
+            .execute();
+        }
+        const after = await this.marksIn(m, id);
+        const doneAfter = satisfied(whom.all, after);
+        const closes =
+          (task.completion !== 'each' && fresh.length > 0) ||
+          (whom.all.length > 0 && whom.all.every((k) => doneAfter.has(k)));
+        if (closes) {
+          task.status = 'done';
+          task.doneAt = now;
+          task.doneById = userId;
+          await m.getRepository(ElderTask).save(task);
+        }
+        return {
+          task,
+          before: keysOf(before),
+          after: keysOf(after),
+          closed: closes,
+        };
+      });
+      if (!outcome) {
+        if (attempt < 2) continue;
         throw new ConflictException(
-          refusal('TASK_CLOSED', 'This task is already done.'),
+          refusal('TASK_CLOSED', 'This task changed; open it again.'),
         );
       }
-      const before = await this.markKeys(m, id);
-      // His part: every recipient he is reached through that nobody has
-      // marked yet. Group 1's overseer marks it for the group; if he is
-      // also the secretary, the secretary's part is his too.
-      const fresh = whom.mine.filter((k) => !before.includes(k));
-      // One moment for his marks and the close they cause: «Отменить»
-      // reopens only a close made by a mark of his (review, 4 December).
-      const now = new Date();
-      if (fresh.length) {
-        await m
-          .createQueryBuilder()
-          .insert()
-          .into(ElderTaskMark)
-          .values(
-            fresh.map((recipientKey) => ({
-              taskId: id,
-              recipientKey,
-              publisherId,
-              byUserId: userId,
-              doneAt: now,
-            })),
-          )
-          .orIgnore()
-          .execute();
-      }
-      const after = await this.markKeys(m, id);
-
-      const closes =
-        task.completion !== 'each' || whom.all.every((k) => after.includes(k));
-      if (closes) {
-        task.status = 'done';
-        task.doneAt = now;
-        task.doneById = userId;
-        await m.getRepository(ElderTask).save(task);
-      }
-      return { task, before, after, closed: closes };
-    });
-    await this.noteMarks(outcome.task, outcome.before, outcome.after, userId, {
-      closed: outcome.closed,
-    });
-    return this.mine(congregationId, id, publisherId);
+      await this.noteMarks(
+        outcome.task,
+        outcome.before,
+        outcome.after,
+        userId,
+        { closed: outcome.closed },
+      );
+      return this.mine(congregationId, id, publisherId);
+    }
   }
 
   /**
-   * «Отменить» after «Сделано»: the marks he made go, and if it was his
-   * mark that closed the task, the task opens again. A task the body closed
-   * stays closed, and another's mark stays — neither was his to undo.
+   * «Отменить» after «Сделано»: the marks of the recipients he is reached
+   * through go — his own, or his group's made by the other brother of it —
+   * and if one of those marks closed the task, the task opens again. A task
+   * the body closed stays closed: that was not a mark.
    */
   async unmarkDone(
     congregationId: string,
@@ -606,22 +638,28 @@ export class TasksService {
     publisherId: string,
     userId: string,
   ): Promise<MyTaskView> {
-    await this.recipientsFor(congregationId, id, publisherId);
+    const whom = await this.recipientsFor(congregationId, id, publisherId);
     const outcome = await this.tasks.manager.transaction(async (m) => {
       const task = await this.locked(m, congregationId, id);
-      const before = await this.markKeys(m, id);
-      const his = await m
-        .getRepository(ElderTaskMark)
-        .find({ where: { taskId: id, publisherId } });
-      await m.getRepository(ElderTaskMark).delete({ taskId: id, publisherId });
-      const after = await this.markKeys(m, id);
-      // His mark closed it only if the close is the very moment of a mark of
-      // his: an elder who marked his part and later closed the whole task
-      // from the list did not close it by the mark.
+      const before = await this.marksIn(m, id);
+      // His recipients' marks, matched as every reader matches them.
+      const his = before.filter(
+        (x) =>
+          whom.mine.includes(x.recipientKey) ||
+          (x.recipientKey.startsWith('p:') &&
+            x.publisherId === publisherId &&
+            whom.mine.includes(`p:${publisherId}`)),
+      );
+      if (his.length) {
+        const repo = m.getRepository(ElderTaskMark);
+        for (const x of his) {
+          await repo.delete({ taskId: id, recipientKey: x.recipientKey });
+        }
+      }
+      const after = await this.marksIn(m, id);
       const closedAt = task.doneAt?.getTime();
       const reopens =
         task.status === 'done' &&
-        task.doneById === userId &&
         his.some((x) => x.doneAt.getTime() === closedAt);
       if (reopens) {
         task.status = 'open';
@@ -629,7 +667,12 @@ export class TasksService {
         task.doneById = null;
         await m.getRepository(ElderTask).save(task);
       }
-      return { task, before, after, reopened: reopens };
+      return {
+        task,
+        before: keysOf(before),
+        after: keysOf(after),
+        reopened: reopens,
+      };
     });
     await this.noteMarks(outcome.task, outcome.before, outcome.after, userId, {
       reopened: outcome.reopened,
@@ -638,14 +681,15 @@ export class TasksService {
   }
 
   /**
-   * The task's recipients today (keys) and those this person is reached
-   * through — refused unless there is at least one.
+   * The task's recipients today (keys), those this person is reached
+   * through — refused unless there is at least one — and the shape they were
+   * read from, to be checked again under the lock.
    */
   private async recipientsFor(
     congregationId: string,
     id: string,
     publisherId: string,
-  ): Promise<{ all: string[]; mine: string[] }> {
+  ): Promise<{ all: string[]; mine: string[]; shape: string }> {
     const task = await this.tasks.findOne({
       where: { id, congregationId },
       relations: { assignees: true },
@@ -660,7 +704,39 @@ export class TasksService {
         refusal('NOT_ON_TASK', 'This task is not yours to mark.'),
       );
     }
-    return { all: resolved.recipients.map((r) => r.key), mine };
+    return {
+      all: resolved.recipients.map((r) => r.key),
+      mine,
+      shape: await this.shapeOf(this.tasks.manager, task),
+    };
+  }
+
+  /**
+   * Whom a task is addressed to, as stored — the old column, the named
+   * brothers, the rows — in one string. Read through the given manager, so
+   * under a lock it is the transaction's own view. Whether a recipient's
+   * holders changed is not in it: that is today's assignments, not the task.
+   */
+  private async shapeOf(
+    m: EntityManager,
+    task: Pick<ElderTask, 'id' | 'assigneeKind'>,
+  ): Promise<string> {
+    if (typeof m?.query !== 'function') return '';
+    const named: { id: string }[] = await m.query(
+      `SELECT publisher_id AS id FROM elder_task_assignees WHERE task_id = $1 ORDER BY 1`,
+      [task.id],
+    );
+    const rows: { k: string }[] = await m.query(
+      `SELECT kind || ':' || COALESCE(responsibility_type, '') || ':' || COALESCE(service_group_id::text, '') AS k
+         FROM elder_task_recipients WHERE task_id = $1 ORDER BY 1`,
+      [task.id],
+    );
+    return JSON.stringify([
+      // The row itself, read under the lock where there is one.
+      task.assigneeKind,
+      named.map((r) => r.id),
+      rows.map((r) => r.k),
+    ]);
   }
 
   /** The task row, locked for the rest of the transaction. */
@@ -677,11 +753,8 @@ export class TasksService {
     return task;
   }
 
-  private async markKeys(m: EntityManager, taskId: string): Promise<string[]> {
-    const rows = await m
-      .getRepository(ElderTaskMark)
-      .find({ where: { taskId }, select: { recipientKey: true } });
-    return rows.map((r) => r.recipientKey).sort();
+  private marksIn(m: EntityManager, taskId: string): Promise<ElderTaskMark[]> {
+    return m.getRepository(ElderTaskMark).find({ where: { taskId } });
   }
 
   /**
@@ -942,33 +1015,41 @@ export class TasksService {
       entity.eldersMeetingId = dto.eldersMeetingId ?? null;
     }
 
-    const reopening = dto.status === 'open' && entity.status === 'done';
-    if (dto.status !== undefined && dto.status !== entity.status) {
-      entity.status = dto.status;
-      // Who closed it and when is recorded here rather than left to the
-      // journal: it is part of the task's own story, and the agenda reads it.
-      entity.doneAt = dto.status === 'done' ? new Date() : null;
-      entity.doneById = dto.status === 'done' ? userId : null;
-    }
+    // The state is decided under the lock, from the row as it is then (see
+    // below); here only for the specs' stand-ins, which have no database.
+    const applyStatus = (
+      current: Pick<ElderTask, 'status' | 'doneAt' | 'doneById'>,
+    ) => {
+      entity.status = current.status;
+      entity.doneAt = current.doneAt;
+      entity.doneById = current.doneById;
+      if (dto.status !== undefined && dto.status !== current.status) {
+        entity.status = dto.status;
+        // Who closed it and when is recorded here rather than left to the
+        // journal: it is part of the task's own story, and the agenda reads it.
+        entity.doneAt = dto.status === 'done' ? new Date() : null;
+        entity.doneById = dto.status === 'done' ? userId : null;
+      }
+    };
 
     let cleared: string[] = [];
     const saved = await this.inTransaction(async (m) => {
-      if (!m) return this.tasks.save(entity);
+      if (!m) {
+        applyStatus({ ...entity });
+        return this.tasks.save(entity);
+      }
       // Locked, and the state read again: a «Сделано» pressed while this
       // edit was on its way must not be written over by the state the edit
-      // read (review, 4 December 2026).
+      // read, nor its reopen be judged by it (review, 4 December 2026).
       const fresh = await this.locked(m, congregationId, id);
-      if (dto.status === undefined) {
-        entity.status = fresh.status;
-        entity.doneAt = fresh.doneAt;
-        entity.doneById = fresh.doneById;
-      }
+      applyStatus(fresh);
+      const reopening = fresh.status === 'done' && entity.status === 'open';
       const row = await m.getRepository(ElderTask).save(entity);
       if (plan) await this.writeRows(m, row.id, plan.rows);
       // The body reopens what it holds is not done: the marks go with the
       // close, and those it is for mark again. They stay in the journal.
-      if (reopening && fresh.status === 'done') {
-        cleared = await this.markKeys(m, id);
+      if (reopening) {
+        cleared = keysOf(await this.marksIn(m, id));
         if (cleared.length) {
           await m.getRepository(ElderTaskMark).delete({ taskId: id });
         }
@@ -981,14 +1062,16 @@ export class TasksService {
     // Recipients or the rule changed under the marks already made: the task
     // may be done now — the last one not yet marked was taken off, or one is
     // enough and one has marked.
+    const rowsAfter = plan ? plan.keys : rowsBefore;
+    const whomChanged = whomKey(saved, rowsAfter) !== whomBefore;
+    let closedNow = false;
     if (
       saved.status === 'open' &&
       dto.status === undefined &&
-      (plan || dto.completion !== undefined)
+      (whomChanged || dto.completion !== undefined)
     ) {
-      await this.closeIfComplete(congregationId, id, userId);
+      closedNow = await this.closeIfComplete(congregationId, id, userId);
     }
-    const rowsAfter = plan ? plan.keys : rowsBefore;
     await this.note(
       'update',
       saved,
@@ -999,7 +1082,7 @@ export class TasksService {
     // Somebody added to an open task hears of it now, not the day before it
     // is due. Those already told are not told again: the notice is keyed per
     // task and person.
-    if (saved.status === 'open' && whomKey(saved, rowsAfter) !== whomBefore) {
+    if (saved.status === 'open' && !closedNow && whomChanged) {
       void this.reminders.announceAssignment(saved).catch(() => undefined);
     }
     return saved;
@@ -1023,24 +1106,27 @@ export class TasksService {
     congregationId: string,
     id: string,
     userId: string | null,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const task = await this.tasks.findOne({
       where: { id, congregationId },
       relations: { assignees: true },
     });
-    if (!task || task.status !== 'open') return;
+    if (!task || task.status !== 'open') return false;
     const [resolved] = await this.addressees.resolve(congregationId, [task]);
     const keys = resolved.recipients.map((r) => r.key);
-    if (keys.length === 0) return;
+    if (keys.length === 0) return false;
+    const shape = await this.shapeOf(this.tasks.manager, task);
     const closed = await this.inTransaction(async (m) => {
       if (!m) return null;
       const row = await this.locked(m, congregationId, id);
       if (row.status !== 'open') return null;
-      const marked = await this.markKeys(m, id);
+      // Another edit since: it will ask the same question itself.
+      if ((await this.shapeOf(m, row)) !== shape) return null;
+      const marked = satisfied(keys, await this.marksIn(m, id));
       const done =
         row.completion === 'each'
-          ? keys.every((k) => marked.includes(k))
-          : keys.some((k) => marked.includes(k));
+          ? keys.every((k) => marked.has(k))
+          : keys.some((k) => marked.has(k));
       if (!done) return null;
       row.status = 'done';
       row.doneAt = new Date();
@@ -1050,6 +1136,7 @@ export class TasksService {
     if (closed && userId) {
       await this.noteMarks(closed, [], [], userId, { closed: true });
     }
+    return !!closed;
   }
 
   /**
@@ -1107,7 +1194,7 @@ export class TasksService {
       const found = await this.tasks.manager.getRepository(ServiceGroup).count({
         where: { congregationId, id: In(groupIds) },
       });
-      if (groupIds.length && found < new Set(groupIds).size) {
+      if (found < new Set(groupIds).size) {
         throw new BadRequestException(
           refusal('NO_SUCH_GROUP', 'That service group is not here.'),
         );
@@ -1605,3 +1692,8 @@ function recipientView(r: ResolvedRecipient): RecipientBase {
 }
 
 export type { ResolvedTask };
+
+/** Mark rows as the journal names them: their keys, sorted. */
+function keysOf(marks: Pick<ElderTaskMark, 'recipientKey'>[]): string[] {
+  return marks.map((x) => x.recipientKey).sort();
+}
