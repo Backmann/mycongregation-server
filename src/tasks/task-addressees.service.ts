@@ -279,7 +279,7 @@ export class TaskAddresseesService {
         const seen = new Set<string>();
         for (const spec of specs) {
           const h = await holders(spec);
-          recipients.push({ ...spec, ...h });
+          recipients.push({ ...spec, ...h, key: specKey(spec) });
           for (const p of h.people) {
             if (seen.has(p.id)) continue;
             seen.add(p.id);
@@ -352,19 +352,26 @@ export class TaskAddresseesService {
   }
 
   /**
-   * Of these people, those who have not yet said «Сделано» — when each must
-   * (R-12). Who has marked his part is not woken up about it again; when
-   * everybody has and the task is still open (somebody reopened it), the
-   * reminder falls to the coordinator like any task nobody holds.
+   * Whom to wake when each recipient marks its own part (R-12): the people
+   * of the recipients not yet marked. A group that has said «Сделано» is not
+   * reminded again; when every recipient has and the task is still open
+   * (the body reopened it), the reminder falls to the coordinator like any
+   * task nobody holds.
    */
   private async stillToMark(
     task: ElderTask,
     people: Publisher[],
   ): Promise<Publisher[]> {
     if (task.completion !== 'each') return people;
+    const [resolved] = await this.resolve(task.congregationId, [task]);
     const marks = (await this.marksOf([task.id])).get(task.id) ?? [];
-    const done = new Set(marks.map((x) => x.publisherId));
-    return people.filter((p) => !done.has(p.id));
+    const done = new Set(marks.map((x) => x.recipientKey));
+    const waiting = new Set(
+      resolved.recipients
+        .filter((r) => !done.has(r.key))
+        .flatMap((r) => r.people.map((p) => p.id)),
+    );
+    return people.filter((p) => waiting.has(p.id));
   }
 
   /**
@@ -429,7 +436,25 @@ interface Holders {
   name?: string | null;
 }
 
-export type ResolvedRecipient = RecipientSpec & Holders;
+export type ResolvedRecipient = RecipientSpec &
+  Holders & {
+    /** «p:<card>», «r:<type>», «g:<group>», or the body's own name. */
+    key: string;
+  };
+
+/** A recipient as one key — what a mark is made for. */
+export function specKey(spec: RecipientSpec): string {
+  switch (spec.kind) {
+    case 'publisher':
+      return `p:${spec.publisher.id}`;
+    case 'responsibility':
+      return `r:${spec.responsibility}`;
+    case 'service_group':
+      return `g:${spec.serviceGroupId}`;
+    default:
+      return spec.kind;
+  }
+}
 
 export interface ResolvedTask {
   task: ElderTask;

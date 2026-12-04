@@ -172,27 +172,24 @@ describe('TaskAddresseesService', () => {
 });
 
 /**
- * Each marks his own (R-12): who has marked his part is not woken up about
- * it again; the others still are.
+ * Each recipient marks its own (R-12): a recipient that has said «Сделано»
+ * is not woken up about it again; the others still are.
  */
-describe('TaskAddresseesService.remindees — each his own', () => {
+describe('TaskAddresseesService.remindees — each its own', () => {
   const people = [
     { id: 'p1', userId: 'u1' },
     { id: 'p2', userId: 'u2' },
   ];
   const build = (completion: 'any' | 'each') => {
     const marks = {
-      find: jest.fn(async () => [{ taskId: 't1', publisherId: 'p1' }]),
-    };
-    const manager = {
-      getRepository: () => marks,
+      find: jest.fn(async () => [{ taskId: 't1', recipientKey: 'p:p1' }]),
     };
     const service = new TaskAddresseesService(
       { find: jest.fn(async () => []) } as never,
       { find: jest.fn(async () => []) } as never,
-      { manager } as never,
+      { manager: { getRepository: () => marks } } as never,
     );
-    // Rows: none; named brothers: the two.
+    // No rows: the two named brothers are the two recipients.
     (
       service as unknown as { rowsOf: () => Promise<Map<string, unknown>> }
     ).rowsOf = async () => new Map();
@@ -207,7 +204,7 @@ describe('TaskAddresseesService.remindees — each his own', () => {
     return { service, task };
   };
 
-  it('leaves out who has marked his part', async () => {
+  it('leaves out a recipient that has marked its part', async () => {
     const { service, task } = build('each');
     const who = await service.remindees(task as never);
     expect(who.map((p) => p.id)).toEqual(['p2']);

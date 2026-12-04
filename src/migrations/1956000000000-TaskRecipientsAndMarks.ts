@@ -9,7 +9,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *   responsibility, a service group, the committee, the body. A task without
  *   rows here (all eleven that exist, and everything the app raises itself)
  *   reads as before from `assignee_kind` and `elder_task_assignees`.
- * - `elder_task_marks`: «Сделано» from one person.
+ * - `elder_task_marks`: «Сделано» for one recipient — a group, an office, a
+ *   brother — and who marked it.
  * - `elder_tasks.completion`: one is enough («any», what every task has meant
  *   until now — hence the default) or each marks his own («each»).
  *
@@ -69,14 +70,15 @@ export class TaskRecipientsAndMarks1956000000000 implements MigrationInterface {
     await queryRunner.query(`
       CREATE TABLE IF NOT EXISTS "elder_task_marks" (
         "task_id" uuid NOT NULL,
-        "publisher_id" uuid NOT NULL,
+        "recipient_key" varchar(80) NOT NULL,
+        "publisher_id" uuid,
         "by_user_id" uuid,
         "done_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
-        CONSTRAINT "PK_elder_task_marks" PRIMARY KEY ("task_id", "publisher_id"),
+        CONSTRAINT "PK_elder_task_marks" PRIMARY KEY ("task_id", "recipient_key"),
         CONSTRAINT "FK_elder_task_marks_task" FOREIGN KEY ("task_id")
           REFERENCES "elder_tasks"("id") ON DELETE CASCADE,
         CONSTRAINT "FK_elder_task_marks_publisher" FOREIGN KEY ("publisher_id")
-          REFERENCES "publishers"("id") ON DELETE CASCADE
+          REFERENCES "publishers"("id") ON DELETE SET NULL
       )
     `);
     // A card's links are found from the card's side (merge, delete).

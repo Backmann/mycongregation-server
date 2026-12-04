@@ -362,6 +362,7 @@ column elder_task_calendar_log.period
 column elder_task_marks.by_user_id
 column elder_task_marks.done_at
 column elder_task_marks.publisher_id
+column elder_task_marks.recipient_key
 column elder_task_marks.task_id
 column elder_task_recipients.id
 column elder_task_recipients.kind

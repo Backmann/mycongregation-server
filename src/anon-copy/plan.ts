@@ -401,7 +401,9 @@ export const PLAN: Record<string, TablePlan> = {
   elder_task_recipients: copy(
     'id task_id kind responsibility_type service_group_id position',
   ),
-  elder_task_marks: copy('task_id publisher_id by_user_id done_at'),
+  elder_task_marks: copy(
+    'task_id recipient_key publisher_id by_user_id done_at',
+  ),
   elder_task_calendar_log: copy('congregation_id kind period created_at'),
   elders_meetings: table(
     copy(`id congregation_id date start_time created_by_id created_at

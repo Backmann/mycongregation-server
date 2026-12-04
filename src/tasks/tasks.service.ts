@@ -117,7 +117,7 @@ export interface RecipientInput {
 }
 
 /** A recipient as the screens get it: who, and whom that reaches today. */
-export type RecipientView =
+type RecipientBase =
   | { kind: 'publisher'; publisher: TaskPerson }
   | {
       kind: TaskRecipientKind;
@@ -130,16 +130,29 @@ export type RecipientView =
       vacant: boolean;
     };
 
+export type RecipientView = RecipientBase & {
+  key: string;
+  /** Marked done for this recipient: by whom (card name) and when. */
+  done: { by: string | null; at: string } | null;
+};
+
 /** The list's view of a task — what every screen of tasks reads. */
 export type TaskView = Omit<ElderTask, 'assignees'> & {
   assignees: TaskPerson[];
   members: TaskPerson[];
   recipients: RecipientView[];
-  /** «Сделано» of each person, oldest first; only of those it is for now. */
-  marks: { publisherId: string; at: string }[];
-  /** For «each»: how many of those it is for have marked. */
+  /** For «each»: how many recipients have marked their part, of how many. */
   progress: { done: number; of: number };
   doneByName: string | null;
+};
+
+/** A task in the doer's own list. */
+export type MyTaskView = TaskView & {
+  /** The recipients he is reached through — what his «Сделано» marks. */
+  mine: string[];
+  /** His part is done: all of «mine» marked; where one is enough, closed by
+   * a mark of his. */
+  myDone: boolean;
 };
 
 /**
@@ -433,12 +446,30 @@ export class TasksService {
     // module shipped and never left the server, so a done card could only say
     // «Просрочено на 8 дней» — true of the deadline, useless about the work.
     const closerNames = await this.namesOfClosers(congregationId, rows);
+    const markers = await this.cardNames(
+      congregationId,
+      [...marks.values()].flat().map((x) => x.publisherId),
+    );
 
     return resolved.map(({ task, recipients, members }) => {
-      const on = new Set(members.map((m) => m.id));
-      const counted = (marks.get(task.id) ?? []).filter((x) =>
-        on.has(x.publisherId),
+      const byKey = new Map(
+        (marks.get(task.id) ?? []).map((x) => [x.recipientKey, x]),
       );
+      const views = recipients.map((r) => {
+        const mark = byKey.get(r.key);
+        return {
+          ...recipientView(r),
+          key: r.key,
+          done: mark
+            ? {
+                by: mark.publisherId
+                  ? (markers.get(mark.publisherId) ?? null)
+                  : null,
+                at: mark.doneAt.toISOString(),
+              }
+            : null,
+        };
+      });
       return {
         ...task,
         assignees: namesOnly(task.assignees ?? []),
@@ -446,25 +477,44 @@ export class TasksService {
           ? (closerNames.get(task.doneById) ?? null)
           : null,
         members: namesOnly(members),
-        recipients: recipients.map(recipientView),
-        marks: counted.map((x) => ({
-          publisherId: x.publisherId,
-          at: x.doneAt.toISOString(),
-        })),
-        progress: { done: counted.length, of: members.length },
+        recipients: views,
+        progress: {
+          done: views.filter((v) => v.done).length,
+          of: views.length,
+        },
       };
     });
+  }
+
+  /** «Фамилия Имя» of these cards, in one query. */
+  private async cardNames(
+    congregationId: string,
+    ids: (string | null)[],
+  ): Promise<Map<string, string>> {
+    const wanted = [...new Set(ids.filter((x): x is string => !!x))];
+    if (wanted.length === 0) return new Map();
+    const cards = await this.publishers.find({
+      where: { congregationId, id: In(wanted) },
+      select: { id: true, firstName: true, lastName: true },
+      withDeleted: true,
+    });
+    return new Map(
+      cards.map((c) => [
+        c.id,
+        [c.lastName, c.firstName].filter(Boolean).join(' ').trim(),
+      ]),
+    );
   }
 
   /** Every open task this brother is on, however it was addressed. */
   async myTasks(
     congregationId: string,
     publisherId: string,
-  ): Promise<(TaskView & { myDone: boolean })[]> {
+  ): Promise<MyTaskView[]> {
     const all = await this.listTasks(congregationId, 'open');
     return all
       .filter((t) => t.members.some((m) => m.id === publisherId))
-      .map((t) => ({ ...t, myDone: hasMarked(t, publisherId) }));
+      .map((t) => asMine(t, publisherId));
   }
 
   // ---- «Сделано» from the one who does it (R-12) ------------------------
@@ -492,8 +542,8 @@ export class TasksService {
     id: string,
     publisherId: string,
     userId: string,
-  ): Promise<TaskView & { myDone: boolean }> {
-    const members = await this.membersFor(congregationId, id, publisherId);
+  ): Promise<MyTaskView> {
+    const whom = await this.recipientsFor(congregationId, id, publisherId);
     const outcome = await this.tasks.manager.transaction(async (m) => {
       const task = await this.locked(m, congregationId, id);
       if (task.status !== 'open') {
@@ -501,19 +551,31 @@ export class TasksService {
           refusal('TASK_CLOSED', 'This task is already done.'),
         );
       }
-      const before = await this.markIds(m, id);
-      await m
-        .createQueryBuilder()
-        .insert()
-        .into(ElderTaskMark)
-        .values({ taskId: id, publisherId, byUserId: userId })
-        .orIgnore()
-        .execute();
-      const after = await this.markIds(m, id);
+      const before = await this.markKeys(m, id);
+      // His part: every recipient he is reached through that nobody has
+      // marked yet. Group 1's overseer marks it for the group; if he is
+      // also the secretary, the secretary's part is his too.
+      const fresh = whom.mine.filter((k) => !before.includes(k));
+      if (fresh.length) {
+        await m
+          .createQueryBuilder()
+          .insert()
+          .into(ElderTaskMark)
+          .values(
+            fresh.map((recipientKey) => ({
+              taskId: id,
+              recipientKey,
+              publisherId,
+              byUserId: userId,
+            })),
+          )
+          .orIgnore()
+          .execute();
+      }
+      const after = await this.markKeys(m, id);
 
-      const marked = new Set(after);
       const closes =
-        task.completion !== 'each' || members.every((p) => marked.has(p));
+        task.completion !== 'each' || whom.all.every((k) => after.includes(k));
       if (closes) {
         task.status = 'done';
         task.doneAt = new Date();
@@ -529,26 +591,28 @@ export class TasksService {
   }
 
   /**
-   * «Отменить» after «Сделано»: his mark goes, and if it was his mark that
-   * closed the task, the task opens again. A task the body closed stays
-   * closed — that was not his to undo.
+   * «Отменить» after «Сделано»: the marks he made go, and if it was his
+   * mark that closed the task, the task opens again. A task the body closed
+   * stays closed, and another's mark stays — neither was his to undo.
    */
   async unmarkDone(
     congregationId: string,
     id: string,
     publisherId: string,
     userId: string,
-  ): Promise<TaskView & { myDone: boolean }> {
-    await this.membersFor(congregationId, id, publisherId);
+  ): Promise<MyTaskView> {
+    await this.recipientsFor(congregationId, id, publisherId);
     const outcome = await this.tasks.manager.transaction(async (m) => {
       const task = await this.locked(m, congregationId, id);
-      const before = await this.markIds(m, id);
-      await m.getRepository(ElderTaskMark).delete({ taskId: id, publisherId });
-      const after = await this.markIds(m, id);
+      const before = await this.markKeys(m, id);
+      const gone = await m
+        .getRepository(ElderTaskMark)
+        .delete({ taskId: id, publisherId });
+      const after = await this.markKeys(m, id);
       const reopens =
         task.status === 'done' &&
         task.doneById === userId &&
-        before.includes(publisherId);
+        (gone.affected ?? 0) > 0;
       if (reopens) {
         task.status = 'open';
         task.doneAt = null;
@@ -564,27 +628,29 @@ export class TasksService {
   }
 
   /**
-   * Everybody the task is for today (their card ids) — and a refusal unless
-   * this person is among them.
+   * The task's recipients today (keys) and those this person is reached
+   * through — refused unless there is at least one.
    */
-  private async membersFor(
+  private async recipientsFor(
     congregationId: string,
     id: string,
     publisherId: string,
-  ): Promise<string[]> {
+  ): Promise<{ all: string[]; mine: string[] }> {
     const task = await this.tasks.findOne({
       where: { id, congregationId },
       relations: { assignees: true },
     });
     if (!task) throw new NotFoundException('Task not found');
     const [resolved] = await this.addressees.resolve(congregationId, [task]);
-    const ids = resolved.members.map((p) => p.id);
-    if (!ids.includes(publisherId)) {
+    const mine = resolved.recipients
+      .filter((r) => r.people.some((p) => p.id === publisherId))
+      .map((r) => r.key);
+    if (mine.length === 0) {
       throw new ForbiddenException(
         refusal('NOT_ON_TASK', 'This task is not yours to mark.'),
       );
     }
-    return ids;
+    return { all: resolved.recipients.map((r) => r.key), mine };
   }
 
   /** The task row, locked for the rest of the transaction. */
@@ -601,11 +667,11 @@ export class TasksService {
     return task;
   }
 
-  private async markIds(m: EntityManager, taskId: string): Promise<string[]> {
+  private async markKeys(m: EntityManager, taskId: string): Promise<string[]> {
     const rows = await m
       .getRepository(ElderTaskMark)
-      .find({ where: { taskId }, select: { publisherId: true } });
-    return rows.map((r) => r.publisherId).sort();
+      .find({ where: { taskId }, select: { recipientKey: true } });
+    return rows.map((r) => r.recipientKey).sort();
   }
 
   /** One task as the list shows it. */
@@ -624,9 +690,8 @@ export class TasksService {
     congregationId: string,
     id: string,
     publisherId: string,
-  ): Promise<TaskView & { myDone: boolean }> {
-    const view = await this.view(congregationId, id);
-    return { ...view, myDone: hasMarked(view, publisherId) };
+  ): Promise<MyTaskView> {
+    return asMine(await this.view(congregationId, id), publisherId);
   }
 
   /** The journal line for a mark: who marked — never the words. */
@@ -1324,19 +1389,29 @@ function whomKey(t: ElderTask, rows: string[]): string {
 }
 
 /**
- * Has this person done his part. Where one is enough, a mark counts only
- * while the task is closed: the body may reopen it, and then it is open for
- * everybody again.
+ * The doer's view of a task: the recipients he is reached through, and
+ * whether his part is done. Where each marks its own, it is done when all of
+ * his recipients are marked — by him or by the other brother of his group.
+ * Where one is enough, only while the task is closed and a mark is his: the
+ * body may reopen it, and then it is open for everybody again.
  */
-function hasMarked(
-  t: Pick<TaskView, 'completion' | 'status' | 'marks'>,
-  publisherId: string,
-): boolean {
-  const marked = t.marks.some((x) => x.publisherId === publisherId);
-  return t.completion === 'each' ? marked : marked && t.status === 'done';
+function asMine(t: TaskView, publisherId: string): MyTaskView {
+  const mine = t.recipients
+    .filter((r) =>
+      r.kind === 'publisher'
+        ? r.publisher.id === publisherId
+        : r.members.some((p) => p.id === publisherId),
+    )
+    .map((r) => r.key);
+  const marked = (k: string) => !!t.recipients.find((r) => r.key === k)?.done;
+  const myDone =
+    t.completion === 'each'
+      ? mine.length > 0 && mine.every(marked)
+      : t.status === 'done' && mine.some(marked);
+  return { ...t, mine, myDone };
 }
 
-function recipientView(r: ResolvedRecipient): RecipientView {
+function recipientView(r: ResolvedRecipient): RecipientBase {
   if (r.kind === 'publisher') {
     return { kind: 'publisher', publisher: namesOnly([r.publisher])[0] };
   }

@@ -25,9 +25,12 @@ describe('task recipients and the doer’s «Сделано» (real database)', 
       members?: { id: string }[];
       publisher?: { id: string };
       name?: string | null;
+      key: string;
+      done: { by: string | null; at: string } | null;
     }[];
     progress: { done: number; of: number };
     myDone?: boolean;
+    mine?: string[];
     doneById: string | null;
   };
   const ids = (xs: { id: string }[]) => xs.map((x) => x.id).sort();
@@ -116,6 +119,8 @@ describe('task recipients and the doer’s «Сделано» (real database)', 
       {
         kind: 'publisher',
         publisher: expect.objectContaining({ id: card.namedbro }),
+        key: `p:${card.namedbro}`,
+        done: null,
       },
     ]);
     const rows = await h.sql(
@@ -278,48 +283,63 @@ describe('task recipients and the doer’s «Сделано» (real database)', 
     expect(fields).toEqual(expect.arrayContaining(['marks', 'status']));
   });
 
-  it('each marks his own: progress, Home, and the last mark closes it', async () => {
+  it('each recipient marks its own: a group is one, either brother marks it', async () => {
     const t = await create({
       completion: 'each',
       dueDate: '2026-01-05',
-      recipients: [{ kind: 'service_group', serviceGroupId: group }],
+      recipients: [
+        { kind: 'service_group', serviceGroupId: group },
+        { kind: 'publisher', publisherId: card.namedbro },
+      ],
     });
     expect(t.progress).toEqual({ done: 0, of: 2 });
-
-    const pendingBefore = await h.as('groupover').get('/me/pending');
-    expect(
-      (pendingBefore.body.items as { id?: string }[]).some(
-        (i) => i.id === t.id,
-      ),
-    ).toBe(true);
+    const onHome = async (who: string) =>
+      (
+        (await h.as(who).get('/me/pending')).body.items as { id?: string }[]
+      ).some((i) => i.id === t.id);
+    expect(await onHome('groupassist')).toBe(true);
 
     const one = await h.as('groupover').post(`/me/tasks/${t.id}/done`);
     expect(one.status).toBe(200);
     expect(one.body.status).toBe('open');
     expect(one.body.myDone).toBe(true);
     expect(one.body.progress).toEqual({ done: 1, of: 2 });
+    // Named brothers come first, then offices and groups.
+    const of = (v: View, kind: string) =>
+      v.recipients.find((r) => r.kind === kind)!;
+    expect(of(one.body, 'service_group').done!.by).toBe('Тест groupover');
+    expect(of(one.body, 'publisher').done).toBeNull();
 
-    // His part is done: Home no longer asks him; it still asks the other.
-    const pendingGov = await h.as('groupover').get('/me/pending');
-    expect(
-      (pendingGov.body.items as { id?: string }[]).some((i) => i.id === t.id),
-    ).toBe(false);
-    const pendingGas = await h.as('groupassist').get('/me/pending');
-    expect(
-      (pendingGas.body.items as { id?: string }[]).some((i) => i.id === t.id),
-    ).toBe(true);
-
-    // Twice is once.
-    const again = await h.as('groupover').post(`/me/tasks/${t.id}/done`);
+    // The group's part is done for both its brothers; the other still waits.
+    expect(await onHome('groupover')).toBe(false);
+    expect(await onHome('groupassist')).toBe(false);
+    expect(await onHome('namedbro')).toBe(true);
+    const assist = (await mine('groupassist')).find((x) => x.id === t.id)!;
+    expect(assist.myDone).toBe(true);
+    // Nothing left of his to mark: twice is once.
+    const again = await h.as('groupassist').post(`/me/tasks/${t.id}/done`);
     expect(again.body.progress).toEqual({ done: 1, of: 2 });
 
-    const last = await h.as('groupassist').post(`/me/tasks/${t.id}/done`);
+    const last = await h.as('namedbro').post(`/me/tasks/${t.id}/done`);
     expect(last.body.status).toBe('done');
 
-    // The last one's «Отменить» opens it again; the first one's mark stays.
-    const undo = await h.as('groupassist').delete(`/me/tasks/${t.id}/done`);
+    // The last one's «Отменить» opens it again; the group's mark stays.
+    const undo = await h.as('namedbro').delete(`/me/tasks/${t.id}/done`);
     expect(undo.body.status).toBe('open');
     expect(undo.body.progress).toEqual({ done: 1, of: 2 });
+  });
+
+  it('a brother reached twice marks both of his parts at once', async () => {
+    const t = await create({
+      completion: 'each',
+      recipients: [
+        { kind: 'service_group', serviceGroupId: group },
+        { kind: 'publisher', publisherId: card.groupover },
+      ],
+    });
+    const r = await h.as('groupover').post(`/me/tasks/${t.id}/done`);
+    expect(r.body.mine).toHaveLength(2);
+    expect(r.body.status).toBe('done');
   });
 
   it('two last marks at the same moment still close it', async () => {
@@ -329,7 +349,10 @@ describe('task recipients and the doer’s «Сделано» (real database)', 
       Array.from({ length: 8 }, () =>
         create({
           completion: 'each',
-          recipients: [{ kind: 'service_group', serviceGroupId: group }],
+          recipients: [
+            { kind: 'service_group', serviceGroupId: group },
+            { kind: 'publisher', publisherId: card.namedbro },
+          ],
         }),
       ),
     );
@@ -340,7 +363,7 @@ describe('task recipients and the doer’s «Сделано» (real database)', 
     const all = await Promise.all(
       tasks.flatMap((t) => [
         h.as('groupover').post(`/me/tasks/${t.id}/done`),
-        h.as('groupassist').post(`/me/tasks/${t.id}/done`),
+        h.as('namedbro').post(`/me/tasks/${t.id}/done`),
       ]),
     );
     expect(all.every((r) => r.status === 200)).toBe(true);
@@ -354,7 +377,10 @@ describe('task recipients and the doer’s «Сделано» (real database)', 
   it('a task the body closed stays closed when a doer takes his mark back', async () => {
     const t = await create({
       completion: 'each',
-      recipients: [{ kind: 'service_group', serviceGroupId: group }],
+      recipients: [
+        { kind: 'service_group', serviceGroupId: group },
+        { kind: 'publisher', publisherId: card.namedbro },
+      ],
     });
     await h.as('groupover').post(`/me/tasks/${t.id}/done`);
     const closed = await h
