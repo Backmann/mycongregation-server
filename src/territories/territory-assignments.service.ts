@@ -529,8 +529,17 @@ export class TerritoryAssignmentsService {
       select: { id: true, name: true, overseerPublisherId: true },
       order: { name: 'ASC' },
     });
+    // The earliest day it may be given out (4 December 2026): the form says
+    // it before «Выдать», not after.
+    const back = await this.lastBack(tenantId, t.id);
+    const kept = namesKeptFrom(today);
     return {
-      territory: { id: t.id, number: t.number, locality: t.locality },
+      territory: {
+        id: t.id,
+        number: t.number,
+        locality: t.locality,
+        giveFrom: back && back > kept ? back : kept,
+      },
       groups: groups.map((g) => ({
         id: g.id,
         name: g.name,
@@ -644,9 +653,25 @@ export class TerritoryAssignmentsService {
       );
       if (row.n > 0) namesGo = { on: nextYear, count: row.n };
     }
+    // The earliest day each territory may be given out (4 December 2026):
+    // the day it last came back, or the start of the kept years.
+    const keptStart = namesKeptFrom(today);
+    const backs = await this.assignments.manager.query<
+      { id: string; on: string }[]
+    >(
+      `SELECT territory_id AS id,
+              max(COALESCE(completed_on, returned_on))::text AS "on"
+         FROM territory_assignments
+        WHERE congregation_id = $1 AND deleted_at IS NULL
+        GROUP BY territory_id
+       HAVING max(COALESCE(completed_on, returned_on)) > $2`,
+      [tenantId, keptStart],
+    );
     return {
       today,
       namesGo,
+      giveFrom: keptStart,
+      giveFromById: Object.fromEntries(backs.map((b) => [b.id, b.on])),
       people: people.map((p) => ({
         publisherId: p.id,
         name: p.displayName,
@@ -745,11 +770,19 @@ export class TerritoryAssignmentsService {
       if (!group) throw new NotFoundException('Group not found');
     }
     const today = await this.today(tenantId);
+    // Given out on an earlier day (4 December 2026, R-50): bringing the
+    // record over from paper, the territory servant says since when the
+    // territory has been in his hands. As far back as the S-13 keeps names
+    // — the current and the previous service year, like «Прошлая запись» —
+    // and not before the day it last came back.
     const assignedOn = dto.assignedOn ?? today;
     if (assignedOn > today) throw this.dates('given out in the future');
-    if (serviceYearOf(assignedOn) < serviceYearOf(today)) {
+    if (assignedOn < namesKeptFrom(today)) {
       throw new BadRequestException(
-        refusal('TERRITORY_PAST_YEAR', 'Only the current service year.'),
+        refusal(
+          'TERRITORY_PAST_YEAR',
+          'Only the current and the previous service year.',
+        ),
       );
     }
     // Not over any line already there — not only the newest one: a
@@ -769,11 +802,29 @@ export class TerritoryAssignmentsService {
         refusal('TERRITORY_HELD', 'The territory is already given out.'),
       );
     }
+    const back = await this.lastBack(tenantId, t.id);
+    if (back && assignedOn < back) {
+      throw new BadRequestException(
+        refusal(
+          'TERRITORY_GIVE_BEFORE_BACK',
+          'Given out before the day it came back.',
+          { on: back },
+        ),
+      );
+    }
     if (await this.liesOver(tenantId, t.id, assignedOn, null)) {
       throw this.dates('given out before it came back');
     }
-    const dueOn = dto.dueOn ?? addDays(assignedOn, TERM_DAYS);
+    // Four months from the day given out; a month from today when those
+    // have already run out — a territory given out is never overdue at once.
+    const term = addDays(assignedOn, TERM_DAYS);
+    const dueOn = dto.dueOn ?? (term > today ? term : addMonths(today, 1));
     if (dueOn <= assignedOn) throw this.dates('due before given out');
+    if (dueOn <= today) {
+      throw new BadRequestException(
+        refusal('TERRITORY_DUE_PASSED', 'The day to return it has passed.'),
+      );
+    }
     let saved: TerritoryAssignment;
     try {
       saved = await this.assignments.manager.transaction(async (m) => {
@@ -832,11 +883,36 @@ export class TerritoryAssignmentsService {
         userIds: [p.userId],
         kind: 'territory_assigned',
         key: `territory-assigned:${saved.id}`,
-        text: (lang) => assignedWords(t.number, dueOn, lang),
+        text: (lang) =>
+          assignedWords(
+            t.number,
+            dueOn,
+            lang,
+            assignedOn < today ? assignedOn : null,
+          ),
         data: { type: 'territory', territoryId: t.id },
       });
     }
     return saved;
+  }
+
+  /**
+   * The day the territory last came back — the earliest it may be given
+   * out again (a line handed in that day ends where the next begins).
+   * Null: never given out.
+   */
+  private async lastBack(
+    tenantId: string,
+    territoryId: string,
+  ): Promise<string | null> {
+    const [row] = await this.assignments.manager.query<{ on: string | null }[]>(
+      `SELECT max(COALESCE(completed_on, returned_on))::text AS "on"
+         FROM territory_assignments
+        WHERE congregation_id = $1 AND territory_id = $2
+          AND deleted_at IS NULL`,
+      [tenantId, territoryId],
+    );
+    return row?.on ?? null;
   }
 
   // ------------------------------------------------- ending and extending --
