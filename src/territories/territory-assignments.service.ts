@@ -27,6 +27,7 @@ import { AuditLog } from '../entities/audit-log.entity';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
   assignedWords,
+  dueSoonerWords,
   handedOnWords,
   meetingBackWords,
   meetingDroppedWords,
@@ -1264,6 +1265,8 @@ export class TerritoryAssignmentsService {
     const tenantId = user.congregationId;
     const before = TerritoryAssignmentsService.facts(a);
     const oldPublisherId = a.publisherId;
+    const oldAssignedOn = a.assignedOn;
+    const oldDueOn = a.dueOn;
     if (dto.reopen) {
       a.completedOn = null;
       a.returnedOn = null;
@@ -1348,6 +1351,18 @@ export class TerritoryAssignmentsService {
     if (a.dueOn && a.dueOn <= a.assignedOn) {
       throw this.dates('due before given out');
     }
+    // A day given out moved back across the day the territory got its
+    // present borders: its houses were in other territories then (4 December
+    // 2026, as when giving out). A line already older than the borders — the
+    // kept part's own history — may still be corrected.
+    if (a.assignedOn < oldAssignedOn) {
+      const born = (await this.bornOn(tenantId, [a.territoryId])).get(
+        a.territoryId,
+      );
+      if (born && a.assignedOn < born && oldAssignedOn >= born) {
+        throw this.beforeFrom({ on: born, why: 'shape' });
+      }
+    }
     // Moved dates must not lie over another line of the same territory: the
     // S-13 would show two people holding it at once (12 November 2026).
     if (
@@ -1397,6 +1412,33 @@ export class TerritoryAssignmentsService {
         text: (lang) => assignedWords(t.number, saved.dueOn, lang),
         data: { type: 'territory', territoryId: t.id },
       });
+    } else if (
+      // The day to return it by came sooner for the one who holds it — the
+      // day given out moved back, and the term with it (4 December 2026): he
+      // is told, or he goes by the day he saw. A later day tells nobody, as
+      // an extension by the territory servant does not.
+      open &&
+      saved.publisherId === oldPublisherId &&
+      saved.publisherId &&
+      saved.dueOn &&
+      oldDueOn &&
+      saved.dueOn < oldDueOn &&
+      t
+    ) {
+      const p = await this.publishers.findOne({
+        where: { id: saved.publisherId, congregationId: tenantId },
+        select: { id: true, userId: true },
+      });
+      if (p?.userId) {
+        await this.notifications.notify({
+          tenantId,
+          userIds: [p.userId],
+          kind: 'territory_due',
+          key: `territory-due-sooner:${saved.id}:${saved.dueOn}`,
+          text: (lang) => dueSoonerWords(t.number, saved.dueOn!, lang),
+          data: { type: 'territory', territoryId: t.id },
+        });
+      }
     }
     return saved;
   }
