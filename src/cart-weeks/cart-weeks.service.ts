@@ -656,7 +656,7 @@ export class CartWeeksService {
    * into the archive, not over a day made since at that place.
    */
   async undeleteDay(congregationId: string, dayId: string): Promise<void> {
-    if (await this.daysRepo.exist({ where: { id: dayId, congregationId } }))
+    if (await this.daysRepo.exists({ where: { id: dayId, congregationId } }))
       return;
     const kept = await this.snapshotOf(congregationId, 'cart_day', dayId);
     const [row] = kept.days;
@@ -680,12 +680,12 @@ export class CartWeeksService {
    * Monday, nor at a place deleted since.
    */
   async undeleteWeek(congregationId: string, weekId: string): Promise<void> {
-    if (await this.weeksRepo.exist({ where: { id: weekId, congregationId } }))
+    if (await this.weeksRepo.exists({ where: { id: weekId, congregationId } }))
       return;
     const kept = await this.snapshotOf(congregationId, 'cart_week', weekId);
     const w = kept.week!;
     if (
-      await this.weeksRepo.exist({
+      await this.weeksRepo.exists({
         where: { congregationId, weekStartDate: w.weekStartDate },
       })
     ) {
@@ -821,7 +821,7 @@ export class CartWeeksService {
         ? await this.daysRepo.count({ where: { id: In(ids), congregationId } })
         : 0;
       const weekBack = kept.week
-        ? await this.weeksRepo.exist({ where: { id: kept.week.id } })
+        ? await this.weeksRepo.exists({ where: { id: kept.week.id } })
         : true;
       if (back === ids.length && weekBack) return;
       // Or a week for that Monday, or a day at that place and date, made
