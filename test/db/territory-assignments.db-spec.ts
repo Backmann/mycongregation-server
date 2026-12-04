@@ -289,14 +289,21 @@ describe('territory assignments (real database)', () => {
     );
     const cand = (
       await h.as('keeper').get(`/territories/${territoryId}/candidates`)
-    ).body as { territory: { giveFrom: string } };
-    expect(cand.territory.giveFrom).toBe(back);
+    ).body as {
+      today: string;
+      territory: { giveFrom: string; giveFromWhy: string };
+    };
+    expect(cand.today).toBe(today);
+    expect(cand.territory).toMatchObject({
+      giveFrom: back,
+      giveFromWhy: 'back',
+    });
     const desk = (await h.as('keeper').get('/territories/desk')).body as {
       giveFrom: string;
-      giveFromById: Record<string, string>;
+      giveFromById: Record<string, { on: string; why: string }>;
     };
     expect(desk.giveFrom).toBe(kept);
-    expect(desk.giveFromById[territoryId]).toBe(back);
+    expect(desk.giveFromById[territoryId]).toEqual({ on: back, why: 'back' });
     const before = await give({ assignedOn: addDays(back, -1) });
     expect(before.status).toBe(400);
     expect(before.body).toMatchObject({
@@ -310,6 +317,94 @@ describe('territory assignments (real database)', () => {
       assigned: back,
       due: addDays(back, TERM_DAYS),
     });
+  });
+
+  it('given out on an earlier day: due never sooner than a month from today, said with no year this year', async () => {
+    await verify();
+    // Four months from this day end in ten days: not due then without a
+    // word — a month from today (review, 4 December 2026).
+    const on = addDays(today, -110);
+    const r = await h.as('keeper').post(`/territories/${territoryId}/assign`, {
+      publisherId: card.holder,
+      assignedOn: on,
+    });
+    expect(r.status).toBe(201);
+    expect(r.body.dueOn).toBe(addMonths(today, 1));
+    const [told] = await h.sql<{ body: string }>(
+      `SELECT body FROM notification_outbox WHERE kind = 'territory_assigned'`,
+    );
+    const year = on.slice(0, 4);
+    if (year === today.slice(0, 4)) expect(told.body).not.toContain(year);
+    else expect(told.body).toContain(year);
+  });
+
+  it('not before the territory got its present borders (a cut, a join, a new one); an undone cut gives the earlier day back', async () => {
+    await verify();
+    const kept = serviceYearStart(serviceYearOf(today) - 1);
+    const cutDay = addDays(today, -20);
+    // Cut out of another territory twenty days ago (at noon UTC: the same
+    // day in the congregation's zone).
+    await h.sql(
+      `INSERT INTO territory_shapes (congregation_id, territory_id, geometry, reason, from_territory_ids, created_at)
+       SELECT congregation_id, id, geometry, 'split', ARRAY[gen_random_uuid()], ($2 || 'T12:00:00Z')::timestamptz
+         FROM territories WHERE id = $1`,
+      [territoryId, cutDay],
+    );
+    // Brought over from paper long before: no bound.
+    await h.sql(
+      `INSERT INTO territory_shapes (congregation_id, territory_id, geometry, reason, created_at)
+       SELECT congregation_id, id, geometry, 'import', ($2 || 'T12:00:00Z')::timestamptz
+         FROM territories WHERE id = $1`,
+      [territoryId, addDays(today, -10)],
+    );
+    const cand = async () =>
+      (
+        (await h.as('keeper').get(`/territories/${territoryId}/candidates`))
+          .body as { territory: { giveFrom: string; giveFromWhy: string } }
+      ).territory;
+    expect(await cand()).toMatchObject({
+      giveFrom: cutDay,
+      giveFromWhy: 'shape',
+    });
+    const before = await h
+      .as('keeper')
+      .post(`/territories/${territoryId}/assign`, {
+        publisherId: card.holder,
+        assignedOn: addDays(cutDay, -1),
+      });
+    expect(before.status).toBe(400);
+    expect(before.body).toMatchObject({
+      code: 'TERRITORY_BEFORE_SHAPE',
+      on: cutDay,
+    });
+    // «Прошлая запись» too: its houses were in another territory then.
+    const past = await h.as('keeper').post(`/territories/${territoryId}/past`, {
+      holderName: 'Прежний',
+      assignedOn: addDays(cutDay, -30),
+      end: 'completed',
+      endedOn: addDays(cutDay, -5),
+    });
+    expect(past.status).toBe(400);
+    expect(past.body.code).toBe('TERRITORY_BEFORE_SHAPE');
+    // The cut undone: the day of the kept years again.
+    await h.sql(
+      `INSERT INTO territory_shapes (congregation_id, territory_id, geometry, reason, created_at)
+       SELECT congregation_id, id, geometry, 'unsplit', ($2 || 'T13:00:00Z')::timestamptz
+         FROM territories WHERE id = $1`,
+      [territoryId, cutDay],
+    );
+    expect(await cand()).toMatchObject({ giveFrom: kept, giveFromWhy: 'kept' });
+    const desk = (await h.as('keeper').get('/territories/desk')).body as {
+      giveFromById: Record<string, unknown>;
+    };
+    expect(desk.giveFromById[territoryId]).toBeUndefined();
+    const given = await h
+      .as('keeper')
+      .post(`/territories/${territoryId}/assign`, {
+        publisherId: card.holder,
+        assignedOn: addDays(cutDay, -1),
+      });
+    expect(given.status).toBe(201);
   });
 
   it('given out today: told without «since», four months on as before', async () => {

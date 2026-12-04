@@ -21,7 +21,7 @@ export function dayMonth(dateISO: string, lang: SupportedLanguage): string {
 
 type Words = { title: string; body: string };
 
-/** «11 марта 2026 г.» — a day in another year than the one it is set against. */
+/** «11 марта 2025 г.» — a day of another year than this one. */
 function dayMonthYear(dateISO: string, lang: SupportedLanguage): string {
   try {
     return new Intl.DateTimeFormat(lang, {
@@ -44,13 +44,13 @@ export function assignedWords(
   number: string,
   dueOn: string | null,
   lang: SupportedLanguage,
-  since: string | null = null,
+  since: { on: string; withYear: boolean } | null = null,
 ): Words {
   const due = dueOn ? dayMonth(dueOn, lang) : null;
   const from = since
-    ? since.slice(0, 4) === (dueOn ?? since).slice(0, 4)
-      ? dayMonth(since, lang)
-      : dayMonthYear(since, lang)
+    ? since.withYear
+      ? dayMonthYear(since.on, lang)
+      : dayMonth(since.on, lang)
     : null;
   switch (lang) {
     case 'en': {
