@@ -432,6 +432,10 @@ describe('territory assignments (real database)', () => {
     // A later day again: nobody is told, as with an extension.
     expect((await fix({ dueOn: addDays(due, 10) })).status).toBe(200);
     expect(await sooner()).toHaveLength(1);
+    // A day merely shortened, the day given out as it was: not «исправил
+    // дату выдачи» — nobody is told by this notice.
+    expect((await fix({ dueOn: addDays(due, 5) })).status).toBe(200);
+    expect(await sooner()).toHaveLength(1);
     // The same day saved again: nothing new.
     expect((await fix({ dueOn: addDays(due, 10) })).status).toBe(200);
     expect(await sooner()).toHaveLength(1);

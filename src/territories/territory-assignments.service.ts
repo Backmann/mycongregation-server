@@ -1267,6 +1267,7 @@ export class TerritoryAssignmentsService {
     const oldPublisherId = a.publisherId;
     const oldAssignedOn = a.assignedOn;
     const oldDueOn = a.dueOn;
+    const wasHeld = !a.completedOn && !a.returnedOn;
     if (dto.reopen) {
       a.completedOn = null;
       a.returnedOn = null;
@@ -1415,14 +1416,19 @@ export class TerritoryAssignmentsService {
     } else if (
       // The day to return it by came sooner for the one who holds it — the
       // day given out moved back, and the term with it (4 December 2026): he
-      // is told, or he goes by the day he saw. A later day tells nobody, as
-      // an extension by the territory servant does not.
+      // is told, or he goes by the day he saw. Only that, as the words say
+      // (review of the same day): not a line handed back in again, not a
+      // day merely shortened, not a day already gone. A later day tells
+      // nobody, as an extension by the territory servant does not.
       open &&
+      wasHeld &&
+      saved.assignedOn < oldAssignedOn &&
       saved.publisherId === oldPublisherId &&
       saved.publisherId &&
       saved.dueOn &&
       oldDueOn &&
       saved.dueOn < oldDueOn &&
+      saved.dueOn > today &&
       t
     ) {
       const p = await this.publishers.findOne({
@@ -1434,7 +1440,7 @@ export class TerritoryAssignmentsService {
           tenantId,
           userIds: [p.userId],
           kind: 'territory_due',
-          key: `territory-due-sooner:${saved.id}:${saved.dueOn}`,
+          key: `territory-due-sooner:${saved.id}:${saved.assignedOn}:${saved.dueOn}`,
           text: (lang) => dueSoonerWords(t.number, saved.dueOn!, lang),
           data: { type: 'territory', territoryId: t.id },
         });
