@@ -84,6 +84,36 @@ export function assignedWords(
 }
 
 /**
+ * The day to return a territory he holds came sooner (4 December 2026): the
+ * territory servant moved the day it was given out back, and the term with
+ * it.
+ */
+export function dueSoonerWords(
+  number: string,
+  dueOn: string,
+  lang: SupportedLanguage,
+): Words {
+  const due = dayMonth(dueOn, lang);
+  switch (lang) {
+    case 'en':
+      return {
+        title: `Territory ${number}: an earlier day`,
+        body: `Return by ${due}. The territory servant corrected the day it was given out.`,
+      };
+    case 'de':
+      return {
+        title: `Gebiet ${number}: früherer Termin`,
+        body: `Zurück bis ${due}. Der Gebietsdiener hat das Ausgabedatum berichtigt.`,
+      };
+    default:
+      return {
+        title: `Участок ${number}: срок раньше`,
+        body: `Вернуть до ${due}. Ответственный за участки исправил дату выдачи.`,
+      };
+  }
+}
+
+/**
  * The border of a territory he holds moved (13 November 2026): the map in
  * the app follows by itself, a paper map does not.
  */

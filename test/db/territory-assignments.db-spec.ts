@@ -407,6 +407,92 @@ describe('territory assignments (real database)', () => {
     expect(given.status).toBe(201);
   });
 
+  it('the day given out corrected (R-50): a sooner day to return it by is told to the holder, a later one is not', async () => {
+    await verify();
+    const a = await giveToHolder();
+    const fix = (body: Record<string, unknown>) =>
+      h.as('keeper').patch(`/territories/assignments/${a.id}`, body);
+    const sooner = () =>
+      h.sql<{ title: string; body: string }>(
+        `SELECT title, body FROM notification_outbox
+          WHERE kind = 'territory_due' AND dedupe_key LIKE '%territory-due-sooner:%'`,
+      );
+    // Started three weeks ago: the day given out and, with it, the term.
+    const started = addDays(today, -19);
+    const due = addDays(started, TERM_DAYS);
+    const r = await fix({ assignedOn: started, dueOn: due });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ assignedOn: started, dueOn: due });
+    const told = await sooner();
+    expect(told).toHaveLength(1);
+    expect(told[0].title).toMatch(
+      /(срок раньше|an earlier day|früherer Termin)/,
+    );
+    expect(told[0].body).toContain(String(Number(due.slice(8, 10))));
+    // A later day again: nobody is told, as with an extension.
+    expect((await fix({ dueOn: addDays(due, 10) })).status).toBe(200);
+    expect(await sooner()).toHaveLength(1);
+    // A day merely shortened, the day given out as it was: not «исправил
+    // дату выдачи» — nobody is told by this notice.
+    expect((await fix({ dueOn: addDays(due, 5) })).status).toBe(200);
+    expect(await sooner()).toHaveLength(1);
+    // The same day saved again: nothing new.
+    expect((await fix({ dueOn: addDays(due, 10) })).status).toBe(200);
+    expect(await sooner()).toHaveLength(1);
+  });
+
+  it('the day given out is not moved back across the day of the present borders; a line older than them may still be corrected', async () => {
+    await verify();
+    const cutDay = addDays(today, -20);
+    // An old line of the kept part, from before the cut.
+    const [old] = await h.sql<{ id: string }>(
+      `INSERT INTO territory_assignments
+         (congregation_id, territory_id, holder_name, assigned_on, completed_on, method)
+       VALUES ($1, $2, 'Прежний', $3, $4, 'door_to_door') RETURNING id`,
+      [congregationId, territoryId, addDays(cutDay, -60), addDays(cutDay, -30)],
+    );
+    await h.sql(
+      `INSERT INTO territory_shapes (congregation_id, territory_id, geometry, reason, from_territory_ids, created_at)
+       SELECT congregation_id, id, geometry, 'merge', ARRAY[gen_random_uuid()], ($2 || 'T12:00:00Z')::timestamptz
+         FROM territories WHERE id = $1`,
+      [territoryId, cutDay],
+    );
+    const a = await giveToHolder();
+    const across = await h
+      .as('keeper')
+      .patch(`/territories/assignments/${a.id}`, {
+        assignedOn: addDays(cutDay, -1),
+      });
+    expect(across.status).toBe(400);
+    expect(across.body).toMatchObject({
+      code: 'TERRITORY_BEFORE_SHAPE',
+      on: cutDay,
+    });
+    expect(
+      (
+        await h
+          .as('keeper')
+          .patch(`/territories/assignments/${a.id}`, { assignedOn: cutDay })
+      ).status,
+    ).toBe(200);
+    // The old line is corrected as before — its day given out too, moved
+    // further back on the side of the borders it was always on.
+    expect(
+      (
+        await h.as('keeper').patch(`/territories/assignments/${old.id}`, {
+          assignedOn: addDays(cutDay, -65),
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await h.as('keeper').patch(`/territories/assignments/${old.id}`, {
+          completedOn: addDays(cutDay, -29),
+        })
+      ).status,
+    ).toBe(200);
+  });
+
   it('given out today: told without «since», four months on as before', async () => {
     await verify();
     const a = await giveToHolder();
