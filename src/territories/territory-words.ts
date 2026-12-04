@@ -21,35 +21,65 @@ export function dayMonth(dateISO: string, lang: SupportedLanguage): string {
 
 type Words = { title: string; body: string };
 
-/** «Вам выдан участок T07 · вернуть до 11 марта». */
+/** «11 марта 2025 г.» — a day of another year than this one. */
+function dayMonthYear(dateISO: string, lang: SupportedLanguage): string {
+  try {
+    return new Intl.DateTimeFormat(lang, {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }).format(new Date(`${dateISO}T12:00:00Z`));
+  } catch {
+    return dateISO;
+  }
+}
+
+/**
+ * «Вам выдан участок T07 · вернуть до 11 марта». Given out on an earlier day
+ * (4 December 2026): «У вас с 12 августа» first — the day the record keeps,
+ * not the day it was written down.
+ */
 export function assignedWords(
   number: string,
   dueOn: string | null,
   lang: SupportedLanguage,
+  since: { on: string; withYear: boolean } | null = null,
 ): Words {
   const due = dueOn ? dayMonth(dueOn, lang) : null;
+  const from = since
+    ? since.withYear
+      ? dayMonthYear(since.on, lang)
+      : dayMonth(since.on, lang)
+    : null;
   switch (lang) {
-    case 'en':
+    case 'en': {
+      const rest = due
+        ? `Return by ${due}. The map is under «Ministry → Territories».`
+        : 'The map is under «Ministry → Territories».';
       return {
         title: `Territory ${number} is yours`,
-        body: due
-          ? `Return by ${due}. The map is under «Ministry → Territories».`
-          : 'The map is under «Ministry → Territories».',
+        body: from ? `Yours since ${from}. ${rest}` : rest,
       };
-    case 'de':
+    }
+    case 'de': {
+      const rest = due
+        ? `Zurück bis ${due}. Die Karte steht unter «Dienst → Gebiete».`
+        : 'Die Karte steht unter «Dienst → Gebiete».';
       return {
         title: `Gebiet ${number} ist Ihnen zugeteilt`,
-        body: due
-          ? `Zurück bis ${due}. Die Karte steht unter «Dienst → Gebiete».`
-          : 'Die Karte steht unter «Dienst → Gebiete».',
+        body: from ? `Bei Ihnen seit ${from}. ${rest}` : rest,
       };
-    default:
+    }
+    default: {
+      const rest = due
+        ? `Вернуть до ${due}. Карта — в «Служение → Участки».`
+        : 'Карта — в «Служение → Участки».';
       return {
         title: `Вам выдан участок ${number}`,
-        body: due
-          ? `Вернуть до ${due}. Карта — в «Служение → Участки».`
-          : 'Карта — в «Служение → Участки».',
+        body: from ? `У вас с ${from}. ${rest}` : rest,
       };
+    }
   }
 }
 

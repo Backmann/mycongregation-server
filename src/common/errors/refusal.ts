@@ -383,6 +383,13 @@ export const REFUSAL_CODES = [
   'TERRITORY_ENDED',
   'TERRITORY_EXTENDED',
   'TERRITORY_PAST_YEAR',
+  // Given out on a day before it last came back (4 December 2026): `on`.
+  'TERRITORY_GIVE_BEFORE_BACK',
+  // Given out with a day to return it by that has already passed.
+  'TERRITORY_DUE_PASSED',
+  // A line before the day the territory got its present borders from a cut,
+  // a join or as a new one (4 December 2026): `on`.
+  'TERRITORY_BEFORE_SHAPE',
   'TERRITORY_CHANGED',
   'TERRITORY_HELD_SHAPE',
   'TERRITORY_OVERLAP',

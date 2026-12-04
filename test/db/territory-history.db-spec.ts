@@ -556,7 +556,11 @@ describe('territory history (real database)', () => {
         assignedOn: addDays(today, -7),
       });
     expect(into.status).toBe(400);
-    expect(into.body.code).toBe('TERRITORY_DATES');
+    // Said with the day it may be given out from (4 December 2026).
+    expect(into.body).toMatchObject({
+      code: 'TERRITORY_GIVE_BEFORE_BACK',
+      on: addDays(today, -5),
+    });
     await h.sql(`UPDATE service_groups SET deleted_at = NULL WHERE id = $1`, [
       groupOne,
     ]);

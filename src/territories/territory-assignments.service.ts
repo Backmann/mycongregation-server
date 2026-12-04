@@ -105,6 +105,18 @@ export function holderNameOf(p: {
  *
  * Nothing here works before the brought-over records are confirmed.
  */
+/** The earliest day a territory may be given out, and why (R-50). */
+type GiveFrom = { on: string; why: 'kept' | 'back' | 'shape' };
+
+/** Shape changes that give a territory new houses: a cut, a join, a new one. */
+const BORN_BY = ['split', 'merge', 'recut', 'new'];
+/** Their undoing, and the change each undoes. */
+const UNDONE_BY: Record<string, string> = {
+  unsplit: 'split',
+  unmerge: 'merge',
+  unrecut: 'recut',
+};
+
 @Injectable()
 export class TerritoryAssignmentsService {
   constructor(
@@ -529,8 +541,19 @@ export class TerritoryAssignmentsService {
       select: { id: true, name: true, overseerPublisherId: true },
       order: { name: 'ASC' },
     });
+    // The earliest day it may be given out, and why (4 December 2026): the
+    // form says it before «Выдать», not after. `today` — the congregation's
+    // own, which the form counts from, not the device's.
+    const from = (await this.giveFromOf(tenantId, [t.id], today)).get(t.id)!;
     return {
-      territory: { id: t.id, number: t.number, locality: t.locality },
+      today,
+      territory: {
+        id: t.id,
+        number: t.number,
+        locality: t.locality,
+        giveFrom: from.on,
+        giveFromWhy: from.why,
+      },
       groups: groups.map((g) => ({
         id: g.id,
         name: g.name,
@@ -644,9 +667,23 @@ export class TerritoryAssignmentsService {
       );
       if (row.n > 0) namesGo = { on: nextYear, count: row.n };
     }
+    // The earliest day each territory may be given out, and why (4 December
+    // 2026): only those later than the start of the kept years.
+    const keptStart = namesKeptFrom(today);
+    const everyId = (
+      await this.territories.find({
+        where: { congregationId: tenantId, archivedAt: IsNull() },
+        select: { id: true },
+      })
+    ).map((x) => x.id);
+    const froms = await this.giveFromOf(tenantId, everyId, today);
     return {
       today,
       namesGo,
+      giveFrom: keptStart,
+      giveFromById: Object.fromEntries(
+        [...froms].filter(([, f]) => f.why !== 'kept'),
+      ),
       people: people.map((p) => ({
         publisherId: p.id,
         name: p.displayName,
@@ -745,11 +782,19 @@ export class TerritoryAssignmentsService {
       if (!group) throw new NotFoundException('Group not found');
     }
     const today = await this.today(tenantId);
+    // Given out on an earlier day (4 December 2026, R-50): bringing the
+    // record over from paper, the territory servant says since when the
+    // territory has been in his hands. As far back as the S-13 keeps names
+    // — the current and the previous service year, like «Прошлая запись» —
+    // and not before the day it last came back.
     const assignedOn = dto.assignedOn ?? today;
     if (assignedOn > today) throw this.dates('given out in the future');
-    if (serviceYearOf(assignedOn) < serviceYearOf(today)) {
+    if (assignedOn < namesKeptFrom(today)) {
       throw new BadRequestException(
-        refusal('TERRITORY_PAST_YEAR', 'Only the current service year.'),
+        refusal(
+          'TERRITORY_PAST_YEAR',
+          'Only the current and the previous service year.',
+        ),
       );
     }
     // Not over any line already there — not only the newest one: a
@@ -769,11 +814,23 @@ export class TerritoryAssignmentsService {
         refusal('TERRITORY_HELD', 'The territory is already given out.'),
       );
     }
+    const from = (await this.giveFromOf(tenantId, [t.id], today)).get(t.id)!;
+    if (assignedOn < from.on) throw this.beforeFrom(from);
     if (await this.liesOver(tenantId, t.id, assignedOn, null)) {
       throw this.dates('given out before it came back');
     }
-    const dueOn = dto.dueOn ?? addDays(assignedOn, TERM_DAYS);
+    // Four months from the day given out — but never sooner than a month
+    // from today: given out on an earlier day, it is never overdue at once,
+    // nor due tomorrow without a word (review, 4 December 2026).
+    const term = addDays(assignedOn, TERM_DAYS);
+    const month = addMonths(today, 1);
+    const dueOn = dto.dueOn ?? (term > month ? term : month);
     if (dueOn <= assignedOn) throw this.dates('due before given out');
+    if (dueOn <= today) {
+      throw new BadRequestException(
+        refusal('TERRITORY_DUE_PASSED', 'The day to return it has passed.'),
+      );
+    }
     let saved: TerritoryAssignment;
     try {
       saved = await this.assignments.manager.transaction(async (m) => {
@@ -832,11 +889,126 @@ export class TerritoryAssignmentsService {
         userIds: [p.userId],
         kind: 'territory_assigned',
         key: `territory-assigned:${saved.id}`,
-        text: (lang) => assignedWords(t.number, dueOn, lang),
+        text: (lang) =>
+          assignedWords(
+            t.number,
+            dueOn,
+            lang,
+            assignedOn < today
+              ? {
+                  on: assignedOn,
+                  withYear: assignedOn.slice(0, 4) !== today.slice(0, 4),
+                }
+              : null,
+          ),
         data: { type: 'territory', territoryId: t.id },
       });
     }
     return saved;
+  }
+
+  /**
+   * The earliest day a territory may be given out, and why (4 December
+   * 2026, R-50): the start of the kept years; the day it last came back (a
+   * line handed in that day ends where the next begins); and the day it got
+   * its present borders from a cut, a join or as a new one — before that
+   * day its houses were in other territories, held by others (review of the
+   * same day). A territory brought over from paper has no such day: it is
+   * as old as the paper.
+   */
+  private async giveFromOf(
+    tenantId: string,
+    ids: string[],
+    today: string,
+  ): Promise<Map<string, GiveFrom>> {
+    const kept = namesKeptFrom(today);
+    const out = new Map<string, GiveFrom>(
+      ids.map((id) => [id, { on: kept, why: 'kept' as const }]),
+    );
+    if (ids.length === 0) return out;
+    const later = (id: string, on: string, why: GiveFrom['why']) => {
+      if (on > out.get(id)!.on) out.set(id, { on, why });
+    };
+    const backs = await this.assignments.manager.query<
+      { id: string; on: string }[]
+    >(
+      `SELECT territory_id AS id,
+              max(COALESCE(completed_on, returned_on))::text AS "on"
+         FROM territory_assignments
+        WHERE congregation_id = $1 AND territory_id = ANY($2::uuid[])
+          AND deleted_at IS NULL
+        GROUP BY territory_id`,
+      [tenantId, ids],
+    );
+    const born = await this.bornOn(tenantId, ids);
+    for (const [id, on] of born) later(id, on, 'shape');
+    for (const b of backs) if (b.on) later(b.id, b.on, 'back');
+    return out;
+  }
+
+  /**
+   * The day each territory got its present borders: made by a cut, joined
+   * with another, or drawn new. An undone change gives the day before it
+   * back. In the congregation's own day.
+   */
+  private async bornOn(
+    tenantId: string,
+    ids: string[],
+  ): Promise<Map<string, string>> {
+    const c = await this.congregations.findOne({
+      where: { id: tenantId },
+      select: { id: true, timezone: true },
+    });
+    const rows = await this.assignments.manager.query<
+      { id: string; reason: string; from: string[]; at: Date }[]
+    >(
+      `SELECT territory_id AS id, reason, from_territory_ids AS "from",
+              created_at AS at
+         FROM territory_shapes
+        WHERE congregation_id = $1 AND territory_id = ANY($2::uuid[])
+          AND reason = ANY($3::text[])
+        ORDER BY created_at, id`,
+      [tenantId, ids, [...BORN_BY, ...Object.keys(UNDONE_BY)]],
+    );
+    const stacks = new Map<string, { reason: string; on: string }[]>();
+    for (const r of rows) {
+      const stack = stacks.get(r.id) ?? [];
+      stacks.set(r.id, stack);
+      const undoes = UNDONE_BY[r.reason];
+      if (undoes) {
+        // Only the change it undoes: the kept part of a cut gained nothing.
+        if (stack.at(-1)?.reason === undoes) stack.pop();
+      } else if (r.reason === 'new' || (r.from ?? []).length > 0) {
+        stack.push({ reason: r.reason, on: todayIn(r.at, c?.timezone) });
+      }
+    }
+    const out = new Map<string, string>();
+    for (const [id, stack] of stacks) {
+      const top = stack.at(-1);
+      if (top) out.set(id, top.on);
+    }
+    return out;
+  }
+
+  /** The refusal for a line that starts before `from` allows. */
+  private beforeFrom(from: GiveFrom): BadRequestException {
+    return from.why === 'shape'
+      ? new BadRequestException(
+          refusal(
+            'TERRITORY_BEFORE_SHAPE',
+            'The territory has had these borders only since this day.',
+            { on: from.on },
+          ),
+        )
+      : from.why === 'back'
+        ? new BadRequestException(
+            refusal(
+              'TERRITORY_GIVE_BEFORE_BACK',
+              'Given out before the day it came back.',
+              { on: from.on },
+            ),
+          )
+        : this.pastKept();
   }
 
   // ------------------------------------------------- ending and extending --
@@ -1260,6 +1432,12 @@ export class TerritoryAssignmentsService {
     }
     if (dto.assignedOn < keptStart) throw this.pastKept();
     if (end && end < dto.assignedOn) throw this.dates('ends before it starts');
+    // Not before the territory had these borders (review, 4 December 2026):
+    // its houses were in other territories then.
+    const born = (await this.bornOn(tenantId, [t.id])).get(t.id);
+    if (born && dto.assignedOn < born) {
+      throw this.beforeFrom({ on: born, why: 'shape' });
+    }
     const dueOn = dto.dueOn ?? addDays(dto.assignedOn, TERM_DAYS);
     if (dueOn <= dto.assignedOn) throw this.dates('due before given out');
     const holder = await this.holderOf(
