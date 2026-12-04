@@ -764,16 +764,10 @@ export class TasksService {
     return task;
   }
 
-  /** Named brothers on the task whose cards are removed (see updateTask). */
-  private async linksOfRemoved(
-    m: EntityManager,
-    taskId: string,
-  ): Promise<string[]> {
+  /** Every named brother on the task, removed cards too (see updateTask). */
+  private async linkedIn(m: EntityManager, taskId: string): Promise<string[]> {
     const rows: { id: string }[] = await m.query(
-      `SELECT a."publisher_id" AS id
-         FROM "elder_task_assignees" a
-         JOIN "publishers" p ON p."id" = a."publisher_id"
-        WHERE a."task_id" = $1 AND p."deleted_at" IS NOT NULL`,
+      `SELECT "publisher_id" AS id FROM "elder_task_assignees" WHERE "task_id" = $1`,
       [taskId],
     );
     return rows.map((r) => r.id);
@@ -980,6 +974,9 @@ export class TasksService {
     });
     if (!entity) throw new NotFoundException('Task not found');
     const rowsBefore = await this.rowKeys(entity.id);
+    // The names this edit was made against; a link it never saw is not its
+    // to take away (see the save below).
+    const seen = new Set((entity.assignees ?? []).map((a) => a.id));
     const held = [
       ...(entity.assignees ?? []).map((a) => a.id),
       entity.assigneePublisherId,
@@ -1075,10 +1072,18 @@ export class TasksService {
       // would take him off the task: «Отменить» on his card would then bring
       // him back without it (review of the 1.x upgrade, 4 December 2026).
       // He keeps his place, as under 0.3, while the task is for named
-      // brothers; switching it to a body clears the names, his with them.
-      const away = await this.linksOfRemoved(m, id);
+      // brothers. Moved to others — a body, an office, a group — with no
+      // names left, it is no longer his, and he does not come back to it.
+      // Read under the lock and against what this edit saw, not «removed
+      // now»: a card restored, or a brother added by another edit, in the
+      // moment between the read and the lock is kept the same way.
+      const away = (await this.linkedIn(m, id)).filter((p) => !seen.has(p));
       const row = await m.getRepository(ElderTask).save(entity);
-      if (away.length && row.assigneeKind === 'people') {
+      const movedToOthers =
+        row.assigneeKind !== 'people' ||
+        (dto.assigneePublisherIds?.length === 0 &&
+          (plan ? plan.rows.length : rowsBefore.length) > 0);
+      if (away.length && !movedToOthers) {
         await m
           .createQueryBuilder()
           .insert()

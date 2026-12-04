@@ -104,4 +104,29 @@ describe('a removed brother keeps his place on a task (real database)', () => {
     expect(body.status).toBe(200);
     expect(await links(id)).toEqual([]);
   });
+  it('moved from names to an office, with no names left, the task is no longer his', async () => {
+    const one = await h.addPublisher({
+      firstName: 'once',
+      lastName: 'Тест',
+      baptismDate: '2001-01-01',
+      appointment: 'ministerial_servant',
+    });
+    const made = await h.as('admin').post('/tasks', {
+      title: 'Задача 3',
+      assigneeKind: 'people',
+      assigneePublisherIds: [card.stays, one],
+    });
+    expect(made.status).toBe(201);
+    const id = made.body.id as string;
+    const gone = await h
+      .as('admin')
+      .post(`/publishers/${one}/remove`, { reason: 'moved' });
+    expect([200, 201]).toContain(gone.status);
+
+    const moved = await h.as('admin').patch(`/tasks/${id}`, {
+      recipients: [{ kind: 'responsibility', responsibility: 'secretary' }],
+    });
+    expect(moved.status).toBe(200);
+    expect(await links(id)).toEqual([]);
+  });
 });
