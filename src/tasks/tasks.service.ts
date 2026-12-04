@@ -155,6 +155,8 @@ export type MyTaskView = TaskView & {
   /** His part is done: all of «mine» marked; where one is enough, closed by
    * a mark of his. */
   myDone: boolean;
+  /** After «Сделано»: the recipients that press marked. */
+  marked?: string[];
 };
 
 /**
@@ -607,6 +609,7 @@ export class TasksService {
           before: keysOf(before),
           after: keysOf(after),
           closed: closes,
+          fresh,
         };
       });
       if (!outcome) {
@@ -622,7 +625,12 @@ export class TasksService {
         userId,
         { closed: outcome.closed },
       );
-      return this.mine(congregationId, id, publisherId);
+      // What this «Сделано» marked: its «Отменить» takes back these, and
+      // not a part he had marked earlier (4 December 2026).
+      return {
+        ...(await this.mine(congregationId, id, publisherId)),
+        marked: outcome.fresh,
+      };
     }
   }
 
@@ -637,6 +645,8 @@ export class TasksService {
     id: string,
     publisherId: string,
     userId: string,
+    /** Only these recipients — the ones the last «Сделано» marked. */
+    only?: string[],
   ): Promise<MyTaskView> {
     const whom = await this.recipientsFor(congregationId, id, publisherId);
     const outcome = await this.tasks.manager.transaction(async (m) => {
@@ -645,10 +655,11 @@ export class TasksService {
       // His recipients' marks, matched as every reader matches them.
       const his = before.filter(
         (x) =>
-          whom.mine.includes(x.recipientKey) ||
-          (x.recipientKey.startsWith('p:') &&
-            x.publisherId === publisherId &&
-            whom.mine.includes(`p:${publisherId}`)),
+          (whom.mine.includes(x.recipientKey) ||
+            (x.recipientKey.startsWith('p:') &&
+              x.publisherId === publisherId &&
+              whom.mine.includes(`p:${publisherId}`))) &&
+          (!only || only.includes(x.recipientKey)),
       );
       if (his.length) {
         const repo = m.getRepository(ElderTaskMark);

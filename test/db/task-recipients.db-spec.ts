@@ -522,6 +522,35 @@ describe('task recipients and the doer’s «Сделано» (real database)', 
     expect(servant.status).toBe(403);
   });
 
+  it('the strip’s «Отменить» takes back only what that «Сделано» marked', async () => {
+    const t = await create({
+      completion: 'each',
+      recipients: [
+        { kind: 'service_group', serviceGroupId: group },
+        { kind: 'publisher', publisherId: card.groupover },
+        { kind: 'publisher', publisherId: card.namedbro },
+      ],
+    });
+    // The group marked earlier, by its other brother.
+    await h.as('groupassist').post(`/me/tasks/${t.id}/done`);
+    const mine = await h.as('groupover').post(`/me/tasks/${t.id}/done`);
+    expect(mine.body.marked).toEqual([`p:${card.groupover}`]);
+    const keys = (mine.body.marked as string[]).join(',');
+    const undo = await h
+      .as('groupover')
+      .delete(`/me/tasks/${t.id}/done?keys=${encodeURIComponent(keys)}`);
+    expect(undo.status).toBe(200);
+    // His own name is open again; the group's mark stays.
+    expect(undo.body.progress).toEqual({ done: 1, of: 3 });
+    const bad = await h
+      .as('groupover')
+      .delete(`/me/tasks/${t.id}/done?keys=all`);
+    expect(bad.status).toBe(400);
+    // The card's «Отменить» (no keys) takes back his whole part.
+    const whole = await h.as('groupover').delete(`/me/tasks/${t.id}/done`);
+    expect(whole.body.progress).toEqual({ done: 0, of: 3 });
+  });
+
   it('a sister is refused on the old path too', async () => {
     // She is an active card: the refusal is for being a sister, not inactive.
     const [card0] = await h.sql<{ status: string | null }>(

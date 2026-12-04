@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -9,6 +10,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common';
 import { MeService } from './me.service';
 import { MePendingService } from './me-pending.service';
@@ -27,6 +29,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { TasksService } from '../tasks/tasks.service';
 import { StageAllowed } from '../common/stage';
+import { refusal } from '../common/errors/refusal';
 
 /**
  * Aggregated "my" views for the signed-in member. Open to any authenticated
@@ -141,15 +144,27 @@ export class MeController {
     return this.tasks.markDone(tenantId, id, card, user.id);
   }
 
-  /** «Отменить» — his own mark, and the closing it caused; nothing else. */
+  /**
+   * «Отменить» — his own marks, and the closing they caused; nothing else.
+   * `?keys=g:…,r:…` — only those recipients: the strip after «Сделано» takes
+   * back what that press marked, not a part marked earlier (4 December 2026).
+   * Without it, the card's «Отменить» takes back his whole part.
+   */
   @Delete('tasks/:id/done')
   async unmarkTaskDone(
     @TenantId() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthenticatedUser,
+    @Query('keys') keys?: string,
   ) {
     const card = await this.myCard(tenantId, user);
-    return this.tasks.unmarkDone(tenantId, id, card, user.id);
+    return this.tasks.unmarkDone(
+      tenantId,
+      id,
+      card,
+      user.id,
+      recipientKeys(keys),
+    );
   }
 
   /** The caller's own card; without one there is no task of his. */
@@ -257,4 +272,27 @@ export class MeController {
   ) {
     return this.dataRights.eraseMyAccount(tenantId, user.id, dto.password);
   }
+}
+
+/**
+ * `keys` of «Отменить»: recipient keys, comma-separated; anything else is
+ * refused rather than read as «all».
+ */
+function recipientKeys(raw: string | undefined): string[] | undefined {
+  if (raw === undefined) return undefined;
+  const keys = raw.split(',').filter(Boolean);
+  const KEY =
+    /^(p:[0-9a-f-]{36}|g:[0-9a-f-]{36}|r:[a-z_]{1,64}|service_committee|body_of_elders)$/;
+  if (
+    keys.length === 0 ||
+    keys.length > 60 ||
+    !keys.every((k) => KEY.test(k))
+  ) {
+    throw new BadRequestException(
+      refusal('INVALID_FIELD', 'keys are recipient keys.', {
+        fields: [{ field: 'keys', rules: ['matches'] }],
+      }),
+    );
+  }
+  return keys;
 }
