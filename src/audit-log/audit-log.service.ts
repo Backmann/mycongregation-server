@@ -337,6 +337,13 @@ export class AuditLogService {
     actorUserId?: string | null;
     subjectId?: string | null;
     detail: Record<string, any>;
+    /**
+     * What the step took away, so «Отменить» can put it back (a territory's
+     * walk marks when it comes back, 4 December 2026). Kept as the entry's
+     * «before», as logEvent keeps it: never drawn, cleared with a person's
+     * data.
+     */
+    kept?: Record<string, any>;
   }): Promise<void> {
     await this.auditRepo.save(
       this.auditRepo.create({
@@ -346,7 +353,7 @@ export class AuditLogService {
         action: opts.action,
         ...this.actorOf(opts.actorUserId),
         subjectId: opts.subjectId ?? null,
-        beforeJson: null,
+        beforeJson: opts.kept ? JSON.stringify(opts.kept) : null,
         afterJson: JSON.stringify(opts.detail),
         changedFields: [],
       }),

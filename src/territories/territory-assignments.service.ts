@@ -179,6 +179,24 @@ export class TerritoryAssignmentsService {
     );
   }
 
+  /**
+   * The walk marks of a line, whole, before they go when it comes back:
+   * kept in the journal so «Отменить» right after can put them back
+   * (independent review, 4 December 2026).
+   */
+  private async marksOf(
+    assignmentId: string,
+  ): Promise<Record<string, Record<string, unknown>[]>> {
+    const out: Record<string, Record<string, unknown>[]> = {};
+    for (const [key, table] of MARK_TABLES) {
+      const rows = await this.assignments.manager.find(table, {
+        where: { assignmentId },
+      });
+      if (rows.length) out[key] = rows as unknown as Record<string, unknown>[];
+    }
+    return out;
+  }
+
   private async forgetMarks(assignmentId: string): Promise<void> {
     await this.businessVisits.delete({ assignmentId });
     await this.streetMarks.delete({ assignmentId });
@@ -1249,12 +1267,20 @@ export class TerritoryAssignmentsService {
       // Pressed twice: the second finds the new line already open.
       this.refused(e);
     }
+    const marks = await this.marksOf(saved.id);
     await this.forgetMarks(saved.id);
-    await this.log(user, saved, 'UPDATE', {
-      completedOn: on,
-      method: a.method,
-      ...(dto.again ? { again: true } : {}),
-    });
+    const released = await this.releaseMeetings(user, saved.territoryId);
+    await this.log(
+      user,
+      saved,
+      'UPDATE',
+      {
+        completedOn: on,
+        method: a.method,
+        ...(dto.again ? { again: true } : {}),
+      },
+      dto.again ? undefined : { ended: true, marks, released },
+    );
     if (again) {
       await this.log(user, again, 'CREATE', {
         assignedOn: on,
@@ -1262,7 +1288,6 @@ export class TerritoryAssignmentsService {
         again: true,
       });
     }
-    await this.releaseMeetings(user, saved.territoryId);
     return again ?? saved;
   }
 
@@ -1290,10 +1315,102 @@ export class TerritoryAssignmentsService {
     a.returnedOn = on;
     a.endedMonthOnly = dto.monthOnly === true;
     const saved = await this.assignments.save(a);
+    const marks = await this.marksOf(saved.id);
     await this.forgetMarks(saved.id);
-    await this.log(user, saved, 'UPDATE', { returnedOn: on });
-    await this.releaseMeetings(user, saved.territoryId);
+    const released = await this.releaseMeetings(user, saved.territoryId);
+    await this.log(
+      user,
+      saved,
+      'UPDATE',
+      { returnedOn: on },
+      { ended: true, marks, released },
+    );
     return saved;
+  }
+
+  /**
+   * The end written within the last minutes, with what it took away — or
+   * null: «Отменить» and «Изменить» right after «Обработан» / «Вернуть»
+   * (4 December 2026). Only while the end is the line's last word.
+   */
+  private async freshEnd(a: TerritoryAssignment): Promise<{
+    marks?: Record<string, Record<string, unknown>[]>;
+    released?: string[];
+  } | null> {
+    if (!a.completedOn && !a.returnedOn) return null;
+    const last = await this.assignments.manager.findOne(AuditLog, {
+      where: {
+        congregationId: a.congregationId,
+        entityType: 'territory_assignment',
+        entityId: a.id,
+      },
+      order: { createdAt: 'DESC' },
+    });
+    if (!last || last.action !== 'UPDATE' || !last.beforeJson) return null;
+    if (Date.now() - last.createdAt.getTime() > LINE_UNDO_MS) return null;
+    const kept = JSON.parse(last.beforeJson) as {
+      ended?: boolean;
+      marks?: Record<string, Record<string, unknown>[]>;
+      released?: string[];
+    };
+    return kept.ended ? kept : null;
+  }
+
+  /**
+   * «Отменить» right after «Обработан» or «Вернуть» (independent review,
+   * 4 December 2026): the line held again as it was — its walk marks back,
+   * the meetings that lost the territory given it again and their conductor
+   * told. Within ten minutes, while nobody has given the territory out since.
+   * Not after «оставить для повторной обработки»: that made a new line.
+   */
+  async unend(user: AuthenticatedUser, id: string) {
+    await this.mustKeepOpen(user);
+    const tenantId = user.congregationId;
+    const a = await this.assignments.findOne({
+      where: { id, congregationId: tenantId },
+    });
+    if (!a) throw new NotFoundException('Assignment not found');
+    if (!a.completedOn && !a.returnedOn) return a;
+    const kept = await this.freshEnd(a);
+    if (!kept) {
+      throw new ConflictException(
+        refusal(
+          'TERRITORY_END_UNDO_EXPIRED',
+          'Too long since it came back; correct the line instead.',
+        ),
+      );
+    }
+    const before = TerritoryAssignmentsService.facts(a);
+    try {
+      await this.assignments.manager.transaction(async (m) => {
+        const [still] = await m.query<{ id: string }[]>(
+          `SELECT id FROM territories
+            WHERE id = $1 AND congregation_id = $2 AND archived_at IS NULL
+            FOR SHARE`,
+          [a.territoryId, tenantId],
+        );
+        if (!still) throw new NotFoundException('Territory not found');
+        a.completedOn = null;
+        a.returnedOn = null;
+        a.method = null;
+        a.endedMonthOnly = false;
+        await m.save(a);
+        for (const [key, table] of MARK_TABLES) {
+          const rows = kept.marks?.[key] ?? [];
+          if (rows.length) await m.insert(table, rows as never);
+        }
+      });
+    } catch (e) {
+      this.refused(e);
+    }
+    await this.log(user, a, 'UPDATE', {
+      correction: true,
+      undone: true,
+      before,
+      after: TerritoryAssignmentsService.facts(a),
+    });
+    await this.retieMeetings(user, a.territoryId, kept.released ?? []);
+    return a;
   }
 
   /**
@@ -1374,8 +1491,12 @@ export class TerritoryAssignmentsService {
     const today = await this.today(user.congregationId);
     const keptStart = namesKeptFrom(today);
     const end = a.completedOn ?? a.returnedOn ?? null;
-    if (end !== null && end < keptStart) throw this.pastKept();
-    return { a, today, keptStart };
+    // An end written a minute ago is corrected whatever its day: «Изменить»
+    // right after (a line from paper may end years back).
+    const fresh =
+      end !== null && end < keptStart && (await this.freshEnd(a)) !== null;
+    if (end !== null && end < keptStart && !fresh) throw this.pastKept();
+    return { a, today, keptStart, fresh };
   }
 
   private pastKept(): BadRequestException {
@@ -1403,7 +1524,7 @@ export class TerritoryAssignmentsService {
   }
 
   async edit(user: AuthenticatedUser, id: string, dto: EditAssignmentDto) {
-    const { a, today, keptStart } = await this.correctable(user, id);
+    const { a, today, keptStart, fresh } = await this.correctable(user, id);
     const tenantId = user.congregationId;
     const before = TerritoryAssignmentsService.facts(a);
     const oldPublisherId = a.publisherId;
@@ -1508,7 +1629,7 @@ export class TerritoryAssignmentsService {
       throw this.dates('future');
     }
     if (end && end < a.assignedOn) throw this.dates('ends before it starts');
-    if (end && end < keptStart) throw this.pastKept();
+    if (end && end < keptStart && !fresh) throw this.pastKept();
     if (a.dueOn && a.dueOn <= a.assignedOn) {
       throw this.dates('due before given out');
     }
@@ -2419,6 +2540,7 @@ export class TerritoryAssignmentsService {
       action,
       actorUserId: user.id,
       detail: facts,
+      ...(kept ? { kept } : {}),
     });
   }
 }

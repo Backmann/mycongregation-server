@@ -117,10 +117,6 @@ export class TerritoryRemindersService {
         imported: true,
       },
     });
-    const overdue = open.filter((a) => a.dueOn !== null && a.dueOn < today);
-    const reconcile = open.filter(
-      (a) => a.imported && (a.dueOn === null || a.dueOn < today),
-    ).length;
     const ids = [
       ...new Set(
         open.map((a) => a.publisherId).filter((x): x is string => !!x),
@@ -143,11 +139,19 @@ export class TerritoryRemindersService {
         .filter((p) => p.removedAt || p.deletedAt || !p.isActive)
         .map((p) => p.id),
     );
-    const left = open.filter(
-      (a) =>
-        a.publisherId &&
-        (gone.has(a.publisherId) || !cards.some((p) => p.id === a.publisherId)),
+    // Each line counted once (independent review): on someone who left —
+    // to take back; from paper, past its day or without one — to reconcile;
+    // else past its day.
+    const isLeft = (a: (typeof open)[number]) =>
+      !!a.publisherId &&
+      (gone.has(a.publisherId) || !cards.some((p) => p.id === a.publisherId));
+    const left = open.filter(isLeft).length;
+    const reconcile = open.filter(
+      (a) => !isLeft(a) && a.imported && (a.dueOn === null || a.dueOn < today),
     ).length;
+    const overdue = open.filter(
+      (a) => !isLeft(a) && !a.imported && a.dueOn !== null && a.dueOn < today,
+    );
     const asking = await this.requests.count({
       where: { congregationId, closedAt: IsNull() },
     });
@@ -180,7 +184,14 @@ export class TerritoryRemindersService {
     });
     const today = todayIn(now, c?.timezone);
     await this.announceReviews(congregationId, today);
-    await this.weekly(congregationId, today);
+    // Its own failure keeps the day's reminders below going.
+    try {
+      await this.weekly(congregationId, today);
+    } catch (e) {
+      this.logger.error(
+        `territory week failed for ${congregationId}: ${String(e)}`,
+      );
+    }
     const held = await this.assignments.find({
       where: {
         congregationId,

@@ -1124,6 +1124,13 @@ describe('territory assignments (real database)', () => {
       a.id,
       addDays(monday, -3),
     ]);
+    // A line from paper past its day: to reconcile, not counted twice.
+    await h.sql(
+      `INSERT INTO territory_assignments
+         (congregation_id, territory_id, publisher_id, holder_name, assigned_on, due_on, imported)
+       SELECT $1, id, $2, 'Держатель Тест', $3, $4, true FROM territories WHERE number = 'A02'`,
+      [congregationId, card.member, addDays(today, -200), addDays(today, -80)],
+    );
     // Not on another day of the week.
     await reminders.forCongregation(
       congregationId,
@@ -1143,7 +1150,7 @@ describe('territory assignments (real database)', () => {
       [await userOf('keeper'), assistant].sort(),
     );
     expect(sent[0].body).toMatch(
-      /(срок прошёл — 1|past their day — 1|Frist vorbei — 1)/,
+      /^(срок прошёл — 1 · ждут сверки — 1|past their day — 1 · to reconcile — 1|Frist vorbei — 1 · abzugleichen — 1)$/,
     );
     expect(sent[0].body).not.toMatch(/Держатель|Тест/);
     await h.sql(
@@ -2072,6 +2079,154 @@ describe('territory assignments (real database)', () => {
           [a.id],
         ),
       ).toHaveLength(0);
+    });
+  });
+
+  describe('«Отменить» right after «Обработан» / «Вернуть» (4 December 2026)', () => {
+    const lineRow = async (id: string) =>
+      (
+        await h.sql<{
+          completed: string | null;
+          returned: string | null;
+          month: boolean;
+        }>(
+          `SELECT completed_on::text AS completed, returned_on::text AS returned,
+                  ended_month_only AS month
+             FROM territory_assignments WHERE id = $1`,
+          [id],
+        )
+      )[0];
+
+    it('held again as it was: marks back, the meeting given the territory again; keepers only; once', async () => {
+      await verify();
+      const a = await giveToHolder();
+      await h.sql(
+        `INSERT INTO territory_street_marks
+           (congregation_id, assignment_id, street_key, homes, marked_at)
+         VALUES ($1, $2, 'weg', '["1","3"]', now())`,
+        [congregationId, a.id],
+      );
+      const m = await meetingTomorrow(card.holder);
+      await h.as('holder').put(`/territories/meetings/${m}`, { territoryId });
+      expect(
+        (
+          await h
+            .as('keeper')
+            .post(`/territories/assignments/${a.id}/complete`, {})
+        ).status,
+      ).toBe(200);
+      expect(await meetingTerritory(m)).toBeNull();
+      const marks = () =>
+        h.sql<{ homes: string[] }>(
+          `SELECT homes FROM territory_street_marks WHERE assignment_id = $1`,
+          [a.id],
+        );
+      expect(await marks()).toHaveLength(0);
+      expect(
+        (await h.as('holder').post(`/territories/assignments/${a.id}/unend`))
+          .status,
+      ).toBe(403);
+      const back = await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/unend`);
+      expect(back.status).toBe(200);
+      expect(await lineRow(a.id)).toEqual({
+        completed: null,
+        returned: null,
+        month: false,
+      });
+      expect((await marks()).map((r) => r.homes)).toEqual([['1', '3']]);
+      expect(await meetingTerritory(m)).toBe(territoryId);
+      // Ended again; ten minutes on, too late.
+      const again = await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/return`, {});
+      expect([again.status, again.body.code]).toEqual([200, undefined]);
+      await h.sql(
+        `UPDATE audit_logs SET created_at = created_at - interval '11 minutes'
+          WHERE entity_id = $1`,
+        [a.id],
+      );
+      const late = await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/unend`);
+      expect(late.body.code).toBe('TERRITORY_END_UNDO_EXPIRED');
+    });
+
+    it('a line from paper ended years back: undone and corrected right after, not later', async () => {
+      await verify();
+      const given = addDays(today, -900);
+      const [a] = await h.sql<{ id: string }>(
+        `INSERT INTO territory_assignments
+           (congregation_id, territory_id, publisher_id, holder_name, assigned_on, due_on, imported)
+         VALUES ($1, $2, $3, 'Держатель Тест', $4, $5, true) RETURNING id`,
+        [congregationId, territoryId, card.holder, given, addDays(given, 120)],
+      );
+      const ended = addDays(given, 100);
+      const done = await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/complete`, {
+          completedOn: ended,
+        });
+      expect([done.status, done.body.code]).toEqual([200, undefined]);
+      // «Изменить» right after: the method, though the day is years back.
+      const fix = await h
+        .as('keeper')
+        .patch(`/territories/assignments/${a.id}`, {
+          completedOn: ended,
+          method: 'letters',
+        });
+      expect(fix.status).toBe(200);
+      // The correction is the line's last word: no undo of the end now.
+      const undo = await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/unend`);
+      expect(undo.body.code).toBe('TERRITORY_END_UNDO_EXPIRED');
+      // A fresh end undone at once.
+      await h.sql(
+        `UPDATE territory_assignments SET completed_on = NULL, method = NULL WHERE id = $1`,
+        [a.id],
+      );
+      await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/return`, { returnedOn: ended });
+      expect(
+        (await h.as('keeper').post(`/territories/assignments/${a.id}/unend`))
+          .status,
+      ).toBe(200);
+      expect((await lineRow(a.id)).returned).toBeNull();
+      // Ended again, and the minutes gone: the kept years rule again.
+      await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/return`, { returnedOn: ended });
+      await h.sql(
+        `UPDATE audit_logs SET created_at = created_at - interval '11 minutes'
+          WHERE entity_id = $1`,
+        [a.id],
+      );
+      const old = await h
+        .as('keeper')
+        .patch(`/territories/assignments/${a.id}`, {
+          returnedOn: addDays(ended, 1),
+        });
+      expect(old.body.code).toBe('TERRITORY_PAST_YEAR');
+    });
+
+    it('not after the territory was given out again', async () => {
+      await verify();
+      const a = await giveToHolder();
+      await h.as('keeper').post(`/territories/assignments/${a.id}/return`, {});
+      const again = await h
+        .as('keeper')
+        .post(`/territories/${territoryId}/assign`, {
+          publisherId: card.member,
+        });
+      expect(again.status).toBe(201);
+      const undo = await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/unend`);
+      expect(undo.status).toBe(409);
+      expect((await lineRow(a.id)).returned).not.toBeNull();
     });
   });
 });

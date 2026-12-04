@@ -393,6 +393,9 @@ export const REFUSAL_CODES = [
   // The last-worked day off the paper sheet is outside its window: `from`,
   // `before` (4 December 2026).
   'TERRITORY_LAST_WORKED_RANGE',
+  // «Отменить» after «Обработан» / «Вернуть» too late, or after a later
+  // step on the line (4 December 2026).
+  'TERRITORY_END_UNDO_EXPIRED',
   'TERRITORY_CHANGED',
   'TERRITORY_HELD_SHAPE',
   'TERRITORY_OVERLAP',

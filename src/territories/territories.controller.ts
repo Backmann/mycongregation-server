@@ -502,6 +502,16 @@ export class TerritoriesController {
     return this.given.remove(user, id);
   }
 
+  /** «Отменить» right after «Обработан» / «Вернуть»: held again, marks back. */
+  @Post('assignments/:id/unend')
+  @HttpCode(200)
+  unendAssignment(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.given.unend(user, id);
+  }
+
   /** «Отменить» after removing a line: the same line, within minutes. */
   @Post('assignments/:id/restore')
   @HttpCode(200)
