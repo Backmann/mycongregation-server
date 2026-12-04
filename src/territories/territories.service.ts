@@ -17,6 +17,7 @@ import {
 import { TerritoryNoCall } from '../entities/territory-no-call.entity';
 import { TerritorySettings } from '../entities/territory-settings.entity';
 import { Publisher } from '../entities/publisher.entity';
+import { PublisherStatus } from '../common/enums/publisher-status.enum';
 import { ServiceGroup } from '../entities/service-group.entity';
 import { Congregation } from '../entities/congregation.entity';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -684,9 +685,33 @@ export class TerritoriesService {
       user.congregationId,
       [t.id],
     );
+    // Whether the one holding it may keep it for working again (4 December
+    // 2026): a yes or no, never why — someone who left, or is not given new
+    // territories now, is the elders' matter.
+    const open = history.find((a) => !a.completedOn && !a.returnedOn);
+    const card = open?.publisherId
+      ? await this.publishers.findOne({
+          where: { id: open.publisherId, congregationId: user.congregationId },
+          withDeleted: true,
+          select: {
+            id: true,
+            isActive: true,
+            removedAt: true,
+            deletedAt: true,
+            status: true,
+          },
+        })
+      : null;
+    const holderMayKeep =
+      !!card &&
+      card.isActive &&
+      !card.removedAt &&
+      !card.deletedAt &&
+      card.status !== PublisherStatus.INACTIVE;
     return {
       ...t,
       lastWorkedOn,
+      holderMayKeep,
       // A decided re-cutting waits for it: not «kept for working again».
       awaitsRecut: waits.size > 0,
       assignments: history,

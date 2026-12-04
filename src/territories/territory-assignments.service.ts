@@ -189,8 +189,10 @@ export class TerritoryAssignmentsService {
   ): Promise<Record<string, Record<string, unknown>[]>> {
     const out: Record<string, Record<string, unknown>[]> = {};
     for (const [key, table] of MARK_TABLES) {
+      // A division removed a moment ago too: its own «Отменить» lives on.
       const rows = await this.assignments.manager.find(table, {
         where: { assignmentId },
+        withDeleted: true,
       });
       if (rows.length) out[key] = rows as unknown as Record<string, unknown>[];
     }
@@ -1269,18 +1271,23 @@ export class TerritoryAssignmentsService {
     }
     const marks = await this.marksOf(saved.id);
     await this.forgetMarks(saved.id);
-    const released = await this.releaseMeetings(user, saved.territoryId);
-    await this.log(
-      user,
-      saved,
-      'UPDATE',
-      {
-        completedOn: on,
-        method: a.method,
-        ...(dto.again ? { again: true } : {}),
-      },
-      dto.again ? undefined : { ended: true, marks, released },
-    );
+    let released: string[] = [];
+    try {
+      released = await this.releaseMeetings(user, saved.territoryId);
+    } finally {
+      // Written whatever the meetings did: the end and its «Отменить».
+      await this.log(
+        user,
+        saved,
+        'UPDATE',
+        {
+          completedOn: on,
+          method: a.method,
+          ...(dto.again ? { again: true } : {}),
+        },
+        dto.again ? undefined : { ended: true, marks, released },
+      );
+    }
     if (again) {
       await this.log(user, again, 'CREATE', {
         assignedOn: on,
@@ -1317,14 +1324,18 @@ export class TerritoryAssignmentsService {
     const saved = await this.assignments.save(a);
     const marks = await this.marksOf(saved.id);
     await this.forgetMarks(saved.id);
-    const released = await this.releaseMeetings(user, saved.territoryId);
-    await this.log(
-      user,
-      saved,
-      'UPDATE',
-      { returnedOn: on },
-      { ended: true, marks, released },
-    );
+    let released: string[] = [];
+    try {
+      released = await this.releaseMeetings(user, saved.territoryId);
+    } finally {
+      await this.log(
+        user,
+        saved,
+        'UPDATE',
+        { returnedOn: on },
+        { ended: true, marks, released },
+      );
+    }
     return saved;
   }
 
@@ -1381,15 +1392,29 @@ export class TerritoryAssignmentsService {
       );
     }
     const before = TerritoryAssignmentsService.facts(a);
+    let done = false;
     try {
       await this.assignments.manager.transaction(async (m) => {
-        const [still] = await m.query<{ id: string }[]>(
-          `SELECT id FROM territories
+        const [still] = await m.query<{ id: string; number: string }[]>(
+          `SELECT id, number FROM territories
             WHERE id = $1 AND congregation_id = $2 AND archived_at IS NULL
             FOR SHARE`,
           [a.territoryId, tenantId],
         );
         if (!still) throw new NotFoundException('Territory not found');
+        // Not onto a territory held back for a join meanwhile, as when it is
+        // given out. Not checked: whether he may be given one now — he held
+        // it a minute ago, and a paused holder keeps what he holds.
+        await mustNotBeHeldBack(m, tenantId, still.id, still.number, false);
+        // Two «Отменить» at once: the second finds it held and does nothing.
+        const [line] = await m.query<{ ended: boolean }[]>(
+          `SELECT (completed_on IS NOT NULL OR returned_on IS NOT NULL) AS ended
+             FROM territory_assignments
+            WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+          [a.id],
+        );
+        if (!line?.ended) return;
+        done = true;
         a.completedOn = null;
         a.returnedOn = null;
         a.method = null;
@@ -1403,6 +1428,7 @@ export class TerritoryAssignmentsService {
     } catch (e) {
       this.refused(e);
     }
+    if (!done) return a;
     await this.log(user, a, 'UPDATE', {
       correction: true,
       undone: true,
@@ -2133,7 +2159,9 @@ export class TerritoryAssignmentsService {
           tenantId,
           userIds: [conductor.userId],
           kind: 'territory_meeting_dropped',
-          key: `territory-meeting-dropped:${m.id}:${territoryId}`,
+          // Once per taking off: after «Отменить» it may be taken off again,
+          // and the conductor must hear that too (review, 4 December 2026).
+          key: `territory-meeting-dropped:${m.id}:${territoryId}:${Date.now()}`,
           text: (lang) => meetingDroppedWords(t.number, date, lang),
           data: { type: 'territory', territoryId },
         });
