@@ -104,6 +104,14 @@ export class TerritoryAssignment {
   @Column({ type: 'timestamptz', nullable: true })
   linkCreatedAt!: Date | null;
 
+  /**
+   * The day it was worked or handed back is known only to the month
+   * (4 December 2026, «Помню только месяц»): the line keeps the month's first
+   * day, and the S-13 shows the month alone.
+   */
+  @Column({ type: 'boolean', default: false })
+  endedMonthOnly!: boolean;
+
   /** Waiting for its paper map to be printed (13 November 2026). */
   @Column({ type: 'timestamptz', nullable: true })
   paperWantedAt!: Date | null;

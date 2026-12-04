@@ -1007,6 +1007,7 @@ column territory_assignments.created_at
 column territory_assignments.created_by_user_id
 column territory_assignments.deleted_at
 column territory_assignments.due_on
+column territory_assignments.ended_month_only
 column territory_assignments.extended
 column territory_assignments.for_group_id
 column territory_assignments.for_group_name

@@ -72,6 +72,14 @@ export class CompleteAssignmentDto {
   @IsOptional()
   @IsBoolean()
   again?: boolean;
+
+  /**
+   * «Помню только месяц» — a keeper's word (4 December 2026): `completedOn`
+   * is the first day of that month.
+   */
+  @IsOptional()
+  @IsBoolean()
+  monthOnly?: boolean;
 }
 
 /** «Вернуть без обработки» — the keepers only (17 November 2026). */
@@ -80,6 +88,11 @@ export class ReturnAssignmentDto {
   @IsOptional()
   @Matches(DAY)
   returnedOn?: string;
+
+  /** «Помню только месяц»: `returnedOn` is the first day of that month. */
+  @IsOptional()
+  @IsBoolean()
+  monthOnly?: boolean;
 }
 
 /**
@@ -140,6 +153,14 @@ export class EditAssignmentDto {
   @IsOptional()
   @IsBoolean()
   reopen?: boolean;
+
+  /**
+   * With `completedOn` or `returnedOn`: known only to the month (the first
+   * day of it). Absent with a new end day: an exact day.
+   */
+  @IsOptional()
+  @IsBoolean()
+  monthOnly?: boolean;
 }
 
 /** «Обработаны в кампанию»: free territories worked in a campaign. */

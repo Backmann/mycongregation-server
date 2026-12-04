@@ -100,6 +100,8 @@ export function categoryOfKind(kind: string): NotificationCategory | 'other' {
     // group's new overseer.
     kind === 'territory_return' ||
     kind === 'territory_hand_on' ||
+    // Monday's word to the keepers (4 December 2026).
+    kind === 'territory_week' ||
     // A publisher asks the keepers for a territory (17 November 2026).
     kind === 'territory_request' ||
     // His meeting's territory left his hands (12 November 2026).

@@ -295,6 +295,58 @@ export function takeBackWords(number: string, lang: SupportedLanguage): Words {
   }
 }
 
+/**
+ * Monday's word to the territory servant and his assistant (4 December 2026):
+ * only what waits, each a count; never a name.
+ */
+export function weekWords(
+  c: { overdue: number; left: number; reconcile: number; asking: number },
+  lang: SupportedLanguage,
+): Words {
+  const parts = (labels: [string, string, string, string]): string =>
+    [
+      [c.overdue, labels[0]],
+      [c.left, labels[1]],
+      [c.reconcile, labels[2]],
+      [c.asking, labels[3]],
+    ]
+      .filter(([n]) => (n as number) > 0)
+      .map(([n, l]) => `${l as string} — ${n as number}`)
+      .join(' · ');
+  switch (lang) {
+    case 'en':
+      return {
+        title: 'Territories this week',
+        body: parts([
+          'past their day',
+          'holder has left',
+          'to reconcile',
+          'asking for one',
+        ]),
+      };
+    case 'de':
+      return {
+        title: 'Gebiete diese Woche',
+        body: parts([
+          'Frist vorbei',
+          'Inhaber weggezogen',
+          'abzugleichen',
+          'bitten um ein Gebiet',
+        ]),
+      };
+    default:
+      return {
+        title: 'Участки на этой неделе',
+        body: parts([
+          'срок прошёл',
+          'держатель выбыл',
+          'ждут сверки',
+          'просят участок',
+        ]),
+      };
+  }
+}
+
 /** For the territory servant: a group's overseer changed. */
 export function handOnWords(number: string, lang: SupportedLanguage): Words {
   switch (lang) {

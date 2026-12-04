@@ -21,8 +21,11 @@ import {
   handOnWords,
   noCallReviewWords,
   takeBackWords,
+  weekWords,
 } from './territory-words';
 import { TerritoryNoCall } from '../entities/territory-no-call.entity';
+import { TerritoryRequest } from '../entities/territory-request.entity';
+import { ResponsibilityType } from '../common/enums/responsibility-type.enum';
 import { NO_CALL_REVIEW_AHEAD } from './territory-no-calls.service';
 
 /** The holder hears this many days before his territory is due. */
@@ -55,6 +58,8 @@ export class TerritoryRemindersService {
     private readonly territories: Repository<Territory>,
     @InjectRepository(TerritorySettings)
     private readonly settings: Repository<TerritorySettings>,
+    @InjectRepository(TerritoryRequest)
+    private readonly requests: Repository<TerritoryRequest>,
     @InjectRepository(TerritoryNoCall)
     private readonly noCalls: Repository<TerritoryNoCall>,
     @InjectRepository(Publisher)
@@ -95,6 +100,76 @@ export class TerritoryRemindersService {
     return { due, takeBack };
   }
 
+  /**
+   * Monday's word to the territory servant and his assistant (4 December
+   * 2026, R-68): what waits for them — territories past their day, holders
+   * who have left with one, lines from paper to reconcile, requests — and
+   * nothing at all in a week with nothing. Holders are told nothing here.
+   */
+  private async weekly(congregationId: string, today: string): Promise<void> {
+    if (new Date(`${today}T12:00:00Z`).getUTCDay() !== 1) return;
+    const open = await this.assignments.find({
+      where: { congregationId, completedOn: IsNull(), returnedOn: IsNull() },
+      select: {
+        id: true,
+        publisherId: true,
+        dueOn: true,
+        imported: true,
+      },
+    });
+    const overdue = open.filter((a) => a.dueOn !== null && a.dueOn < today);
+    const reconcile = open.filter(
+      (a) => a.imported && (a.dueOn === null || a.dueOn < today),
+    ).length;
+    const ids = [
+      ...new Set(
+        open.map((a) => a.publisherId).filter((x): x is string => !!x),
+      ),
+    ];
+    const cards = ids.length
+      ? await this.publishers.find({
+          where: { id: In(ids), congregationId },
+          withDeleted: true,
+          select: {
+            id: true,
+            isActive: true,
+            removedAt: true,
+            deletedAt: true,
+          },
+        })
+      : [];
+    const gone = new Set(
+      cards
+        .filter((p) => p.removedAt || p.deletedAt || !p.isActive)
+        .map((p) => p.id),
+    );
+    const left = open.filter(
+      (a) =>
+        a.publisherId &&
+        (gone.has(a.publisherId) || !cards.some((p) => p.id === a.publisherId)),
+    ).length;
+    const asking = await this.requests.count({
+      where: { congregationId, closedAt: IsNull() },
+    });
+    const counts = { overdue: overdue.length, left, reconcile, asking };
+    if (counts.overdue + counts.left + counts.reconcile + counts.asking === 0) {
+      return;
+    }
+    const userIds = await this.userIdsOf(congregationId, [
+      ResponsibilityType.TERRITORY_SERVANT,
+      ResponsibilityType.TERRITORY_SERVANT_ASSISTANT,
+    ]);
+    if (userIds.length === 0) return;
+    await this.notifications.notify({
+      tenantId: congregationId,
+      userIds,
+      kind: 'territory_week',
+      key: `territory-week:${today}`,
+      text: (lang) => weekWords(counts, lang),
+      data: { type: 'territory_keeper' },
+    });
+  }
+
   async forCongregation(
     congregationId: string,
     now = new Date(),
@@ -105,6 +180,7 @@ export class TerritoryRemindersService {
     });
     const today = todayIn(now, c?.timezone);
     await this.announceReviews(congregationId, today);
+    await this.weekly(congregationId, today);
     const held = await this.assignments.find({
       where: {
         congregationId,

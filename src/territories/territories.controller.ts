@@ -672,6 +672,12 @@ export class TerritoriesController {
     return this.service.restore(user, id);
   }
 
+  /** «Сверить перенесённые» (4 December 2026, R-68). */
+  @Get('reconcile')
+  reconcile(@CurrentUser() user: AuthenticatedUser) {
+    return this.given.reconcile(user);
+  }
+
   /** «Выдача и приём»: people, what is out, who had what (13 November 2026). */
   @Get('desk')
   async desk(@CurrentUser() user: AuthenticatedUser) {

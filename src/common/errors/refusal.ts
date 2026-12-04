@@ -390,6 +390,9 @@ export const REFUSAL_CODES = [
   // A line before the day the territory got its present borders from a cut,
   // a join or as a new one (4 December 2026): `on`.
   'TERRITORY_BEFORE_SHAPE',
+  // The last-worked day off the paper sheet is outside its window: `from`,
+  // `before` (4 December 2026).
+  'TERRITORY_LAST_WORKED_RANGE',
   'TERRITORY_CHANGED',
   'TERRITORY_HELD_SHAPE',
   'TERRITORY_OVERLAP',

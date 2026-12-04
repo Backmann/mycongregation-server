@@ -2,6 +2,7 @@ import {
   IsIn,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   MinLength,
   ValidateIf,
@@ -36,4 +37,13 @@ export class EditTerritoryDto {
   @IsString()
   @MaxLength(2000)
   note?: string | null;
+
+  /**
+   * Last worked before the years the S-13 keeps names for (4 December 2026),
+   * from the paper S-13: no line, no name — only the day. Null clears it.
+   */
+  @IsOptional()
+  @ValidateIf((_o, v) => v !== null)
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  lastCompletedOn?: string | null;
 }
