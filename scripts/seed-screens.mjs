@@ -849,6 +849,38 @@ async function main() {
   });
   await patch(`/tasks/${finished.id}`, { status: 'done' });
 
+  // 6c. Announcements of the current week (4 December 2026): the week beside
+  // the open announcement needs a list in each meeting, a letter among them.
+  for (const [eventType, text, isLetter] of [
+    [
+      'midweek',
+      'В субботу генеральная уборка зала. Начало в 9:00, нужны помощники для окон и кухни.',
+      false,
+    ],
+    [
+      'midweek',
+      'Отчёты о служении за месяц сдайте, пожалуйста, до 20-го числа.',
+      false,
+    ],
+    [
+      'weekend',
+      'Письмо филиала о районном конгрессе\nДорогие братья и сёстры! Программа районного конгресса будет доступна на сайте. Пожалуйста, заранее спланируйте поездку.',
+      true,
+    ],
+    [
+      'weekend',
+      'На следующей неделе встреча для проповеди в субботу начнётся в 9:30 у зала.',
+      false,
+    ],
+  ]) {
+    await post('/announcements', {
+      weekStartDate: iso(CURRENT),
+      eventType,
+      text,
+      isLetter,
+    });
+  }
+
   // 7. Two kinds of failure in the journal, so its screen is not empty.
   for (const message of [
     "TypeError: Cannot read properties of undefined (reading 'title')",
