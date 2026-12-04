@@ -478,6 +478,38 @@ describe('task recipients and the doer’s «Сделано» (real database)', 
     expect(r.body.status).toBe('done');
   });
 
+  it('the form sees whom «Кому» reaches now, and who of them is not an elder', async () => {
+    const r = await h.as('admin').post('/tasks/recipients-preview', {
+      recipients: [
+        { kind: 'responsibility', responsibility: 'attendance_recorder' },
+        { kind: 'service_group', serviceGroupId: group },
+      ],
+    });
+    expect(r.status).toBe(200);
+    const members = r.body.members as {
+      id: string;
+      elder: boolean;
+    }[];
+    expect(members.find((m) => m.id === card.recorder)?.elder).toBe(false);
+    expect(members.find((m) => m.id === card.groupover)?.elder).toBe(true);
+    expect(Object.keys(members[0]).sort()).toEqual([
+      'elder',
+      'firstName',
+      'id',
+      'lastName',
+    ]);
+    // Nothing is written by a preview.
+    const none = await h.sql(
+      `SELECT 1 FROM elder_task_recipients WHERE task_id = '00000000-0000-0000-0000-000000000000'`,
+    );
+    expect(none).toEqual([]);
+    // Not for those who do not set tasks.
+    const servant = await h.as('recorder').post('/tasks/recipients-preview', {
+      recipients: [{ kind: 'service_committee' }],
+    });
+    expect(servant.status).toBe(403);
+  });
+
   it('a sister is refused on the old path too', async () => {
     const r = await h.as('admin').post('/tasks', {
       title: 'Задача',

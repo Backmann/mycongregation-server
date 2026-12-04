@@ -108,6 +108,15 @@ export class TaskRecipientDto {
   serviceGroupId?: string;
 }
 
+/** «Кому» as the form holds it, before saving. */
+export class PreviewRecipientsDto {
+  @IsArray()
+  @ArrayMaxSize(60)
+  @ValidateNested({ each: true })
+  @Type(() => TaskRecipientDto)
+  recipients!: TaskRecipientDto[];
+}
+
 export class UpsertTaskDto {
   /**
    * Whom it is for, all kinds in one list (R-12). When sent it decides, and
@@ -337,6 +346,19 @@ export class TasksController {
       if (reason) out[id] = reason;
     }
     return out;
+  }
+
+  /**
+   * Whom these recipients reach today, and which of them are not elders —
+   * for the form, before saving (R-12). Elders and admins, as the class.
+   */
+  @Post('recipients-preview')
+  @HttpCode(200)
+  previewRecipients(
+    @TenantId() tenantId: string,
+    @Body() dto: PreviewRecipientsDto,
+  ) {
+    return this.service.previewRecipients(tenantId, dto.recipients);
   }
 
   @Post()

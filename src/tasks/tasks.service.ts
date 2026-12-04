@@ -20,6 +20,7 @@ import {
 import { ElderTaskMark } from '../entities/elder-task-mark.entity';
 import { ServiceGroup } from '../entities/service-group.entity';
 import { Gender } from '../common/enums/gender.enum';
+import { PublisherAppointment } from '../common/enums/publisher-appointment.enum';
 import { EldersMeeting } from '../entities/elders-meeting.entity';
 import { Publisher } from '../entities/publisher.entity';
 import {
@@ -681,6 +682,59 @@ export class TasksService {
       .getRepository(ElderTaskMark)
       .find({ where: { taskId }, select: { recipientKey: true } });
     return rows.map((r) => r.recipientKey).sort();
+  }
+
+  /**
+   * Whom these recipients reach today — for the form, before anything is
+   * saved (R-12): «сейчас: …» beside each office and group, and the line
+   * that says who will read the task when not all of them are elders. The
+   * same resolver as everywhere, so the form cannot promise one thing and
+   * the list show another. Elders only (the controller).
+   */
+  async previewRecipients(
+    congregationId: string,
+    inputs: RecipientInput[],
+  ): Promise<{
+    recipients: RecipientView[];
+    members: (TaskPerson & { elder: boolean })[];
+  }> {
+    const named = inputs
+      .filter((r) => r.kind === 'publisher' && r.publisherId)
+      .map((r) => r.publisherId!);
+    const cards = named.length
+      ? await this.publishers.find({ where: { congregationId, id: In(named) } })
+      : [];
+    const rows = inputs
+      .filter((r) => r.kind !== 'publisher')
+      .map((r) => ({
+        kind: r.kind as TaskRecipientKind,
+        responsibilityType:
+          r.kind === 'responsibility' ? (r.responsibility ?? null) : null,
+        serviceGroupId:
+          r.kind === 'service_group' ? (r.serviceGroupId ?? null) : null,
+      }));
+    const pseudo = {
+      id: '00000000-0000-0000-0000-000000000000',
+      congregationId,
+      assigneeKind: 'people',
+      assignees: named
+        .map((id) => cards.find((c) => c.id === id))
+        .filter((c): c is Publisher => !!c),
+    } as ElderTask;
+    const [resolved] = await this.addressees.resolve(congregationId, [pseudo], {
+      [pseudo.id]: rows,
+    });
+    return {
+      recipients: resolved.recipients.map((r) => ({
+        ...recipientView(r),
+        key: r.key,
+        done: null,
+      })),
+      members: resolved.members.map((p) => ({
+        ...namesOnly([p])[0],
+        elder: p.appointment === PublisherAppointment.ELDER,
+      })),
+    };
   }
 
   /** One task as the list shows it. */

@@ -198,10 +198,14 @@ export class TaskAddresseesService {
   async resolve(
     congregationId: string,
     tasks: ElderTask[],
+    /** Rows not yet stored — the form's preview; read from the table otherwise. */
+    given?: Record<string, RowShape[]>,
   ): Promise<ResolvedTask[]> {
     if (tasks.length === 0) return [];
     await this.namedOf(tasks);
-    const rows = await this.rowsOf(tasks.map((t) => t.id));
+    const rows = given
+      ? new Map(Object.entries(given))
+      : await this.rowsOf(tasks.map((t) => t.id));
 
     const memo = new Map<string, Promise<Holders>>();
     const once = (key: string, find: () => Promise<Holders>) => {
@@ -276,7 +280,10 @@ export class TaskAddresseesService {
 
     return Promise.all(
       tasks.map(async (task) => {
-        const specs = recipientSpecs(task, rows.get(task.id) ?? []);
+        const specs = recipientSpecs(
+          task,
+          (rows.get(task.id) ?? []) as RowShape[],
+        );
         const recipients: ResolvedRecipient[] = [];
         const members: Publisher[] = [];
         const seen = new Set<string>();
@@ -423,6 +430,12 @@ export class TaskAddresseesService {
     return didPrevious ? 'didPrevious' : null;
   }
 }
+
+/** A recipient row as the resolver needs it. */
+export type RowShape = Pick<
+  ElderTaskRecipient,
+  'kind' | 'responsibilityType' | 'serviceGroupId'
+>;
 
 /** Whom a task is for, before anybody is looked up. */
 export type RecipientSpec =
