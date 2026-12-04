@@ -393,6 +393,101 @@ describe('task recipients and the doer’s «Сделано» (real database)', 
     expect(undo.body.myDone).toBe(false);
   });
 
+  it('taking off the last one not yet marked closes it; the body’s reopen clears the marks', async () => {
+    const t = await create({
+      completion: 'each',
+      recipients: [
+        { kind: 'service_group', serviceGroupId: group },
+        { kind: 'publisher', publisherId: card.namedbro },
+      ],
+    });
+    await h.as('groupover').post(`/me/tasks/${t.id}/done`);
+    const edited = await h.as('admin').patch(`/tasks/${t.id}`, {
+      recipients: [{ kind: 'service_group', serviceGroupId: group }],
+    });
+    expect(edited.status).toBe(200);
+    expect(edited.body.status).toBe('done');
+
+    const reopened = await h
+      .as('admin')
+      .patch(`/tasks/${t.id}`, { status: 'open' });
+    expect(reopened.body.status).toBe('open');
+    expect(reopened.body.progress).toEqual({ done: 0, of: 1 });
+    const gov = (await mine('groupover')).find((x) => x.id === t.id)!;
+    expect(gov.myDone).toBe(false);
+  });
+
+  it('an elder who marked his part and then closed the task from the list does not reopen it by «Отменить»', async () => {
+    const t = await create({
+      completion: 'each',
+      recipients: [
+        { kind: 'publisher', publisherId: card.coordinator },
+        { kind: 'publisher', publisherId: card.namedbro },
+      ],
+    });
+    await h.as('coordinator').post(`/me/tasks/${t.id}/done`);
+    const closed = await h
+      .as('coordinator')
+      .patch(`/tasks/${t.id}`, { status: 'done' });
+    expect(closed.body.status).toBe('done');
+    const undo = await h.as('coordinator').delete(`/me/tasks/${t.id}/done`);
+    expect(undo.status).toBe(200);
+    expect(undo.body.status).toBe('done');
+  });
+
+  it('a group deleted since stays on the task, vacant and named, and the task can still be edited', async () => {
+    const g = await h.as('admin').post('/service-groups', { name: 'Ушедшая' });
+    const t = await create({
+      recipients: [{ kind: 'service_group', serviceGroupId: g.body.id }],
+    });
+    const del = await h.as('admin').delete(`/service-groups/${g.body.id}`);
+    expect([200, 204]).toContain(del.status);
+    const r = await h.as('admin').patch(`/tasks/${t.id}`, {
+      dueDate: '2026-01-07',
+      recipients: [{ kind: 'service_group', serviceGroupId: g.body.id }],
+    });
+    expect(r.status).toBe(200);
+    const rec = (r.body as View).recipients[0];
+    expect(rec.name).toBe('Ушедшая');
+    expect(rec.vacant).toBe(true);
+  });
+
+  it('an edit of the words at the moment of «Сделано» does not reopen the task', async () => {
+    const t = await create({
+      recipients: [{ kind: 'service_group', serviceGroupId: group }],
+    });
+    // Hold the row, as a «Сделано» in progress does; the edit reads the task,
+    // then waits at the lock; the «Сделано» commits; the edit goes on.
+    const q = h.db.createQueryRunner();
+    await q.connect();
+    await q.startTransaction();
+    await q.query(`SELECT 1 FROM elder_tasks WHERE id = $1 FOR UPDATE`, [t.id]);
+    const edit = h
+      .as('admin')
+      .patch(`/tasks/${t.id}`, { title: 'Задача, правка' })
+      .then((r) => r);
+    await new Promise((r) => setTimeout(r, 500));
+    await q.query(
+      `UPDATE elder_tasks SET status = 'done', done_at = now() WHERE id = $1`,
+      [t.id],
+    );
+    await q.commitTransaction();
+    await q.release();
+    const r = await edit;
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe('done');
+  });
+
+  it('a sister is refused on the old path too', async () => {
+    const r = await h.as('admin').post('/tasks', {
+      title: 'Задача',
+      assigneeKind: 'people',
+      assigneePublisherIds: [card.sisterone],
+    });
+    expect(r.status).toBe(400);
+    expect(r.body.code).toBe('PERSON_NOT_ASSIGNABLE');
+  });
+
   it('somebody added later hears of it now; those already told are not told again', async () => {
     const t = await create({
       recipients: [{ kind: 'publisher', publisherId: card.groupover }],

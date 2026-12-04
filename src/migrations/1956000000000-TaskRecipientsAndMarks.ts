@@ -15,7 +15,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *   until now — hence the default) or each marks his own («each»).
  *
  * The down migration drops the two tables and the column: marks made in the
- * meantime are lost, the tasks themselves are not.
+ * meantime are lost, the tasks themselves are not; a task that was only for
+ * offices or groups goes to the service committee rather than to nobody.
  */
 export class TaskRecipientsAndMarks1956000000000 implements MigrationInterface {
   name = 'TaskRecipientsAndMarks1956000000000';
@@ -42,8 +43,10 @@ export class TaskRecipientsAndMarks1956000000000 implements MigrationInterface {
         CONSTRAINT "PK_elder_task_recipients" PRIMARY KEY ("id"),
         CONSTRAINT "FK_elder_task_recipients_task" FOREIGN KEY ("task_id")
           REFERENCES "elder_tasks"("id") ON DELETE CASCADE,
+        -- RESTRICT: groups are only ever soft-deleted; erasing one for good
+        -- must not leave a task silently for nobody.
         CONSTRAINT "FK_elder_task_recipients_group" FOREIGN KEY ("service_group_id")
-          REFERENCES "service_groups"("id") ON DELETE CASCADE,
+          REFERENCES "service_groups"("id") ON DELETE RESTRICT,
         -- Each kind carries exactly what it needs and nothing else.
         CONSTRAINT "CHK_elder_task_recipients_shape" CHECK (
           ("kind" = 'responsibility' AND "responsibility_type" IS NOT NULL AND "service_group_id" IS NULL)
@@ -89,6 +92,14 @@ export class TaskRecipientsAndMarks1956000000000 implements MigrationInterface {
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
+    // A task whose only recipients were rows would read as for nobody: it
+    // goes to the service committee, which the old shape can say.
+    await queryRunner.query(`
+      UPDATE "elder_tasks" t SET "assignee_kind" = 'service_committee'
+       WHERE t."assignee_kind" = 'people'
+         AND EXISTS (SELECT 1 FROM "elder_task_recipients" r WHERE r."task_id" = t."id")
+         AND NOT EXISTS (SELECT 1 FROM "elder_task_assignees" a WHERE a."task_id" = t."id")
+    `);
     await queryRunner.query(`DROP TABLE IF EXISTS "elder_task_marks"`);
     await queryRunner.query(`DROP TABLE IF EXISTS "elder_task_recipients"`);
     await queryRunner.query(

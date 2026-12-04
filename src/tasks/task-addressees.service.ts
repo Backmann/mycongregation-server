@@ -250,9 +250,12 @@ export class TaskAddresseesService {
               congregationId,
               spec.serviceGroupId,
             );
+            // A group deleted since keeps its name and reaches nobody: it
+            // is vacant, and the committee stands in.
+            const living = group && !group.deletedAt ? group : null;
             const ids = [
-              group?.overseerPublisherId,
-              group?.assistantPublisherId,
+              living?.overseerPublisherId,
+              living?.assistantPublisherId,
             ].filter((x): x is string => !!x);
             const people = ids.length
               ? await this.publishers.find({
@@ -291,7 +294,7 @@ export class TaskAddresseesService {
     );
   }
 
-  /** A group of this congregation, still in use; null otherwise. */
+  /** A group of this congregation, deleted or not; null if none. */
   private async groupOf(
     congregationId: string,
     id: string,
@@ -300,6 +303,7 @@ export class TaskAddresseesService {
     if (!m) return null;
     return m.getRepository(ServiceGroup).findOne({
       where: { id, congregationId },
+      withDeleted: true,
     });
   }
 

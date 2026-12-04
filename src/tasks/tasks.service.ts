@@ -556,6 +556,9 @@ export class TasksService {
       // marked yet. Group 1's overseer marks it for the group; if he is
       // also the secretary, the secretary's part is his too.
       const fresh = whom.mine.filter((k) => !before.includes(k));
+      // One moment for his marks and the close they cause: «Отменить»
+      // reopens only a close made by a mark of his (review, 4 December).
+      const now = new Date();
       if (fresh.length) {
         await m
           .createQueryBuilder()
@@ -567,6 +570,7 @@ export class TasksService {
               recipientKey,
               publisherId,
               byUserId: userId,
+              doneAt: now,
             })),
           )
           .orIgnore()
@@ -578,7 +582,7 @@ export class TasksService {
         task.completion !== 'each' || whom.all.every((k) => after.includes(k));
       if (closes) {
         task.status = 'done';
-        task.doneAt = new Date();
+        task.doneAt = now;
         task.doneById = userId;
         await m.getRepository(ElderTask).save(task);
       }
@@ -605,14 +609,19 @@ export class TasksService {
     const outcome = await this.tasks.manager.transaction(async (m) => {
       const task = await this.locked(m, congregationId, id);
       const before = await this.markKeys(m, id);
-      const gone = await m
+      const his = await m
         .getRepository(ElderTaskMark)
-        .delete({ taskId: id, publisherId });
+        .find({ where: { taskId: id, publisherId } });
+      await m.getRepository(ElderTaskMark).delete({ taskId: id, publisherId });
       const after = await this.markKeys(m, id);
+      // His mark closed it only if the close is the very moment of a mark of
+      // his: an elder who marked his part and later closed the whole task
+      // from the list did not close it by the mark.
+      const closedAt = task.doneAt?.getTime();
       const reopens =
         task.status === 'done' &&
         task.doneById === userId &&
-        (gone.affected ?? 0) > 0;
+        his.some((x) => x.doneAt.getTime() === closedAt);
       if (reopens) {
         task.status = 'open';
         task.doneAt = null;
@@ -737,6 +746,13 @@ export class TasksService {
   ): Promise<ElderTask> {
     const plan = await this.planRecipients(congregationId, dto, []);
     if (plan) Object.assign(dto, plan.legacy);
+    else {
+      await this.assertBrothers(
+        congregationId,
+        [...(dto.assigneePublisherIds ?? []), dto.assigneePublisherId],
+        [],
+      );
+    }
     await assertAssignable(this.tasks.manager, congregationId, [
       ...(dto.assigneePublisherIds ?? []),
       dto.assigneePublisherId,
@@ -811,12 +827,24 @@ export class TasksService {
     });
     if (!entity) throw new NotFoundException('Task not found');
     const rowsBefore = await this.rowKeys(entity.id);
+    const held = [
+      ...(entity.assignees ?? []).map((a) => a.id),
+      entity.assigneePublisherId,
+    ];
     const plan = await this.planRecipients(
       congregationId,
       dto,
-      (entity.assignees ?? []).map((a) => a.id),
+      held.filter((x): x is string => !!x),
+      rowsBefore,
     );
     if (plan) Object.assign(dto, plan.legacy);
+    else {
+      await this.assertBrothers(
+        congregationId,
+        [...(dto.assigneePublisherIds ?? []), dto.assigneePublisherId],
+        held,
+      );
+    }
     await assertAssignable(
       this.tasks.manager,
       congregationId,
@@ -860,6 +888,7 @@ export class TasksService {
       entity.eldersMeetingId = dto.eldersMeetingId ?? null;
     }
 
+    const reopening = dto.status === 'open' && entity.status === 'done';
     if (dto.status !== undefined && dto.status !== entity.status) {
       entity.status = dto.status;
       // Who closed it and when is recorded here rather than left to the
@@ -868,13 +897,43 @@ export class TasksService {
       entity.doneById = dto.status === 'done' ? userId : null;
     }
 
-    const saved = plan
-      ? await this.tasks.manager.transaction(async (m) => {
-          const row = await m.getRepository(ElderTask).save(entity);
-          await this.writeRows(m, row.id, plan.rows);
-          return row;
-        })
-      : await this.tasks.save(entity);
+    let cleared: string[] = [];
+    const saved = await this.inTransaction(async (m) => {
+      if (!m) return this.tasks.save(entity);
+      // Locked, and the state read again: a «Сделано» pressed while this
+      // edit was on its way must not be written over by the state the edit
+      // read (review, 4 December 2026).
+      const fresh = await this.locked(m, congregationId, id);
+      if (dto.status === undefined) {
+        entity.status = fresh.status;
+        entity.doneAt = fresh.doneAt;
+        entity.doneById = fresh.doneById;
+      }
+      const row = await m.getRepository(ElderTask).save(entity);
+      if (plan) await this.writeRows(m, row.id, plan.rows);
+      // The body reopens what it holds is not done: the marks go with the
+      // close, and those it is for mark again. They stay in the journal.
+      if (reopening && fresh.status === 'done') {
+        cleared = await this.markKeys(m, id);
+        if (cleared.length) {
+          await m.getRepository(ElderTaskMark).delete({ taskId: id });
+        }
+      }
+      return row;
+    });
+    if (cleared.length && userId) {
+      await this.noteMarks(saved, cleared, [], userId, {});
+    }
+    // Recipients or the rule changed under the marks already made: the task
+    // may be done now — the last one not yet marked was taken off, or one is
+    // enough and one has marked.
+    if (
+      saved.status === 'open' &&
+      dto.status === undefined &&
+      (plan || dto.completion !== undefined)
+    ) {
+      await this.closeIfComplete(congregationId, id, userId);
+    }
     const rowsAfter = plan ? plan.keys : rowsBefore;
     await this.note(
       'update',
@@ -890,6 +949,53 @@ export class TasksService {
       void this.reminders.announceAssignment(saved).catch(() => undefined);
     }
     return saved;
+  }
+
+  /** A transaction where there is a database; the specs' stand-ins have none. */
+  private inTransaction<T>(
+    work: (m: EntityManager | null) => Promise<T>,
+  ): Promise<T> {
+    const manager = this.tasks.manager;
+    if (typeof manager?.transaction !== 'function') return work(null);
+    return manager.transaction((m) => work(m));
+  }
+
+  /**
+   * Close the task if its marks already make it done — after an edit of its
+   * recipients or of «как считать». Whom it is for is read before the lock
+   * (see markDone); the marks and the state under it.
+   */
+  private async closeIfComplete(
+    congregationId: string,
+    id: string,
+    userId: string | null,
+  ): Promise<void> {
+    const task = await this.tasks.findOne({
+      where: { id, congregationId },
+      relations: { assignees: true },
+    });
+    if (!task || task.status !== 'open') return;
+    const [resolved] = await this.addressees.resolve(congregationId, [task]);
+    const keys = resolved.recipients.map((r) => r.key);
+    if (keys.length === 0) return;
+    const closed = await this.inTransaction(async (m) => {
+      if (!m) return null;
+      const row = await this.locked(m, congregationId, id);
+      if (row.status !== 'open') return null;
+      const marked = await this.markKeys(m, id);
+      const done =
+        row.completion === 'each'
+          ? keys.every((k) => marked.includes(k))
+          : keys.some((k) => marked.includes(k));
+      if (!done) return null;
+      row.status = 'done';
+      row.doneAt = new Date();
+      row.doneById = userId;
+      return m.getRepository(ElderTask).save(row);
+    });
+    if (closed && userId) {
+      await this.noteMarks(closed, [], [], userId, { closed: true });
+    }
   }
 
   /**
@@ -908,6 +1014,7 @@ export class TasksService {
     congregationId: string,
     dto: TaskInput,
     heldIds: string[],
+    heldRows: string[] = [],
   ): Promise<RecipientPlan | null> {
     if (dto.recipients === undefined) return null;
     const named: string[] = [];
@@ -936,30 +1043,17 @@ export class TasksService {
         });
     }
 
-    const fresh = named.filter((id) => !heldIds.includes(id));
-    if (fresh.length) {
-      const sisters = await this.publishers.count({
-        where: { congregationId, id: In(fresh), gender: Gender.SISTER },
-      });
-      if (sisters > 0) {
-        // R-11: «Пока только братьям». The app offers brothers only; the
-        // words name no standing, like every refusal of a person here.
-        throw new BadRequestException(
-          refusal(
-            'PERSON_NOT_ASSIGNABLE',
-            'This person cannot be given a task at the moment.',
-          ),
-        );
-      }
-    }
+    await this.assertBrothers(congregationId, named, heldIds);
+    // A group already on the task stays, even one deleted since: the task
+    // shows it vacant, and changing only the deadline must not be refused.
     const groupIds = rest
       .map((r) => r.serviceGroupId)
-      .filter((x): x is string => !!x);
+      .filter((x): x is string => !!x && !heldRows.includes(`g:${x}`));
     if (groupIds.length) {
       const found = await this.tasks.manager.getRepository(ServiceGroup).count({
         where: { congregationId, id: In(groupIds) },
       });
-      if (found < new Set(groupIds).size) {
+      if (groupIds.length && found < new Set(groupIds).size) {
         throw new BadRequestException(
           refusal('NO_SUCH_GROUP', 'That service group is not here.'),
         );
@@ -982,6 +1076,34 @@ export class TasksService {
       rows,
       keys: rows.map(rowKey).sort(),
     };
+  }
+
+  /**
+   * R-11: «Пока только братьям» — on every path, the old fields too. Only
+   * brothers newly put on it: a task that already names somebody is not
+   * refused for him. The words name no standing, like every refusal of a
+   * person here.
+   */
+  private async assertBrothers(
+    congregationId: string,
+    ids: (string | null | undefined)[],
+    held: (string | null | undefined)[],
+  ): Promise<void> {
+    const fresh = [
+      ...new Set(ids.filter((x): x is string => !!x && !held.includes(x))),
+    ];
+    if (fresh.length === 0) return;
+    const sisters = await this.publishers.count({
+      where: { congregationId, id: In(fresh), gender: Gender.SISTER },
+    });
+    if (sisters > 0) {
+      throw new BadRequestException(
+        refusal(
+          'PERSON_NOT_ASSIGNABLE',
+          'This person cannot be given a task at the moment.',
+        ),
+      );
+    }
   }
 
   /** The rows of a task replaced by these, in this order. */
