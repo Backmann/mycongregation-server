@@ -49,7 +49,10 @@ export type MeetingKindOf =
   | 'service'
   | 'away'
   | 'cart'
-  | 'co';
+  | 'co'
+  // The weekly cleaning of the hall, on the day the group chose (cleaning
+  // R-03, 5 December 2026): a line of its own, with its hour.
+  | 'hall';
 
 /**
  * Things that are only ever RECALLED here — never announced, never marked.
@@ -394,6 +397,8 @@ interface Words {
   conducting: string;
   /** «уборка после встречи (ваша группа)» */
   cleaning: string;
+  /** «еженедельная уборка зала (ваша группа)» */
+  cleaningWeekly: string;
   /** «речь в собрании Dortmund» / «речь в другом собрании» */
   talkAt: (congregation: string) => string;
   talkAway: string;
@@ -472,6 +477,7 @@ const WORDS: Record<SupportedLanguage, Words> = {
     part: 'часть программы',
     conducting: 'встреча для проповеди — ведёте вы',
     cleaning: 'уборка после встречи (ваша группа)',
+    cleaningWeekly: 'еженедельная уборка зала (ваша группа)',
     talkAt: (c) => `ваша речь в собрании ${c}`,
     talkAway: 'ваша речь в другом собрании',
     avoidSongs: (n) =>
@@ -518,6 +524,7 @@ const WORDS: Record<SupportedLanguage, Words> = {
     part: 'a part',
     conducting: 'field service meeting — you conduct',
     cleaning: 'cleaning after the meeting (your group)',
+    cleaningWeekly: 'weekly cleaning of the hall (your group)',
     talkAt: (c) => `your talk in ${c}`,
     talkAway: 'your talk in another congregation',
     avoidSongs: (n) =>
@@ -565,6 +572,7 @@ const WORDS: Record<SupportedLanguage, Words> = {
     part: 'ein Programmpunkt',
     conducting: 'Zusammenkunft für den Predigtdienst — Sie leiten',
     cleaning: 'Reinigung nach der Zusammenkunft (Ihre Gruppe)',
+    cleaningWeekly: 'wöchentliche Reinigung des Saals (Ihre Gruppe)',
     talkAt: (c) => `Ihr Vortrag in ${c}`,
     talkAway: 'Ihr Vortrag in einer anderen Versammlung',
     avoidSongs: (n) =>
@@ -800,6 +808,16 @@ export function writeDigest(
       const lead = allCancelled ? '' : w.cancelledPrefix;
       head = `${lead}${day}: `;
       tail = ` — ${w.cancelledTail}`;
+    } else if (l.item.kind === 'hall') {
+      // The weekly cleaning: its own line, at the hour the group chose.
+      const it = l.item as ReminderItem;
+      const at = it.time ? `, ${it.time.slice(0, 5)}` : '';
+      groups.push({
+        head: `${day}${whenOf(l)}${at}: ${w.cleaningWeekly}`,
+        tail: '',
+        lines: [],
+      });
+      continue;
     } else if (l.item.kind === 'service') {
       // A field-service meeting is a line of its own: its hour and its place
       // are its own, and two of them on one day are two meetings.

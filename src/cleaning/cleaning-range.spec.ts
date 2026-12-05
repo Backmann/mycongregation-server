@@ -1,3 +1,4 @@
+jest.mock('expo-server-sdk', () => ({ Expo: class {} }));
 import { BadRequestException } from '@nestjs/common';
 import { CleaningService } from './cleaning.service';
 
@@ -20,6 +21,9 @@ function build() {
   const service = new CleaningService(
     repo as never,
     groupRepo as never,
+    {} as never,
+    {} as never,
+    {} as never,
     {} as never,
     {} as never,
     {} as never,

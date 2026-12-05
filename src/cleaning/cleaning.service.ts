@@ -2,11 +2,19 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { InjectRepository } from '@nestjs/typeorm';
-import { And, LessThan, MoreThanOrEqual, Repository } from 'typeorm';
+import {
+  And,
+  IsNull,
+  LessThan,
+  MoreThanOrEqual,
+  Not,
+  Repository,
+} from 'typeorm';
 import { CleaningAssignment } from '../entities/cleaning-assignment.entity';
 import { ServiceGroup } from '../entities/service-group.entity';
 import { Publisher } from '../entities/publisher.entity';
@@ -18,6 +26,81 @@ import { SetCleaningSlotDto } from './dto/set-cleaning-slot.dto';
 import { PlanThoroughDto } from './dto/plan-thorough.dto';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { refusal } from '../common/errors/refusal';
+import { Congregation } from '../entities/congregation.entity';
+import { NotificationsService } from '../notifications/notifications.service';
+import { MeetingAttendanceService } from '../meeting-attendance/meeting-attendance.service';
+import {
+  DEFAULT_CONGREGATION_TIMEZONE,
+  todayIn,
+} from '../common/congregation-clock';
+import type { SupportedLanguage } from '../common/i18n/supported-languages';
+import { FillCleaningDto } from './dto/fill-cleaning.dto';
+import { MarkThoroughDoneDto } from './dto/mark-thorough-done.dto';
+
+/** How far ahead «Заполнить квартал» reaches (cleaning R-05). */
+export const FILL_WEEKS = 13;
+/** An empty week this close is the coordinator's to do (cleaning R-05). */
+const GAP_HORIZON_WEEKS = 3;
+/** The group is asked to choose its day this long before its week (R-03). */
+export const PICK_LEAD_DAYS = 7;
+/** «Убрано» can be said until this long after the week began (R-06). */
+const DONE_WINDOW_DAYS = 14;
+
+const LOCALE: Record<SupportedLanguage, string> = {
+  ru: 'ru-RU',
+  de: 'de-DE',
+  en: 'en-GB',
+};
+
+/** The words of «the day is chosen / changed / taken off» (cleaning R-03). */
+const DAY_WORDS: Record<
+  SupportedLanguage,
+  {
+    title: string;
+    set: (when: string) => string;
+    changed: (when: string) => string;
+    cleared: string;
+    windows: (list: string) => string;
+  }
+> = {
+  ru: {
+    title: 'Еженедельная уборка зала',
+    set: (w) => `Ваша группа убирает зал: ${w}.`,
+    changed: (w) => `День уборки изменён: ${w}.`,
+    cleared: 'День уборки снят — он будет выбран заново.',
+    windows: (l) => ` Окна: ${l}.`,
+  },
+  en: {
+    title: 'Weekly cleaning of the hall',
+    set: (w) => `Your group cleans the hall: ${w}.`,
+    changed: (w) => `The cleaning day has changed: ${w}.`,
+    cleared: 'The cleaning day was taken off — it will be chosen again.',
+    windows: (l) => ` Windows: ${l}.`,
+  },
+  de: {
+    title: 'Wöchentliche Reinigung des Saals',
+    set: (w) => `Ihre Gruppe reinigt den Saal: ${w}.`,
+    changed: (w) => `Der Reinigungstag wurde geändert: ${w}.`,
+    cleared: 'Der Reinigungstag wurde entfernt — er wird neu gewählt.',
+    windows: (l) => ` Fenster: ${l}.`,
+  },
+};
+
+/** One week of the «Заполнить квартал» preview. */
+export interface FillWeek {
+  weekStartDate: string;
+  /** Null: no meeting that week (a convention), nothing to clean after. */
+  afterMeeting: { serviceGroupId: string | null; existing: boolean } | null;
+  thorough: { serviceGroupId: string | null; existing: boolean };
+}
+
+/** What waits for this person in the cleaning (cleaning R-03, R-05). */
+export interface CleaningWaiting {
+  /** His group's weekly cleaning still without a day, which he may choose. */
+  pickDay: { weekStartDate: string } | null;
+  /** Empty weeks soon, for the coordinator: how many and the first one. */
+  gaps: { count: number; first: string } | null;
+}
 
 export interface CleaningWeek {
   assignments: CleaningAssignment[];
@@ -27,6 +110,8 @@ export interface CleaningWeek {
 
 @Injectable()
 export class CleaningService {
+  private readonly logger = new Logger(CleaningService.name);
+
   constructor(
     @InjectRepository(CleaningAssignment)
     private readonly repo: Repository<CleaningAssignment>,
@@ -37,6 +122,10 @@ export class CleaningService {
     @InjectRepository(Responsibility)
     private readonly responsibilityRepo: Repository<Responsibility>,
     private readonly auditLog: AuditLogService,
+    @InjectRepository(Congregation)
+    private readonly congregationRepo: Repository<Congregation>,
+    private readonly notifications: NotificationsService,
+    private readonly meetingAttendance: MeetingAttendanceService,
   ) {}
 
   async getWeek(
@@ -157,6 +246,10 @@ export class CleaningService {
       // A different group means the previously agreed day no longer applies.
       if (isThorough && existing.serviceGroupId !== serviceGroupId) {
         existing.thoroughPlannedAt = null;
+        // Nor is another group's «done» this one's (review, 5 December 2026).
+        existing.doneAt = null;
+        existing.doneByUserId = null;
+        existing.shortage = null;
       }
       const previousGroupId = existing.serviceGroupId ?? null;
       existing.serviceGroupId = serviceGroupId;
@@ -235,8 +328,110 @@ export class CleaningService {
       );
     }
 
+    const before = slot.thoroughPlannedAt
+      ? new Date(slot.thoroughPlannedAt).toISOString()
+      : null;
     slot.thoroughPlannedAt = plannedAt;
-    return this.repo.save(slot);
+    const saved = await this.repo.save(slot);
+    const after = plannedAt ? plannedAt.toISOString() : null;
+    if (before === after) return saved;
+
+    // Who chose the day, and when, is written down (cleaning R-04): five days
+    // chosen on the live site had left no trace at all.
+    await this.auditLog.logUpdate({
+      tenantId: congregationId,
+      entityType: 'cleaning',
+      entityId: saved.id,
+      actorUserId: user.id,
+      before: { thoroughPlannedAt: before },
+      after: { thoroughPlannedAt: after },
+      fields: ['thoroughPlannedAt'],
+    });
+    // The day is saved; a notification that fails must not turn that into
+    // an error the person retries (review, 5 December 2026).
+    try {
+      await this.tellGroupOfDay(congregationId, saved, before, plannedAt);
+    } catch (err) {
+      this.logger.error(
+        `cleaning day notice failed for tenant=${congregationId}`,
+        err as Error,
+      );
+    }
+    return saved;
+  }
+
+  /**
+   * The whole group hears the day the moment it is chosen, changed or taken
+   * off (cleaning R-03). Until 5 December 2026 nothing came until two hours
+   * before — the day lived only on the screen of whoever chose it.
+   * A day already past is history being written down, not news.
+   */
+  private async tellGroupOfDay(
+    congregationId: string,
+    slot: CleaningAssignment,
+    before: string | null,
+    plannedAt: Date | null,
+  ): Promise<void> {
+    if (!slot.serviceGroupId) return;
+    const now = new Date();
+    if (plannedAt && plannedAt.getTime() < now.getTime()) return;
+    if (!plannedAt && before && new Date(before).getTime() < now.getTime())
+      return;
+    const cong = await this.congregationRepo.findOne({
+      where: { id: congregationId },
+      select: { id: true, timezone: true },
+    });
+    const timeZone = cong?.timezone || DEFAULT_CONGREGATION_TIMEZONE;
+    const members = await this.publisherRepo.find({
+      where: { congregationId, serviceGroupId: slot.serviceGroupId },
+      select: { id: true, userId: true },
+    });
+    const userIds = members
+      .map((m) => m.userId)
+      .filter((id): id is string => !!id);
+    if (userIds.length === 0) return;
+    const windows = slot.windows ?? [];
+    await this.notifications.notify({
+      tenantId: congregationId,
+      userIds,
+      text: (l) => {
+        const w = DAY_WORDS[l];
+        if (!plannedAt) return { title: w.title, body: w.cleared };
+        const when = CleaningService.whenWords(plannedAt, timeZone, l);
+        const head = before ? w.changed(when) : w.set(when);
+        return {
+          title: w.title,
+          body: windows.length ? head + w.windows(windows.join(', ')) : head,
+        };
+      },
+      kind: 'cleaning_weekly_day',
+      // Each change is news of its own — the same day set again after it was
+      // taken off too (review, 5 December 2026), so the moment is in the key.
+      key: `cleaning_day:${slot.id}:${new Date(slot.updatedAt ?? Date.now()).getTime()}:${plannedAt ? plannedAt.toISOString() : 'none'}`,
+      data: { type: 'cleaning_weekly_day', weekStart: slot.weekStartDate },
+      emailFallback: true,
+    });
+  }
+
+  /** «вс, 13 декабря, 15:00» in the reader's language and the hall's time. */
+  static whenWords(
+    at: Date,
+    timeZone: string,
+    lang: SupportedLanguage,
+  ): string {
+    const day = at.toLocaleDateString(LOCALE[lang], {
+      timeZone,
+      weekday: 'short',
+      day: 'numeric',
+      month: 'long',
+    });
+    const time = at.toLocaleTimeString(LOCALE[lang], {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    return `${day}, ${time}`;
   }
 
   /**
@@ -264,6 +459,18 @@ export class CleaningService {
         'The general cleaning is kept in the events now.',
       ),
     );
+  }
+
+  /** A week is named by its Monday, as a plain date and nothing else. */
+  private static assertMonday(date: string): void {
+    const ok =
+      /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+      new Date(`${date}T00:00:00Z`).getUTCDay() === 1;
+    if (!ok) {
+      throw new BadRequestException(
+        refusal('CLEANING_NOT_MONDAY', 'A week is given by its Monday'),
+      );
+    }
   }
 
   /** Throws if the planned datetime falls outside the assignment week. */
@@ -306,15 +513,21 @@ export class CleaningService {
     });
     if (holdsResponsibility > 0) return true;
 
+    // The overseer of the group and his assistant (cleaning R-02): with the
+    // overseer away, the group had nobody who could choose its day.
     const group = await this.groupRepo.findOne({
       where: { id: serviceGroupId, congregationId },
     });
-    if (!group?.overseerPublisherId) return false;
+    const leaders = [
+      group?.overseerPublisherId,
+      group?.assistantPublisherId,
+    ].filter((x): x is string => !!x);
+    if (leaders.length === 0) return false;
 
     const myPublisher = await this.publisherRepo.findOne({
       where: { congregationId, userId: user.id },
     });
-    return myPublisher?.id === group.overseerPublisherId;
+    return !!myPublisher && leaders.includes(myPublisher.id);
   }
 
   /** Clearing is idempotent — removing a non-existent slot is a no-op. */
@@ -345,4 +558,365 @@ export class CleaningService {
       });
     }
   }
+
+  /**
+   * «Убрано» — or taken back (cleaning R-06). Anybody of the group says it,
+   * as do its leaders, the coordinator and an administrator; with it, what ran
+   * out, for the coordinator to see. From the first day of the week until two
+   * weeks after: not before the cleaning could have been, not a year later.
+   */
+  async markThoroughDone(
+    congregationId: string,
+    dto: MarkThoroughDoneDto,
+    user: AuthenticatedUser,
+  ): Promise<CleaningAssignment> {
+    CleaningService.assertMonday(dto.weekStartDate);
+    const slot = await this.repo.findOne({
+      where: {
+        congregationId,
+        weekStartDate: dto.weekStartDate,
+        slotType: CleaningSlotType.THOROUGH,
+      },
+    });
+    if (!slot || !slot.serviceGroupId) {
+      throw new NotFoundException(
+        refusal(
+          'CLEANING_NOT_ASSIGNED',
+          'No weekly cleaning with a group for this week',
+        ),
+      );
+    }
+    const mine = await this.publisherRepo.findOne({
+      where: { congregationId, userId: user.id },
+      select: { id: true, serviceGroupId: true },
+    });
+    const allowed =
+      (mine && mine.serviceGroupId === slot.serviceGroupId) ||
+      (await this.canPlanThorough(congregationId, slot.serviceGroupId, user));
+    if (!allowed) {
+      throw new ForbiddenException(
+        refusal(
+          'CLEANING_DONE_FORBIDDEN',
+          'Only the group, its leaders or the coordinator can say it is done',
+        ),
+      );
+    }
+    const today = await this.todayOf(congregationId);
+    if (
+      today < dto.weekStartDate ||
+      today > addDays(dto.weekStartDate, DONE_WINDOW_DAYS)
+    ) {
+      throw new BadRequestException(
+        refusal(
+          'CLEANING_DONE_OUT_OF_TIME',
+          'It can be marked from the first day of the week until two weeks after',
+        ),
+      );
+    }
+    const before = {
+      done: !!slot.doneAt,
+      shortage: slot.shortage ?? null,
+    };
+    if (dto.done) {
+      slot.doneAt = slot.doneAt ?? new Date();
+      slot.doneByUserId = slot.doneByUserId ?? user.id;
+      // A second «done» without a note keeps the note somebody left.
+      if (dto.shortage !== undefined) {
+        const note = dto.shortage?.trim();
+        slot.shortage = note ? note : null;
+      }
+    } else {
+      slot.doneAt = null;
+      slot.doneByUserId = null;
+      slot.shortage = null;
+    }
+    const saved = await this.repo.save(slot);
+    // logUpdate writes nothing when nothing changed.
+    await this.auditLog.logUpdate({
+      tenantId: congregationId,
+      entityType: 'cleaning',
+      entityId: saved.id,
+      actorUserId: user.id,
+      before,
+      after: { done: !!saved.doneAt, shortage: saved.shortage ?? null },
+      fields: ['done', 'shortage'],
+    });
+    return saved;
+  }
+
+  private async todayOf(congregationId: string): Promise<string> {
+    const cong = await this.congregationRepo.findOne({
+      where: { id: congregationId },
+      select: { id: true, timezone: true },
+    });
+    return todayIn(new Date(), cong?.timezone || DEFAULT_CONGREGATION_TIMEZONE);
+  }
+
+  /**
+   * «Заполнить квартал» — what it WOULD write (cleaning R-05). Each slot
+   * keeps its own turn: the group after the one that had it last, in the
+   * order of the groups' names, as the one-week hint has always counted.
+   * A week already filled is shown as it is and only moves the turn on; a
+   * week without meetings (a convention) gets nobody after meetings.
+   */
+  async fillPreview(
+    congregationId: string,
+    from: string,
+    weeks = FILL_WEEKS,
+  ): Promise<FillWeek[]> {
+    CleaningService.assertMonday(from);
+    const groups = await this.orderedGroups(congregationId);
+    const span = Array.from({ length: weeks }, (_, i) => addDays(from, i * 7));
+    const rows = await this.repo.find({
+      where: {
+        congregationId,
+        weekStartDate: And(
+          MoreThanOrEqual(from),
+          LessThan(addDays(from, weeks * 7)),
+        ),
+      },
+    });
+    const turn = async (slotType: CleaningSlotType) => {
+      const prior = await this.repo.findOne({
+        where: {
+          congregationId,
+          slotType,
+          weekStartDate: LessThan(from),
+          serviceGroupId: Not(IsNull()),
+        },
+        order: { weekStartDate: 'DESC' },
+      });
+      let idx = prior
+        ? groups.findIndex((g) => g.id === prior.serviceGroupId)
+        : -1;
+      return {
+        next(): string | null {
+          if (groups.length === 0) return null;
+          idx = (idx + 1) % groups.length;
+          return groups[idx].id;
+        },
+        saw(groupId: string | null) {
+          const i = groups.findIndex((g) => g.id === groupId);
+          if (i !== -1) idx = i;
+        },
+      };
+    };
+    const after = await turn(CleaningSlotType.AFTER_MEETING);
+    const weekly = await turn(CleaningSlotType.THOROUGH);
+    const out: FillWeek[] = [];
+    for (const week of span) {
+      // A row without a group is an empty week too (review, 5 December 2026).
+      const has = (t: CleaningSlotType) =>
+        rows.find(
+          (r) =>
+            r.weekStartDate === week && r.slotType === t && r.serviceGroupId,
+        );
+      const gatherings = await this.meetingAttendance.gatheringsForWeek(
+        congregationId,
+        week,
+      );
+      const meetings = gatherings.some(
+        (g) => g.kind === 'midweek' || g.kind === 'weekend',
+      );
+      const a = has(CleaningSlotType.AFTER_MEETING);
+      let afterMeeting: FillWeek['afterMeeting'];
+      if (a) {
+        after.saw(a.serviceGroupId);
+        afterMeeting = { serviceGroupId: a.serviceGroupId, existing: true };
+      } else if (!meetings) {
+        afterMeeting = null;
+      } else {
+        afterMeeting = { serviceGroupId: after.next(), existing: false };
+      }
+      const t = has(CleaningSlotType.THOROUGH);
+      let thorough: FillWeek['thorough'];
+      if (t) {
+        weekly.saw(t.serviceGroupId);
+        thorough = { serviceGroupId: t.serviceGroupId, existing: true };
+      } else {
+        // Not the group that already cleans after the meetings that week,
+        // when there is another (5 December 2026): two cleanings in one week
+        // for one group, and none for the next, is the turn gone wrong.
+        let g = weekly.next();
+        if (g && groups.length > 1 && afterMeeting?.serviceGroupId === g)
+          g = weekly.next();
+        thorough = { serviceGroupId: g, existing: false };
+      }
+      out.push({ weekStartDate: week, afterMeeting, thorough });
+    }
+    return out;
+  }
+
+  /**
+   * Writes what the coordinator kept of the preview — and ONLY into empty
+   * weeks: a week somebody filled meanwhile is left as it is and counted.
+   */
+  async fill(
+    congregationId: string,
+    dto: FillCleaningDto,
+  ): Promise<{ written: number; skipped: number }> {
+    let written = 0;
+    let skipped = 0;
+    const groupIds = new Set(
+      (await this.orderedGroups(congregationId)).map((g) => g.id),
+    );
+    const firstWeek = mondayOf(await this.todayOf(congregationId));
+    const lastWeek = addDays(firstWeek, (FILL_WEEKS * 2 - 1) * 7);
+    for (const item of dto.items) {
+      CleaningService.assertMonday(item.weekStartDate);
+      // A past week is not filled from here, nor one half a year away.
+      if (item.weekStartDate < firstWeek || item.weekStartDate > lastWeek) {
+        throw new BadRequestException(
+          refusal('CLEANING_OUTSIDE_WEEK', 'That week cannot be filled here'),
+        );
+      }
+      if (item.slotType === CleaningSlotType.GENERAL) {
+        throw new BadRequestException(
+          refusal(
+            'CLEANING_GENERAL_IS_EVENT',
+            'The general cleaning is kept in the events now.',
+          ),
+        );
+      }
+      if (!groupIds.has(item.serviceGroupId)) {
+        throw new BadRequestException(
+          refusal('CLEANING_GROUP_UNKNOWN', 'No such service group'),
+        );
+      }
+      const exists = await this.repo.findOne({
+        where: {
+          congregationId,
+          weekStartDate: item.weekStartDate,
+          slotType: item.slotType,
+        },
+      });
+      if (exists?.serviceGroupId) {
+        skipped += 1;
+        continue;
+      }
+      try {
+        await this.setSlot(congregationId, {
+          weekStartDate: item.weekStartDate,
+          slotType: item.slotType,
+          serviceGroupId: item.serviceGroupId,
+        });
+        written += 1;
+      } catch (err) {
+        // Two fills at once: the other one wrote this week first.
+        if ((err as { code?: string }).code === '23505') {
+          skipped += 1;
+          continue;
+        }
+        throw err;
+      }
+    }
+    return { written, skipped };
+  }
+
+  /**
+   * What waits in the cleaning for this person (cleaning R-03, R-05), for
+   * «Нужно сделать»: his group's weekly cleaning without a day, from a week
+   * before it, when he may choose it; and for the coordinator, empty weeks in
+   * the next three.
+   */
+  async waitingFor(
+    congregationId: string,
+    user: AuthenticatedUser,
+    today: string,
+  ): Promise<CleaningWaiting> {
+    const monday = mondayOf(today);
+    const soon = await this.repo.find({
+      where: {
+        congregationId,
+        weekStartDate: And(
+          MoreThanOrEqual(monday),
+          LessThan(addDays(monday, GAP_HORIZON_WEEKS * 7)),
+        ),
+      },
+    });
+
+    let pickDay: CleaningWaiting['pickDay'] = null;
+    for (const s of soon) {
+      if (s.slotType !== CleaningSlotType.THOROUGH) continue;
+      if (!s.serviceGroupId || s.thoroughPlannedAt) continue;
+      // From a week before the week begins until its last day.
+      if (today < addDays(s.weekStartDate, -PICK_LEAD_DAYS)) continue;
+      if (today > addDays(s.weekStartDate, 6)) continue;
+      if (!(await this.isGroupLeader(congregationId, s.serviceGroupId, user)))
+        continue;
+      if (!pickDay || s.weekStartDate < pickDay.weekStartDate)
+        pickDay = { weekStartDate: s.weekStartDate };
+    }
+
+    let gaps: CleaningWaiting['gaps'] = null;
+    // The coordinator's, not every administrator's (cleaning R-05).
+    const coordinates =
+      (await this.responsibilityRepo.count({
+        where: {
+          congregationId,
+          userId: user.id,
+          type: ResponsibilityType.CLEANING_COORDINATOR,
+        },
+      })) > 0;
+    if (coordinates) {
+      const empty: string[] = [];
+      for (let i = 0; i < GAP_HORIZON_WEEKS; i++) {
+        const week = addDays(monday, i * 7);
+        const has = (t: CleaningSlotType) =>
+          soon.some(
+            (r) =>
+              r.weekStartDate === week && r.slotType === t && r.serviceGroupId,
+          );
+        if (!has(CleaningSlotType.THOROUGH)) {
+          empty.push(week);
+          continue;
+        }
+        if (!has(CleaningSlotType.AFTER_MEETING)) {
+          const g = await this.meetingAttendance.gatheringsForWeek(
+            congregationId,
+            week,
+          );
+          if (g.some((x) => x.kind === 'midweek' || x.kind === 'weekend'))
+            empty.push(week);
+        }
+      }
+      if (empty.length) gaps = { count: empty.length, first: empty[0] };
+    }
+    return { pickDay, gaps };
+  }
+
+  /** The overseer or the assistant of the group — not the coordinator. */
+  private async isGroupLeader(
+    congregationId: string,
+    serviceGroupId: string,
+    user: AuthenticatedUser,
+  ): Promise<boolean> {
+    const group = await this.groupRepo.findOne({
+      where: { id: serviceGroupId, congregationId },
+    });
+    const leaders = [
+      group?.overseerPublisherId,
+      group?.assistantPublisherId,
+    ].filter((x): x is string => !!x);
+    if (!leaders.length) return false;
+    const me = await this.publisherRepo.findOne({
+      where: { congregationId, userId: user.id },
+      select: { id: true },
+    });
+    return !!me && leaders.includes(me.id);
+  }
+}
+
+/** dateStr + n days, staying a calendar date. */
+function addDays(dateStr: string, n: number): string {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Monday of the week of a calendar date. */
+function mondayOf(dateStr: string): string {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  const dow = (d.getUTCDay() + 6) % 7;
+  return addDays(dateStr, -dow);
 }

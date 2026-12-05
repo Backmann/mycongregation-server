@@ -881,6 +881,15 @@ async function main() {
     });
   }
 
+  // The weekly cleaning (cleaning R-01, 5 December 2026): the publisher's
+  // group has it in the server's real next week — the server tells Home of
+  // this week's or next week's only, by its own clock, not the browser's.
+  await put('/cleaning', {
+    weekStartDate: iso(addDays(realMonday, 7)),
+    slotType: 'thorough',
+    serviceGroupId: groups[PEOPLE.findIndex((x) => x[0] === 'Анна') % 3],
+    windows: [3, 4],
+  });
   // 7. Two kinds of failure in the journal, so its screen is not empty.
   for (const message of [
     "TypeError: Cannot read properties of undefined (reading 'title')",

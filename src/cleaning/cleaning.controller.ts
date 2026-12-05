@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Patch,
+  Post,
   Put,
   Query,
   UseGuards,
@@ -16,6 +17,9 @@ import { ClearCleaningSlotDto } from './dto/clear-cleaning-slot.dto';
 import { QueryCleaningDto } from './dto/query-cleaning.dto';
 import { QueryCleaningRangeDto } from './dto/query-cleaning-range.dto';
 import { PlanThoroughDto } from './dto/plan-thorough.dto';
+import { FillCleaningDto } from './dto/fill-cleaning.dto';
+import { FillPreviewDto } from './dto/fill-preview.dto';
+import { MarkThoroughDoneDto } from './dto/mark-thorough-done.dto';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { TenantId } from '../common/decorators/tenant-id.decorator';
@@ -88,6 +92,38 @@ export class CleaningController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.service.planGeneral(congregationId, dto, user);
+  }
+
+  /**
+   * «Убрано», or taken back (cleaning R-06). Permission in the service:
+   * anybody of the assigned group, its leaders, the coordinator, an admin.
+   */
+  @Patch('thorough-done')
+  markThoroughDone(
+    @TenantId() congregationId: string,
+    @Body() dto: MarkThoroughDoneDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.markThoroughDone(congregationId, dto, user);
+  }
+
+  /** «Заполнить квартал»: what it would write, nothing written (R-05). */
+  @Get('fill-preview')
+  @UseGuards(ResponsibilityGuard)
+  @RequireResponsibility(ResponsibilityType.CLEANING_COORDINATOR)
+  fillPreview(
+    @TenantId() congregationId: string,
+    @Query() query: FillPreviewDto,
+  ) {
+    return this.service.fillPreview(congregationId, query.from);
+  }
+
+  /** «Заполнить квартал»: writes what was kept, into empty weeks only. */
+  @Post('fill')
+  @UseGuards(ResponsibilityGuard)
+  @RequireResponsibility(ResponsibilityType.CLEANING_COORDINATOR)
+  fill(@TenantId() congregationId: string, @Body() dto: FillCleaningDto) {
+    return this.service.fill(congregationId, dto);
   }
 
   @Delete()

@@ -34,6 +34,6 @@ import { MeetingAttendanceModule } from '../meeting-attendance/meeting-attendanc
   ],
   controllers: [CleaningController],
   providers: [CleaningService, CleaningRemindersService, ResponsibilityGuard],
-  exports: [CleaningRemindersService],
+  exports: [CleaningRemindersService, CleaningService],
 })
 export class CleaningModule {}

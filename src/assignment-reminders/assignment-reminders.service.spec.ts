@@ -466,6 +466,53 @@ describe('the hall after a meeting', () => {
   });
 });
 
+// The weekly cleaning, once its day is chosen (cleaning R-03, 5 December
+// 2026): the evening before, a line of its own with the hour — and worth a
+// letter alone, unlike the cleaning after a meeting.
+describe('the weekly cleaning', () => {
+  const weekly = (over: any = {}) => ({
+    id: 'th1',
+    weekStartDate: MON,
+    slotType: 'thorough',
+    serviceGroupId: 'g1',
+    // Sat 24 October 2026, 15:00 in Berlin.
+    thoroughPlannedAt: new Date('2026-10-24T13:00:00Z'),
+    ...over,
+  });
+
+  it('is in the digest the evening before, with its hour', async () => {
+    const { svc, sent, marks } = build({ parts: [], cleaning: [weekly()] });
+    await svc.sendDigests('cong-1', '2026-10-23');
+    expect(sent).toHaveLength(1);
+    expect(sent[0].title).toBe('Завтра у вас');
+    expect(sent[0].body).toBe(
+      'Сб 24 октября, 15:00: еженедельная уборка зала (ваша группа)',
+    );
+    expect(marks).toEqual([]);
+  });
+
+  it('is said only the evening before', async () => {
+    const { svc, sent } = build({ parts: [], cleaning: [weekly()] });
+    await svc.sendDigests('cong-1', '2026-10-22');
+    expect(sent).toHaveLength(0);
+  });
+
+  it('alone, it is worth a letter', async () => {
+    const { svc, sent } = build({ parts: [], cleaning: [weekly()] });
+    await svc.sendDigests('cong-1', '2026-10-23');
+    expect(sent[0].emailFallback).toBe(true);
+  });
+
+  it('says nothing while no day is chosen', async () => {
+    const { svc, sent } = build({
+      parts: [],
+      cleaning: [weekly({ thoroughPlannedAt: null })],
+    });
+    await svc.sendDigests('cong-1', '2026-10-23');
+    expect(sent).toHaveLength(0);
+  });
+});
+
 // Until 3 October 2026 a brother sent to give a talk elsewhere heard nothing.
 describe('a talk in another congregation', () => {
   const talk = (over: any = {}) => ({

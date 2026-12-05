@@ -63,6 +63,19 @@ export class CleaningAssignment {
   @Column({ type: 'timestamptz', nullable: true })
   thoroughPlannedAt!: Date | null;
 
+  /**
+   * «Убрано» (cleaning R-06, 5 December 2026): when somebody of the group
+   * said the weekly cleaning is done, who, and what ran out. THOROUGH only.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  doneAt!: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  doneByUserId!: string | null;
+
+  @Column({ type: 'varchar', length: 300, nullable: true })
+  shortage!: string | null;
+
   @ManyToOne(() => ServiceGroup, { onDelete: 'SET NULL', nullable: true })
   @JoinColumn({ name: 'service_group_id' })
   serviceGroup!: ServiceGroup | null;
