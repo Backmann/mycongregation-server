@@ -222,10 +222,12 @@ export class TerritoryDutyService {
         returned_on: string | null;
         transferred: boolean;
         method: string | null;
+        ended_month_only: boolean;
       }[]
     >(
       `SELECT t.number, a.assigned_on::text, a.completed_on::text,
-              a.returned_on::text, a.transferred, a.method
+              a.returned_on::text, a.transferred, a.method,
+              a.ended_month_only
          FROM territory_assignments a
          JOIN territories t ON t.id = a.territory_id
         WHERE a.congregation_id = $1 AND a.publisher_id = $2
@@ -250,6 +252,8 @@ export class TerritoryDutyService {
         returnedOn: r.returned_on,
         transferred: r.transferred,
         method: r.method,
+        // Only the month is known (R-68): the screen prints the month.
+        monthOnly: r.ended_month_only,
       })),
       progress: await this.progressOf(tenantId, held),
     };

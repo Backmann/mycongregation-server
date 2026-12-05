@@ -17,11 +17,13 @@ import {
 import { TerritoryNoCall } from '../entities/territory-no-call.entity';
 import { TerritorySettings } from '../entities/territory-settings.entity';
 import { Publisher } from '../entities/publisher.entity';
+import { PublisherStatus } from '../common/enums/publisher-status.enum';
 import { ServiceGroup } from '../entities/service-group.entity';
 import { Congregation } from '../entities/congregation.entity';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { refusal } from '../common/errors/refusal';
+import { linesKeptFrom, namesKeptFrom } from './territory-retention';
 import { NO_CALL_REVIEW_DAYS } from './territory-no-calls.service';
 import { todayIn } from '../common/congregation-clock';
 import { TerritoryAccessService } from './territory-access.service';
@@ -439,6 +441,8 @@ export class TerritoriesService {
             completedOn:
               x.completedOn && x.completedOn <= to ? x.completedOn : null,
             method: x.completedOn && x.completedOn <= to ? x.method : null,
+            // Known only to the month (4 December 2026): printed as the month.
+            monthOnly: x.endedMonthOnly,
           })),
         };
       }),
@@ -500,6 +504,31 @@ export class TerritoriesService {
     if (dto.kind !== undefined)
       t.kind = (dto.kind as Territory['kind']) ?? null;
     if (dto.note !== undefined) t.note = dto.note?.trim() || null;
+    // Last worked before the years the S-13 keeps names for (4 December 2026):
+    // from the paper sheet, no line and no name. Within the five years dates
+    // are kept, and before the kept years — a later day is a line of the S-13.
+    const lastBefore = t.lastCompletedOn;
+    if (dto.lastCompletedOn !== undefined) {
+      if (dto.lastCompletedOn !== null) {
+        const today = await this.today(tenantId);
+        if (
+          dto.lastCompletedOn < linesKeptFrom(today) ||
+          dto.lastCompletedOn >= namesKeptFrom(today)
+        ) {
+          throw new BadRequestException(
+            refusal(
+              'TERRITORY_LAST_WORKED_RANGE',
+              'Only before the kept service years and within five years.',
+              {
+                from: linesKeptFrom(today),
+                before: namesKeptFrom(today),
+              },
+            ),
+          );
+        }
+      }
+      t.lastCompletedOn = dto.lastCompletedOn;
+    }
     try {
       await this.territories.save(t);
     } catch (e) {
@@ -518,6 +547,9 @@ export class TerritoriesService {
         before,
         after: { number: t.number, locality: t.locality, kind: t.kind },
         noteChanged: noteBefore !== t.note,
+        ...(lastBefore !== t.lastCompletedOn
+          ? { lastCompleted: { before: lastBefore, after: t.lastCompletedOn } }
+          : {}),
       },
     });
     return {
@@ -527,6 +559,7 @@ export class TerritoriesService {
       kind: t.kind,
       category: t.category,
       note: t.note,
+      lastCompletedOn: t.lastCompletedOn,
     };
   }
 
@@ -652,9 +685,33 @@ export class TerritoriesService {
       user.congregationId,
       [t.id],
     );
+    // Whether the one holding it may keep it for working again (4 December
+    // 2026): a yes or no, never why — someone who left, or is not given new
+    // territories now, is the elders' matter.
+    const open = history.find((a) => !a.completedOn && !a.returnedOn);
+    const card = open?.publisherId
+      ? await this.publishers.findOne({
+          where: { id: open.publisherId, congregationId: user.congregationId },
+          withDeleted: true,
+          select: {
+            id: true,
+            isActive: true,
+            removedAt: true,
+            deletedAt: true,
+            status: true,
+          },
+        })
+      : null;
+    const holderMayKeep =
+      !!card &&
+      card.isActive &&
+      !card.removedAt &&
+      !card.deletedAt &&
+      card.status !== PublisherStatus.INACTIVE;
     return {
       ...t,
       lastWorkedOn,
+      holderMayKeep,
       // A decided re-cutting waits for it: not «kept for working again».
       awaitsRecut: waits.size > 0,
       assignments: history,

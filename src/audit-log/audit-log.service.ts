@@ -337,6 +337,13 @@ export class AuditLogService {
     actorUserId?: string | null;
     subjectId?: string | null;
     detail: Record<string, any>;
+    /**
+     * What the step took away, so «Отменить» can put it back (a territory's
+     * walk marks when it comes back, 4 December 2026). Kept as the entry's
+     * «before», as logEvent keeps it: never drawn, cleared with a person's
+     * data.
+     */
+    kept?: Record<string, any>;
   }): Promise<void> {
     await this.auditRepo.save(
       this.auditRepo.create({
@@ -346,7 +353,7 @@ export class AuditLogService {
         action: opts.action,
         ...this.actorOf(opts.actorUserId),
         subjectId: opts.subjectId ?? null,
-        beforeJson: null,
+        beforeJson: opts.kept ? JSON.stringify(opts.kept) : null,
         afterJson: JSON.stringify(opts.detail),
         changedFields: [],
       }),
@@ -437,7 +444,8 @@ export class AuditLogService {
    * place's note, and an entry for a whole place names nobody as its
    * subject, so an erasure request would not find it. The entry itself,
    * and its plain facts, stay for the journal's year. A deleted day or week
-   * of the stand's layout keeps its snapshot the same way (3 December 2026).
+   * of the stand's layout keeps its snapshot the same way (3 December 2026),
+   * and so does a territory line ended or removed (4 December 2026).
    */
   async forgetDutySnapshots(): Promise<number> {
     const result = await this.auditRepo
@@ -445,8 +453,11 @@ export class AuditLogService {
       .update()
       .set({ beforeJson: null })
       .where(
-        `entity_type IN ('duty', 'pioneer_school_duty', 'cart_day', 'cart_week')
-         AND action IN ('DELETE', 'RESTORE')
+        `((entity_type IN ('duty', 'pioneer_school_duty', 'cart_day', 'cart_week')
+           AND action IN ('DELETE', 'RESTORE'))
+          -- A territory line's walk marks kept for «Отменить» of its end or
+          -- its removal (4 December 2026): ten minutes' use, let go after a day.
+          OR entity_type = 'territory_assignment')
          AND before_json IS NOT NULL AND created_at < now() - interval '1 day'`,
       )
       .execute();

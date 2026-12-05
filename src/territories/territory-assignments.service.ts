@@ -6,7 +6,14 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, IsNull, MoreThanOrEqual, Not, Repository } from 'typeorm';
+import {
+  In,
+  IsNull,
+  LessThan,
+  MoreThanOrEqual,
+  Not,
+  Repository,
+} from 'typeorm';
 import { Territory } from '../entities/territory.entity';
 import {
   TerritoryAssignment,
@@ -170,6 +177,26 @@ export class TerritoryAssignmentsService {
         WHERE congregation_id = $1 AND publisher_id = $2 AND closed_at IS NULL`,
       [tenantId, line.publisherId, userId],
     );
+  }
+
+  /**
+   * The walk marks of a line, whole, before they go when it comes back:
+   * kept in the journal so «Отменить» right after can put them back
+   * (independent review, 4 December 2026).
+   */
+  private async marksOf(
+    assignmentId: string,
+  ): Promise<Record<string, Record<string, unknown>[]>> {
+    const out: Record<string, Record<string, unknown>[]> = {};
+    for (const [key, table] of MARK_TABLES) {
+      // A division removed a moment ago too: its own «Отменить» lives on.
+      const rows = await this.assignments.manager.find(table, {
+        where: { assignmentId },
+        withDeleted: true,
+      });
+      if (rows.length) out[key] = rows as unknown as Record<string, unknown>[];
+    }
+    return out;
   }
 
   private async forgetMarks(assignmentId: string): Promise<void> {
@@ -650,6 +677,51 @@ export class TerritoryAssignmentsService {
       select: { id: true, number: true, locality: true, category: true },
     });
     const byId = new Map(terr.map((t) => [t.id, t]));
+    // Whom a territory still in someone's hands belongs to now (4 December
+    // 2026): left the congregation — said, so the territory is taken back;
+    // not given new ones — said without the reason, which is the elders' to
+    // know (whether he is inactive is never named to the territory servant).
+    const holderIds = [
+      ...new Set(
+        open.map((a) => a.publisherId).filter((x): x is string => !!x),
+      ),
+    ];
+    const holders = new Map(
+      (holderIds.length
+        ? await this.publishers.find({
+            where: { id: In(holderIds), congregationId: tenantId },
+            withDeleted: true,
+            select: {
+              id: true,
+              isActive: true,
+              removedAt: true,
+              deletedAt: true,
+              status: true,
+            },
+          })
+        : []
+      ).map((p) => [p.id, p]),
+    );
+    const tz = (
+      await this.congregations.findOne({
+        where: { id: tenantId },
+        select: { id: true, timezone: true },
+      })
+    )?.timezone;
+    const stateOf = (
+      publisherId: string | null,
+    ): { holderState: 'left' | 'paused' | null; leftOn: string | null } => {
+      if (!publisherId) return { holderState: null, leftOn: null };
+      const p = holders.get(publisherId);
+      if (!p || p.removedAt || p.deletedAt || !p.isActive) {
+        const at = p?.removedAt ?? p?.deletedAt ?? null;
+        return { holderState: 'left', leftOn: at ? todayIn(at, tz) : null };
+      }
+      if (p.status === PublisherStatus.INACTIVE) {
+        return { holderState: 'paused', leftOn: null };
+      }
+      return { holderState: null, leftOn: null };
+    };
     const waits = await awaitingRecut(this.assignments.manager, tenantId, [
       ...byId.keys(),
     ]);
@@ -716,6 +788,8 @@ export class TerritoryAssignmentsService {
             extended: a.extended,
             paperWanted: !!a.paperWantedAt,
             awaitsRecut: waits.has(t.id),
+            imported: a.imported,
+            ...stateOf(a.publisherId),
           };
         }),
       history: kept.map((a) => ({
@@ -724,6 +798,64 @@ export class TerritoryAssignmentsService {
         assignedOn: a.assignedOn,
         completedOn: a.completedOn,
         returnedOn: a.returnedOn,
+      })),
+    };
+  }
+
+  /**
+   * «Сверить перенесённые» (4 December 2026, R-68): lines brought over from
+   * the paper S-13 that are still open and whose day to return them by has
+   * passed, or was never written. Answered with the usual «обработан»,
+   * «вернули» and «продлить», which tell the holder nothing; a line leaves
+   * this list by itself once it is answered.
+   */
+  async reconcile(user: AuthenticatedUser) {
+    await this.mustKeepOpen(user);
+    const tenantId = user.congregationId;
+    const today = await this.today(tenantId);
+    const lines = await this.assignments.find({
+      where: [
+        {
+          congregationId: tenantId,
+          imported: true,
+          completedOn: IsNull(),
+          returnedOn: IsNull(),
+          dueOn: LessThan(today),
+        },
+        {
+          congregationId: tenantId,
+          imported: true,
+          completedOn: IsNull(),
+          returnedOn: IsNull(),
+          dueOn: IsNull(),
+        },
+      ],
+      order: { dueOn: 'ASC', assignedOn: 'ASC' },
+    });
+    const terr = new Map(
+      (lines.length
+        ? await this.territories.find({
+            where: {
+              congregationId: tenantId,
+              id: In([...new Set(lines.map((a) => a.territoryId))]),
+            },
+            select: { id: true, number: true, locality: true },
+          })
+        : []
+      ).map((t) => [t.id, t]),
+    );
+    return {
+      today,
+      lines: lines.map((a) => ({
+        assignmentId: a.id,
+        territoryId: a.territoryId,
+        number: terr.get(a.territoryId)?.number ?? '?',
+        locality: terr.get(a.territoryId)?.locality ?? null,
+        publisherId: a.publisherId,
+        holderName: a.holderName,
+        forGroupName: a.forGroupName,
+        assignedOn: a.assignedOn,
+        dueOn: a.dueOn,
       })),
     };
   }
@@ -1052,12 +1184,13 @@ export class TerritoryAssignmentsService {
     id: string,
     dto: CompleteAssignmentDto,
   ) {
-    const { a } = await this.openFor(user, id);
+    const { a, keeps } = await this.openFor(user, id);
     const today = await this.today(user.congregationId);
-    const on = dto.completedOn ?? today;
+    const on = this.endDay(dto.completedOn ?? today, dto.monthOnly, a, keeps);
     if (on > today) throw this.dates('worked in the future');
     if (on < a.assignedOn) throw this.dates('worked before given out');
     a.completedOn = on;
+    a.endedMonthOnly = dto.monthOnly === true;
     a.method = (dto.method as TerritoryMethod) ?? 'door_to_door';
     // Kept for working again: the same holder, a new line from the same day,
     // a new term — in one transaction with the end of the old one.
@@ -1136,12 +1269,25 @@ export class TerritoryAssignmentsService {
       // Pressed twice: the second finds the new line already open.
       this.refused(e);
     }
+    const marks = await this.marksOf(saved.id);
     await this.forgetMarks(saved.id);
-    await this.log(user, saved, 'UPDATE', {
-      completedOn: on,
-      method: a.method,
-      ...(dto.again ? { again: true } : {}),
-    });
+    let released: string[] = [];
+    try {
+      released = await this.releaseMeetings(user, saved.territoryId);
+    } finally {
+      // Written whatever the meetings did: the end and its «Отменить».
+      await this.log(
+        user,
+        saved,
+        'UPDATE',
+        {
+          completedOn: on,
+          method: a.method,
+          ...(dto.again ? { again: true } : {}),
+        },
+        dto.again ? undefined : { ended: true, marks, released },
+      );
+    }
     if (again) {
       await this.log(user, again, 'CREATE', {
         assignedOn: on,
@@ -1149,7 +1295,6 @@ export class TerritoryAssignmentsService {
         again: true,
       });
     }
-    await this.releaseMeetings(user, saved.territoryId);
     return again ?? saved;
   }
 
@@ -1171,15 +1316,154 @@ export class TerritoryAssignmentsService {
       );
     }
     const today = await this.today(user.congregationId);
-    const on = dto.returnedOn ?? today;
+    const on = this.endDay(dto.returnedOn ?? today, dto.monthOnly, a, keeps);
     if (on > today) throw this.dates('returned in the future');
     if (on < a.assignedOn) throw this.dates('returned before given out');
     a.returnedOn = on;
+    a.endedMonthOnly = dto.monthOnly === true;
     const saved = await this.assignments.save(a);
+    const marks = await this.marksOf(saved.id);
     await this.forgetMarks(saved.id);
-    await this.log(user, saved, 'UPDATE', { returnedOn: on });
-    await this.releaseMeetings(user, saved.territoryId);
+    let released: string[] = [];
+    try {
+      released = await this.releaseMeetings(user, saved.territoryId);
+    } finally {
+      await this.log(
+        user,
+        saved,
+        'UPDATE',
+        { returnedOn: on },
+        { ended: true, marks, released },
+      );
+    }
     return saved;
+  }
+
+  /**
+   * The end written within the last minutes, with what it took away — or
+   * null: «Отменить» and «Изменить» right after «Обработан» / «Вернуть»
+   * (4 December 2026). Only while the end is the line's last word.
+   */
+  private async freshEnd(a: TerritoryAssignment): Promise<{
+    marks?: Record<string, Record<string, unknown>[]>;
+    released?: string[];
+  } | null> {
+    if (!a.completedOn && !a.returnedOn) return null;
+    const last = await this.assignments.manager.findOne(AuditLog, {
+      where: {
+        congregationId: a.congregationId,
+        entityType: 'territory_assignment',
+        entityId: a.id,
+      },
+      order: { createdAt: 'DESC' },
+    });
+    if (!last || last.action !== 'UPDATE' || !last.beforeJson) return null;
+    if (Date.now() - last.createdAt.getTime() > LINE_UNDO_MS) return null;
+    const kept = JSON.parse(last.beforeJson) as {
+      ended?: boolean;
+      marks?: Record<string, Record<string, unknown>[]>;
+      released?: string[];
+    };
+    return kept.ended ? kept : null;
+  }
+
+  /**
+   * «Отменить» right after «Обработан» or «Вернуть» (independent review,
+   * 4 December 2026): the line held again as it was — its walk marks back,
+   * the meetings that lost the territory given it again and their conductor
+   * told. Within ten minutes, while nobody has given the territory out since.
+   * Not after «оставить для повторной обработки»: that made a new line.
+   */
+  async unend(user: AuthenticatedUser, id: string) {
+    await this.mustKeepOpen(user);
+    const tenantId = user.congregationId;
+    const a = await this.assignments.findOne({
+      where: { id, congregationId: tenantId },
+    });
+    if (!a) throw new NotFoundException('Assignment not found');
+    if (!a.completedOn && !a.returnedOn) return a;
+    const kept = await this.freshEnd(a);
+    if (!kept) {
+      throw new ConflictException(
+        refusal(
+          'TERRITORY_END_UNDO_EXPIRED',
+          'Too long since it came back; correct the line instead.',
+        ),
+      );
+    }
+    const before = TerritoryAssignmentsService.facts(a);
+    let done = false;
+    try {
+      await this.assignments.manager.transaction(async (m) => {
+        const [still] = await m.query<{ id: string; number: string }[]>(
+          `SELECT id, number FROM territories
+            WHERE id = $1 AND congregation_id = $2 AND archived_at IS NULL
+            FOR SHARE`,
+          [a.territoryId, tenantId],
+        );
+        if (!still) throw new NotFoundException('Territory not found');
+        // Not onto a territory held back for a join meanwhile, as when it is
+        // given out. Not checked: whether he may be given one now — he held
+        // it a minute ago, and a paused holder keeps what he holds.
+        await mustNotBeHeldBack(m, tenantId, still.id, still.number, false);
+        // Two «Отменить» at once: the second finds it held and does nothing.
+        const [line] = await m.query<{ ended: boolean }[]>(
+          `SELECT (completed_on IS NOT NULL OR returned_on IS NOT NULL) AS ended
+             FROM territory_assignments
+            WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+          [a.id],
+        );
+        if (!line?.ended) return;
+        done = true;
+        a.completedOn = null;
+        a.returnedOn = null;
+        a.method = null;
+        a.endedMonthOnly = false;
+        await m.save(a);
+        for (const [key, table] of MARK_TABLES) {
+          const rows = kept.marks?.[key] ?? [];
+          if (rows.length) await m.insert(table, rows as never);
+        }
+      });
+    } catch (e) {
+      this.refused(e);
+    }
+    if (!done) return a;
+    await this.log(user, a, 'UPDATE', {
+      correction: true,
+      undone: true,
+      before,
+      after: TerritoryAssignmentsService.facts(a),
+    });
+    await this.retieMeetings(user, a.territoryId, kept.released ?? []);
+    return a;
+  }
+
+  /**
+   * The day a territory was worked or handed back. «Помню только месяц»
+   * (4 December 2026) is a keeper's word, sent as the month's first day: the
+   * line keeps that day — or the day it was given out, when that was later in
+   * the same month — and says the month alone.
+   */
+  private endDay(
+    day: string,
+    monthOnly: boolean | undefined,
+    a: Pick<TerritoryAssignment, 'assignedOn'>,
+    keeps: boolean,
+  ): string {
+    if (!monthOnly) return day;
+    if (!keeps) {
+      throw new ForbiddenException(
+        refusal(
+          'TERRITORY_ASK_KEEPER',
+          'Only the territory servant records a month without its day.',
+        ),
+      );
+    }
+    if (!day.endsWith('-01')) throw this.dates('a month is its first day');
+    return a.assignedOn > day && a.assignedOn.slice(0, 7) === day.slice(0, 7)
+      ? a.assignedOn
+      : day;
   }
 
   /**
@@ -1233,8 +1517,12 @@ export class TerritoryAssignmentsService {
     const today = await this.today(user.congregationId);
     const keptStart = namesKeptFrom(today);
     const end = a.completedOn ?? a.returnedOn ?? null;
-    if (end !== null && end < keptStart) throw this.pastKept();
-    return { a, today, keptStart };
+    // An end written a minute ago is corrected whatever its day: «Изменить»
+    // right after (a line from paper may end years back).
+    const fresh =
+      end !== null && end < keptStart && (await this.freshEnd(a)) !== null;
+    if (end !== null && end < keptStart && !fresh) throw this.pastKept();
+    return { a, today, keptStart, fresh };
   }
 
   private pastKept(): BadRequestException {
@@ -1257,22 +1545,28 @@ export class TerritoryAssignmentsService {
       completedOn: a.completedOn,
       returnedOn: a.returnedOn,
       method: a.method,
+      monthOnly: a.endedMonthOnly,
     };
   }
 
   async edit(user: AuthenticatedUser, id: string, dto: EditAssignmentDto) {
-    const { a, today, keptStart } = await this.correctable(user, id);
+    const { a, today, keptStart, fresh } = await this.correctable(user, id);
     const tenantId = user.congregationId;
     const before = TerritoryAssignmentsService.facts(a);
     const oldPublisherId = a.publisherId;
     const oldAssignedOn = a.assignedOn;
     const oldDueOn = a.dueOn;
     const wasHeld = !a.completedOn && !a.returnedOn;
+    // The end as it was: sent again unchanged (a correction of the holder or
+    // the day given out), «only the month» stays as it was.
+    const oldEnd = a.completedOn ?? a.returnedOn;
+    const oldMonthOnly = a.endedMonthOnly;
     if (dto.reopen) {
       a.completedOn = null;
       a.returnedOn = null;
       a.method = null;
       a.transferred = false;
+      a.endedMonthOnly = false;
     }
     if (dto.assignedOn !== undefined) a.assignedOn = dto.assignedOn;
     if (dto.dueOn !== undefined) a.dueOn = dto.dueOn;
@@ -1288,6 +1582,19 @@ export class TerritoryAssignmentsService {
       a.returnedOn = dto.returnedOn;
       a.completedOn = null;
       a.method = null;
+    }
+    // A new end day is exact unless said otherwise; the month alone is its
+    // first day, or the day given out later in that month (4 December 2026).
+    if (dto.completedOn !== undefined || dto.returnedOn !== undefined) {
+      const endOn = (a.completedOn ?? a.returnedOn)!;
+      if (dto.monthOnly === undefined && endOn === oldEnd) {
+        a.endedMonthOnly = oldMonthOnly;
+      } else {
+        const fixed = this.endDay(endOn, dto.monthOnly, a, true);
+        if (a.completedOn) a.completedOn = fixed;
+        else a.returnedOn = fixed;
+        a.endedMonthOnly = dto.monthOnly === true;
+      }
     }
     const end = a.completedOn ?? a.returnedOn;
     const open = !end;
@@ -1348,7 +1655,7 @@ export class TerritoryAssignmentsService {
       throw this.dates('future');
     }
     if (end && end < a.assignedOn) throw this.dates('ends before it starts');
-    if (end && end < keptStart) throw this.pastKept();
+    if (end && end < keptStart && !fresh) throw this.pastKept();
     if (a.dueOn && a.dueOn <= a.assignedOn) {
       throw this.dates('due before given out');
     }
@@ -1852,7 +2159,9 @@ export class TerritoryAssignmentsService {
           tenantId,
           userIds: [conductor.userId],
           kind: 'territory_meeting_dropped',
-          key: `territory-meeting-dropped:${m.id}:${territoryId}`,
+          // Once per taking off: after «Отменить» it may be taken off again,
+          // and the conductor must hear that too (review, 4 December 2026).
+          key: `territory-meeting-dropped:${m.id}:${territoryId}:${Date.now()}`,
           text: (lang) => meetingDroppedWords(t.number, date, lang),
           data: { type: 'territory', territoryId },
         });
@@ -2259,6 +2568,7 @@ export class TerritoryAssignmentsService {
       action,
       actorUserId: user.id,
       detail: facts,
+      ...(kept ? { kept } : {}),
     });
   }
 }

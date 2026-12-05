@@ -502,6 +502,16 @@ export class TerritoriesController {
     return this.given.remove(user, id);
   }
 
+  /** «Отменить» right after «Обработан» / «Вернуть»: held again, marks back. */
+  @Post('assignments/:id/unend')
+  @HttpCode(200)
+  unendAssignment(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.given.unend(user, id);
+  }
+
   /** «Отменить» after removing a line: the same line, within minutes. */
   @Post('assignments/:id/restore')
   @HttpCode(200)
@@ -670,6 +680,12 @@ export class TerritoriesController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.service.restore(user, id);
+  }
+
+  /** «Сверить перенесённые» (4 December 2026, R-68). */
+  @Get('reconcile')
+  reconcile(@CurrentUser() user: AuthenticatedUser) {
+    return this.given.reconcile(user);
   }
 
   /** «Выдача и приём»: people, what is out, who had what (13 November 2026). */

@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { Harness, startHarness } from './harness';
 import { RetentionService } from '../../src/retention/retention.service';
 import { AuditLog } from '../../src/entities/audit-log.entity';
+import { AuditLogService } from '../../src/audit-log/audit-log.service';
 import { TerritoryRemindersService } from '../../src/territories/territory-reminders.service';
 import { InactiveHoldsService } from '../../src/tasks/inactive-holds.service';
 import {
@@ -124,6 +125,9 @@ describe('territory assignments (real database)', () => {
     await h.sql(`DELETE FROM field_service_meetings`);
     await h.sql(`DELETE FROM notification_outbox`);
     await h.sql(`UPDATE publishers SET removed_at = NULL`);
+    await h.sql(
+      `DELETE FROM responsibilities WHERE type IN ('territory_servant_assistant', 'service_overseer')`,
+    );
     await h.sql(`DELETE FROM territory_settings`);
     await h.sql(`DELETE FROM territory_assignments`);
     await h.sql(`DELETE FROM territory_no_calls`);
@@ -907,6 +911,299 @@ describe('territory assignments (real database)', () => {
     expect((await h.as(null).get(`/territory-links/${forged}`)).status).toBe(
       404,
     );
+  });
+
+  describe('reconciling lines brought over from paper (4 December 2026, R-68)', () => {
+    const imported = async (
+      publisherId: string | null,
+      assignedOn: string,
+      dueOn: string | null,
+    ) =>
+      (
+        await h.sql<{ id: string }>(
+          `INSERT INTO territory_assignments
+             (congregation_id, territory_id, publisher_id, holder_name, assigned_on, due_on, imported)
+           VALUES ($1, $2, $3, 'Держатель Тест', $4, $5, true) RETURNING id`,
+          [congregationId, territoryId, publisherId, assignedOn, dueOn],
+        )
+      )[0].id;
+    const list = async () =>
+      (
+        (await h.as('keeper').get('/territories/reconcile')).body as {
+          lines: { assignmentId: string; dueOn: string | null }[];
+        }
+      ).lines.map((l) => l.assignmentId);
+
+    it('lists only open lines from paper whose day has passed or was never written; keepers only', async () => {
+      await verify();
+      const late = await imported(
+        card.holder,
+        addDays(today, -200),
+        addDays(today, -80),
+      );
+      expect(await list()).toEqual([late]);
+      expect((await h.as('holder').get('/territories/reconcile')).status).toBe(
+        403,
+      );
+      // Not one given out in the app, nor one still within its day.
+      await h.sql(
+        `UPDATE territory_assignments SET imported = false WHERE id = $1`,
+        [late],
+      );
+      expect(await list()).toEqual([]);
+      await h.sql(
+        `UPDATE territory_assignments SET imported = true, due_on = $2 WHERE id = $1`,
+        [late, addDays(today, 5)],
+      );
+      expect(await list()).toEqual([]);
+      await h.sql(
+        `UPDATE territory_assignments SET due_on = NULL WHERE id = $1`,
+        [late],
+      );
+      expect(await list()).toEqual([late]);
+      // Answered — it leaves the list by itself, and the holder hears nothing.
+      const back = await h
+        .as('keeper')
+        .post(`/territories/assignments/${late}/return`, {
+          returnedOn: addDays(today, -30),
+        });
+      expect(back.status).toBe(200);
+      expect(await list()).toEqual([]);
+      expect(await outbox('territory_assigned')).toEqual([]);
+    });
+
+    it("«Помню только месяц»: the month's first day, or the day given out later that month; keepers only; the S-13 says so", async () => {
+      await verify();
+      const given = addDays(today, -200);
+      const month = given.slice(0, 7);
+      const a = await imported(card.holder, given, addDays(today, -80));
+      // The holder may not say «only the month».
+      const own = await h
+        .as('holder')
+        .post(`/territories/assignments/${a}/complete`, {
+          completedOn: `${month}-01`,
+          monthOnly: true,
+        });
+      expect(own.status).toBe(403);
+      // A month is its first day.
+      const odd = await h
+        .as('keeper')
+        .post(`/territories/assignments/${a}/complete`, {
+          completedOn: `${month}-02`,
+          monthOnly: true,
+        });
+      expect(odd.status).toBe(400);
+      const done = await h
+        .as('keeper')
+        .post(`/territories/assignments/${a}/complete`, {
+          completedOn: `${month}-01`,
+          monthOnly: true,
+        });
+      expect(done.status).toBe(200);
+      const [row] = await h.sql<{ completed: string; month: boolean }>(
+        `SELECT completed_on::text AS completed, ended_month_only AS month FROM territory_assignments WHERE id = $1`,
+        [a],
+      );
+      // Given out in that same month after its first day: that day, not before it.
+      expect(row).toEqual({
+        completed: given,
+        month: true,
+      });
+      const year = serviceYearOf(given);
+      const s13 = (
+        await h.as('keeper').get(`/territories/s13?serviceYear=${year}`)
+      ).body as {
+        territories: { assignments: { monthOnly: boolean }[] }[];
+      };
+      expect(
+        s13.territories.flatMap((t) => t.assignments).some((x) => x.monthOnly),
+      ).toBe(true);
+      // The holder's name corrected, the end sent again as it was (the
+      // record sheet sends it all): still «only the month».
+      const same = await h.as('keeper').patch(`/territories/assignments/${a}`, {
+        holderName: 'Держатель Другой',
+        completedOn: given,
+      });
+      expect(same.status).toBe(200);
+      const [kept] = await h.sql<{ month: boolean }>(
+        `SELECT ended_month_only AS month FROM territory_assignments WHERE id = $1`,
+        [a],
+      );
+      expect(kept.month).toBe(true);
+      // Corrected to an exact day: no longer «only the month».
+      const fix = await h.as('keeper').patch(`/territories/assignments/${a}`, {
+        completedOn: addDays(given, 3),
+      });
+      expect(fix.status).toBe(200);
+      const [after] = await h.sql<{ month: boolean }>(
+        `SELECT ended_month_only AS month FROM territory_assignments WHERE id = $1`,
+        [a],
+      );
+      expect(after.month).toBe(false);
+    });
+
+    it("a month before the day given out stays the month's first day when given out on another month", async () => {
+      await verify();
+      const given = addDays(today, -200);
+      const later = addDays(given, 45).slice(0, 7);
+      const a = await imported(card.holder, given, addDays(today, -80));
+      const done = await h
+        .as('keeper')
+        .post(`/territories/assignments/${a}/return`, {
+          returnedOn: `${later}-01`,
+          monthOnly: true,
+        });
+      expect(done.status).toBe(200);
+      const [row] = await h.sql<{ back: string }>(
+        `SELECT returned_on::text AS back FROM territory_assignments WHERE id = $1`,
+        [a],
+      );
+      expect(row.back).toBe(`${later}-01`);
+    });
+  });
+
+  it('the desk says a holder has left, and of one not given new ones says only that', async () => {
+    await verify();
+    const a = await giveToHolder();
+    const state = async () =>
+      (
+        (await h.as('keeper').get('/territories/desk')).body as {
+          out: {
+            assignmentId: string;
+            holderState: string | null;
+            leftOn: string | null;
+          }[];
+        }
+      ).out.find((o) => o.assignmentId === a.id)!;
+    // The card says only yes or no to «оставить у него».
+    const mayKeep = async () =>
+      (
+        (await h.as('keeper').get(`/territories/${territoryId}`)).body as {
+          holderMayKeep: boolean;
+        }
+      ).holderMayKeep;
+    expect(await state()).toMatchObject({ holderState: null, leftOn: null });
+    expect(await mayKeep()).toBe(true);
+    await h.sql(`UPDATE publishers SET status = 'inactive' WHERE id = $1`, [
+      card.holder,
+    ]);
+    expect(await state()).toMatchObject({
+      holderState: 'paused',
+      leftOn: null,
+    });
+    expect(await mayKeep()).toBe(false);
+    await h.sql(
+      `UPDATE publishers SET status = NULL, removed_at = $2 WHERE id = $1`,
+      [card.holder, `${addDays(today, -6)}T12:00:00Z`],
+    );
+    expect(await state()).toMatchObject({
+      holderState: 'left',
+      leftOn: addDays(today, -6),
+    });
+    expect(await mayKeep()).toBe(false);
+  });
+
+  it("Monday's word: to the territory servant and his assistant only, counts only, nothing in an empty week", async () => {
+    await verify();
+    const reminders = h.app.get(TerritoryRemindersService);
+    // The next Monday at noon, Berlin.
+    const d = new Date(`${today}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + ((8 - d.getUTCDay()) % 7 || 7));
+    const monday = d.toISOString().slice(0, 10);
+    const week = () =>
+      h.sql<{ user_id: string; body: string }>(
+        `SELECT user_id, body FROM notification_outbox WHERE kind = 'territory_week'`,
+      );
+    // Nothing waits: nothing is sent.
+    await reminders.forCongregation(
+      congregationId,
+      new Date(`${monday}T10:00:00Z`),
+    );
+    expect(await week()).toEqual([]);
+    const assistant = await userOf('overseer');
+    // The service overseer keeps territories too, but the weekly word is not his.
+    await h.sql(
+      `INSERT INTO responsibilities (congregation_id, type, user_id) VALUES ($1, 'service_overseer', $2)`,
+      [congregationId, await userOf('secretary')],
+    );
+    await h.sql(
+      `INSERT INTO responsibilities (congregation_id, type, user_id) VALUES ($1, 'territory_servant_assistant', $2)`,
+      [congregationId, assistant],
+    );
+    const a = await giveToHolder();
+    await h.sql(`UPDATE territory_assignments SET due_on = $2 WHERE id = $1`, [
+      a.id,
+      addDays(monday, -3),
+    ]);
+    // A line from paper past its day: to reconcile, not counted twice.
+    await h.sql(
+      `INSERT INTO territory_assignments
+         (congregation_id, territory_id, publisher_id, holder_name, assigned_on, due_on, imported)
+       SELECT $1, id, $2, 'Держатель Тест', $3, $4, true FROM territories WHERE number = 'A02'`,
+      [congregationId, card.member, addDays(today, -200), addDays(today, -80)],
+    );
+    // Not on another day of the week.
+    await reminders.forCongregation(
+      congregationId,
+      new Date(`${addDays(monday, 1)}T10:00:00Z`),
+    );
+    expect(await week()).toEqual([]);
+    await reminders.forCongregation(
+      congregationId,
+      new Date(`${monday}T10:00:00Z`),
+    );
+    await reminders.forCongregation(
+      congregationId,
+      new Date(`${monday}T11:00:00Z`),
+    );
+    const sent = await week();
+    expect(sent.map((r) => r.user_id).sort()).toEqual(
+      [await userOf('keeper'), assistant].sort(),
+    );
+    expect(sent[0].body).toMatch(
+      /^(срок прошёл — 1 · ждут сверки — 1|past their day — 1 · to reconcile — 1|Frist vorbei — 1 · abzugleichen — 1)$/,
+    );
+    expect(sent[0].body).not.toMatch(/Держатель|Тест/);
+    await h.sql(
+      `DELETE FROM responsibilities WHERE type IN ('territory_servant_assistant', 'service_overseer')`,
+    );
+  });
+
+  it('the last day worked before the kept years, off the paper sheet: within its window, journaled, cleared with null', async () => {
+    await verify();
+    const kept = serviceYearStart(serviceYearOf(today) - 1);
+    const lines = serviceYearStart(serviceYearOf(today) - 5);
+    const put = (v: string | null) =>
+      h
+        .as('keeper')
+        .patch(`/territories/${territoryId}`, { lastCompletedOn: v });
+    const ok = await put(addDays(kept, -100));
+    expect(ok.status).toBe(200);
+    expect(ok.body.lastCompletedOn).toBe(addDays(kept, -100));
+    for (const bad of [kept, addDays(lines, -1)]) {
+      const r = await put(bad);
+      expect(r.status).toBe(400);
+      expect(r.body.code).toBe('TERRITORY_LAST_WORKED_RANGE');
+    }
+    expect(
+      (
+        await h.as('holder').patch(`/territories/${territoryId}`, {
+          lastCompletedOn: addDays(kept, -50),
+        })
+      ).status,
+    ).toBe(403);
+    const [j] = await h.db.getRepository(AuditLog).find({
+      where: { entityType: 'territory', entityId: territoryId },
+      order: { createdAt: 'DESC' },
+      take: 1,
+    });
+    const detail = JSON.parse(j.afterJson!) as {
+      lastCompleted?: { after: string };
+    };
+    expect(detail.lastCompleted?.after).toBe(addDays(kept, -100));
+    const clear = await put(null);
+    expect(clear.status).toBe(200);
+    expect(clear.body.lastCompletedOn).toBeNull();
   });
 
   it('the holder is told when it is given, and two weeks before the day', async () => {
@@ -1793,6 +2090,191 @@ describe('territory assignments (real database)', () => {
           [a.id],
         ),
       ).toHaveLength(0);
+    });
+  });
+
+  describe('«Отменить» right after «Обработан» / «Вернуть» (4 December 2026)', () => {
+    const lineRow = async (id: string) =>
+      (
+        await h.sql<{
+          completed: string | null;
+          returned: string | null;
+          month: boolean;
+        }>(
+          `SELECT completed_on::text AS completed, returned_on::text AS returned,
+                  ended_month_only AS month
+             FROM territory_assignments WHERE id = $1`,
+          [id],
+        )
+      )[0];
+
+    it('held again as it was: marks back, the meeting given the territory again; keepers only; once', async () => {
+      await verify();
+      const a = await giveToHolder();
+      await h.sql(
+        `INSERT INTO territory_street_marks
+           (congregation_id, assignment_id, street_key, homes, marked_at)
+         VALUES ($1, $2, 'weg', '["1","3"]', now())`,
+        [congregationId, a.id],
+      );
+      const m = await meetingTomorrow(card.holder);
+      await h.as('holder').put(`/territories/meetings/${m}`, { territoryId });
+      expect(
+        (
+          await h
+            .as('keeper')
+            .post(`/territories/assignments/${a.id}/complete`, {})
+        ).status,
+      ).toBe(200);
+      expect(await meetingTerritory(m)).toBeNull();
+      const marks = () =>
+        h.sql<{ homes: string[] }>(
+          `SELECT homes FROM territory_street_marks WHERE assignment_id = $1`,
+          [a.id],
+        );
+      expect(await marks()).toHaveLength(0);
+      expect(
+        (await h.as('holder').post(`/territories/assignments/${a.id}/unend`))
+          .status,
+      ).toBe(403);
+      // Two «Отменить» at once (a double tap): both answered, one undo.
+      const both = await Promise.all([
+        h.as('keeper').post(`/territories/assignments/${a.id}/unend`),
+        h.as('keeper').post(`/territories/assignments/${a.id}/unend`),
+      ]);
+      expect(both.map((r) => r.status)).toEqual([200, 200]);
+      expect(await lineRow(a.id)).toEqual({
+        completed: null,
+        returned: null,
+        month: false,
+      });
+      expect((await marks()).map((r) => r.homes)).toEqual([['1', '3']]);
+      expect(await meetingTerritory(m)).toBe(territoryId);
+      const undone = await h.db.getRepository(AuditLog).find({
+        where: { entityType: 'territory_assignment', entityId: a.id },
+      });
+      expect(
+        undone.filter((r) => JSON.parse(r.afterJson ?? '{}').undone).length,
+      ).toBe(1);
+      // Taken off again: the conductor hears it again (the same key would
+      // have been swallowed as a repeat).
+      await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/complete`, {});
+      expect(await meetingTerritory(m)).toBeNull();
+      const told = await h.sql<{ key: string }>(
+        `SELECT dedupe_key AS key FROM notification_outbox
+          WHERE kind = 'territory_meeting_dropped' ORDER BY created_at`,
+      );
+      expect(told.map((r) => r.key.split(':')[0])).toEqual([
+        'territory-meeting-dropped',
+        'territory-meeting-back',
+        'territory-meeting-dropped',
+      ]);
+      // Ended again above; ten minutes on, too late.
+      await h.sql(
+        `UPDATE audit_logs SET created_at = created_at - interval '11 minutes'
+          WHERE entity_id = $1`,
+        [a.id],
+      );
+      const late = await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/unend`);
+      expect(late.body.code).toBe('TERRITORY_END_UNDO_EXPIRED');
+      // What was kept for «Отменить» is let go after a day.
+      await h.sql(
+        `UPDATE audit_logs SET created_at = created_at - interval '2 days'
+          WHERE entity_id = $1`,
+        [a.id],
+      );
+      await h.app.get(AuditLogService).forgetDutySnapshots();
+      expect(
+        await h.sql(
+          `SELECT 1 FROM audit_logs WHERE entity_id = $1 AND before_json IS NOT NULL`,
+          [a.id],
+        ),
+      ).toHaveLength(0);
+      await h.sql(
+        `UPDATE audit_logs SET created_at = created_at + interval '2 days'
+          WHERE entity_id = $1`,
+        [a.id],
+      );
+    });
+
+    it('a line from paper ended years back: undone and corrected right after, not later', async () => {
+      await verify();
+      const given = addDays(today, -900);
+      const [a] = await h.sql<{ id: string }>(
+        `INSERT INTO territory_assignments
+           (congregation_id, territory_id, publisher_id, holder_name, assigned_on, due_on, imported)
+         VALUES ($1, $2, $3, 'Держатель Тест', $4, $5, true) RETURNING id`,
+        [congregationId, territoryId, card.holder, given, addDays(given, 120)],
+      );
+      const ended = addDays(given, 100);
+      const done = await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/complete`, {
+          completedOn: ended,
+        });
+      expect([done.status, done.body.code]).toEqual([200, undefined]);
+      // «Изменить» right after: the method, though the day is years back.
+      const fix = await h
+        .as('keeper')
+        .patch(`/territories/assignments/${a.id}`, {
+          completedOn: ended,
+          method: 'letters',
+        });
+      expect(fix.status).toBe(200);
+      // The correction is the line's last word: no undo of the end now.
+      const undo = await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/unend`);
+      expect(undo.body.code).toBe('TERRITORY_END_UNDO_EXPIRED');
+      // A fresh end undone at once.
+      await h.sql(
+        `UPDATE territory_assignments SET completed_on = NULL, method = NULL WHERE id = $1`,
+        [a.id],
+      );
+      await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/return`, { returnedOn: ended });
+      expect(
+        (await h.as('keeper').post(`/territories/assignments/${a.id}/unend`))
+          .status,
+      ).toBe(200);
+      expect((await lineRow(a.id)).returned).toBeNull();
+      // Ended again, and the minutes gone: the kept years rule again.
+      await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/return`, { returnedOn: ended });
+      await h.sql(
+        `UPDATE audit_logs SET created_at = created_at - interval '11 minutes'
+          WHERE entity_id = $1`,
+        [a.id],
+      );
+      const old = await h
+        .as('keeper')
+        .patch(`/territories/assignments/${a.id}`, {
+          returnedOn: addDays(ended, 1),
+        });
+      expect(old.body.code).toBe('TERRITORY_PAST_YEAR');
+    });
+
+    it('not after the territory was given out again', async () => {
+      await verify();
+      const a = await giveToHolder();
+      await h.as('keeper').post(`/territories/assignments/${a.id}/return`, {});
+      const again = await h
+        .as('keeper')
+        .post(`/territories/${territoryId}/assign`, {
+          publisherId: card.member,
+        });
+      expect(again.status).toBe(201);
+      const undo = await h
+        .as('keeper')
+        .post(`/territories/assignments/${a.id}/unend`);
+      expect(undo.status).toBe(409);
+      expect((await lineRow(a.id)).returned).not.toBeNull();
     });
   });
 });
