@@ -502,16 +502,6 @@ async function main() {
       slotType: 'after_meeting',
       serviceGroupId: groups[WEEKS.indexOf(w) % 3],
     });
-    // The weekly cleaning (cleaning R-01, 5 December 2026): the publisher's group
-    // has it this week, its day not chosen yet — the card on Home shows it.
-    if (WEEKS.indexOf(w) === 1) {
-      await put('/cleaning', {
-        weekStartDate: iso(w),
-        slotType: 'thorough',
-        serviceGroupId: groups[PEOPLE.findIndex((x) => x[0] === 'Анна') % 3],
-        windows: [3, 4],
-      });
-    }
     for (const [dayOfWeek, startTime, who, topic] of [
       [2, '10:00', 'Захар', 'Как предложить изучение Библии'],
       [6, '09:30', 'Андрей', 'Как начать разговор с соседом'],
@@ -891,6 +881,15 @@ async function main() {
     });
   }
 
+  // The weekly cleaning (cleaning R-01, 5 December 2026): the publisher's
+  // group has it in the server's real next week — the server tells Home of
+  // this week's or next week's only, by its own clock, not the browser's.
+  await put('/cleaning', {
+    weekStartDate: iso(addDays(realMonday, 7)),
+    slotType: 'thorough',
+    serviceGroupId: groups[PEOPLE.findIndex((x) => x[0] === 'Анна') % 3],
+    windows: [3, 4],
+  });
   // 7. Two kinds of failure in the journal, so its screen is not empty.
   for (const message of [
     "TypeError: Cannot read properties of undefined (reading 'title')",
