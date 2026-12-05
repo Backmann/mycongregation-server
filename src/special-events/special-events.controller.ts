@@ -134,6 +134,11 @@ export class SpecialEventsController {
    * the service, by the rule of who keeps the general cleaning.
    */
   @Patch(':id/cleaning-done')
+  @UseGuards(ResponsibilityGuard)
+  @RequireResponsibility(
+    ResponsibilityType.CLEANING_COORDINATOR,
+    ResponsibilityType.BODY_COORDINATOR,
+  )
   markCleaningDone(
     @TenantId() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
