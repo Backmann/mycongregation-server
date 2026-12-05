@@ -734,7 +734,13 @@ export class CleaningService {
         weekly.saw(t.serviceGroupId);
         thorough = { serviceGroupId: t.serviceGroupId, existing: true };
       } else {
-        thorough = { serviceGroupId: weekly.next(), existing: false };
+        // Not the group that already cleans after the meetings that week,
+        // when there is another (5 December 2026): two cleanings in one week
+        // for one group, and none for the next, is the turn gone wrong.
+        let g = weekly.next();
+        if (g && groups.length > 1 && afterMeeting?.serviceGroupId === g)
+          g = weekly.next();
+        thorough = { serviceGroupId: g, existing: false };
       }
       out.push({ weekStartDate: week, afterMeeting, thorough });
     }

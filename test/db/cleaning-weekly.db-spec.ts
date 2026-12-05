@@ -45,6 +45,12 @@ describe('the weekly cleaning (real database)', () => {
       `UPDATE congregations SET timezone = 'Europe/Berlin' WHERE id = $1`,
       [tenant],
     );
+    // The congregation meets, so the weeks have meetings to clean after.
+    await h.sql(
+      `INSERT INTO meeting_settings (congregation_id, effective_from, midweek_dow, midweek_time, weekend_dow, weekend_time, address, microphone_slots)
+       VALUES ($1, '2020-01-01', 3, '19:00', 7, '10:00', 'Saal', 2)`,
+      [tenant],
+    );
     const card: Record<string, string> = {};
     for (const w of ['ov', 'as', 'mem', 'other', 'co']) {
       card[w] = await h.addPublisher({
@@ -259,6 +265,8 @@ describe('the weekly cleaning (real database)', () => {
     const before = addDays(from, -7);
     const third = addDays(from, 14);
     await slot(before, 'thorough', groupA);
+    // After the meetings too: both turns would now name the same next group.
+    await slot(before, 'after_meeting', groupA);
     await slot(third, 'thorough', groupB);
     expect(
       (await h.as('cwmemuser').get(`/cleaning/fill-preview?from=${from}`))
@@ -273,14 +281,35 @@ describe('the weekly cleaning (real database)', () => {
       (w: { thorough: { serviceGroupId: string; existing: boolean } }) =>
         w.thorough,
     );
+    // The next group cleans after the meetings; the weekly one goes on to
+    // the group after it (never both to one group in one week).
     expect(t[0]).toEqual({
-      serviceGroupId: groups[(ia + 1) % groups.length],
+      serviceGroupId: groups[(ia + 2) % groups.length],
       existing: false,
     });
     expect(t[2]).toEqual({ serviceGroupId: groupB, existing: true });
     // After a filled week the turn goes on from it.
     const ib = groups.indexOf(groupB);
-    expect(t[3].serviceGroupId).toBe(groups[(ib + 1) % groups.length]);
+    expect([
+      groups[(ib + 1) % groups.length],
+      groups[(ib + 2) % groups.length],
+    ]).toContain(t[3].serviceGroupId);
+
+    expect(
+      (res.body as { afterMeeting: unknown }[]).filter((w) => w.afterMeeting)
+        .length,
+    ).toBeGreaterThan(0);
+    // A new weekly cleaning never falls to the group that cleans after the
+    // meetings that same week.
+    for (const w of res.body as {
+      afterMeeting: { serviceGroupId: string } | null;
+      thorough: { serviceGroupId: string; existing: boolean };
+    }[]) {
+      if (!w.thorough.existing && w.afterMeeting)
+        expect(w.thorough.serviceGroupId).not.toBe(
+          w.afterMeeting.serviceGroupId,
+        );
+    }
 
     // Writing: only empty weeks, a filled one counted as skipped.
     const items = [
