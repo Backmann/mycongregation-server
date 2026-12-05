@@ -502,6 +502,16 @@ async function main() {
       slotType: 'after_meeting',
       serviceGroupId: groups[WEEKS.indexOf(w) % 3],
     });
+    // The weekly cleaning (cleaning R-01, 5 December 2026): the first group
+    // has it next week, its day not chosen yet — the card on Home shows it.
+    if (WEEKS.indexOf(w) === 1) {
+      await put('/cleaning', {
+        weekStartDate: iso(w),
+        slotType: 'thorough',
+        serviceGroupId: groups[0],
+        windows: [3, 4],
+      });
+    }
     for (const [dayOfWeek, startTime, who, topic] of [
       [2, '10:00', 'Захар', 'Как предложить изучение Библии'],
       [6, '09:30', 'Андрей', 'Как начать разговор с соседом'],
