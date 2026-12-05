@@ -938,6 +938,9 @@ column songs.title
 column songs.updated_at
 column special_events.address
 column special_events.aux_reduced_hours
+column special_events.cleaning_done_at
+column special_events.cleaning_done_by_user_id
+column special_events.cleaning_shortage
 column special_events.co_accommodation_address
 column special_events.co_accommodation_publisher_id
 column special_events.co_first_name

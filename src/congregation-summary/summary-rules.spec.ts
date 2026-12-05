@@ -166,6 +166,7 @@ describe('cleaningSummary', () => {
         windows: [],
         doneAt: null,
         canPick: false,
+        general: null,
       },
     });
   });
@@ -190,7 +191,22 @@ describe('cleaningSummary', () => {
         windows: [3, 4],
         doneAt: null,
         canPick: true,
+        general: null,
       });
+    });
+    it('says a general cleaning covers the week (R-11)', () => {
+      const cover = { eventId: 'e1', date: '2026-10-10', time: '09:00' };
+      expect(
+        cleaningSummary(
+          [t('2026-10-05')],
+          () => null,
+          '2026-09-28',
+          'g1',
+          true,
+          false,
+          new Map([['2026-10-05', cover]]),
+        ).weekly?.general,
+      ).toEqual(cover);
     });
     it('is not shown two weeks ahead', () => {
       expect(of([t('2026-10-12')])).toBeNull();

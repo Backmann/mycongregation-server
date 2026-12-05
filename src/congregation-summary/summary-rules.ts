@@ -149,6 +149,11 @@ export interface WeeklyCleaning {
   doneAt: string | null;
   /** He may choose the day: a leader of the group, the coordinator, admin. */
   canPick: boolean;
+  /**
+   * A general cleaning covers that week (cleaning R-11): the weekly one is
+   * part of it, there is no day to choose.
+   */
+  general: { eventId: string; date: string; time: string | null } | null;
 }
 
 export interface CleaningSummary {
@@ -179,6 +184,10 @@ export function cleaningSummary(
   myGroupId: string | null,
   meetingsHeld: boolean,
   canPick = false,
+  covered: ReadonlyMap<
+    string,
+    { eventId: string; date: string; time: string | null }
+  > = new Map(),
 ): CleaningSummary {
   const of = (slot: string) => {
     const r = rows.find(
@@ -205,7 +214,7 @@ export function cleaningSummary(
       thorough: of('thorough'),
       meetingsHeld,
     },
-    weekly: weeklyOf(rows, thisMonday, myGroupId, canPick),
+    weekly: weeklyOf(rows, thisMonday, myGroupId, canPick, covered),
     mine: mineRow
       ? {
           weekStart: mineRow.weekStartDate,
@@ -232,6 +241,10 @@ function weeklyOf(
   thisMonday: string,
   myGroupId: string | null,
   canPick: boolean,
+  covered: ReadonlyMap<
+    string,
+    { eventId: string; date: string; time: string | null }
+  >,
 ): WeeklyCleaning | null {
   if (!myGroupId) return null;
   const d = new Date(`${thisMonday}T00:00:00Z`);
@@ -256,5 +269,6 @@ function weeklyOf(
     windows: row.windows ?? [],
     doneAt: row.doneAt ? new Date(row.doneAt).toISOString() : null,
     canPick,
+    general: covered.get(row.weekStartDate) ?? null,
   };
 }

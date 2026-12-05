@@ -23,6 +23,7 @@ import { PioneerSpell } from '../entities/pioneer-spell.entity';
 import { PublicTalk } from '../entities/public-talk.entity';
 import { Publisher } from '../entities/publisher.entity';
 import { SpecialEvent } from '../entities/special-event.entity';
+import { generalWeeks } from '../cleaning/general-cover';
 import { TalkExchange } from '../entities/talk-exchange.entity';
 import {
   TalkExchangeDirection,
@@ -542,6 +543,16 @@ export class AgendaService {
           },
         })
       : [];
+    const generalCover = cleanings.some(
+      (c) => c.slotType === CleaningSlotType.THOROUGH,
+    )
+      ? await generalWeeks(
+          this.ds.getRepository(SpecialEvent),
+          congregationId,
+          firstWeek,
+          to,
+        )
+      : new Map();
     for (const c of cleanings) {
       const week = day(c.weekStartDate);
       if (c.slotType === CleaningSlotType.AFTER_MEETING) {
@@ -565,8 +576,10 @@ export class AgendaService {
         }
         continue;
       }
-      // The thorough one: only once a day is set for it.
+      // The thorough one: only once a day is set for it, and not in a week
+      // a general cleaning covers (cleaning R-11).
       if (!c.thoroughPlannedAt) continue;
+      if (generalCover.has(c.weekStartDate)) continue;
       const at = new Date(c.thoroughPlannedAt);
       const p = localDateParts(at, tz);
       const date = `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;

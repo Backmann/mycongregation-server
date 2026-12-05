@@ -21,6 +21,7 @@ function build(over: {
   service?: any[];
   cleaning?: any[];
   cleaningOff?: boolean;
+  generals?: any[];
   talks?: any[];
   hosts?: any[];
   toRead?: any[];
@@ -83,6 +84,12 @@ function build(over: {
           serviceGroupId: 'g1',
         },
       ]),
+      // Other tables through the same manager: the general cleanings.
+      manager: {
+        getRepository: () => ({
+          find: jest.fn(async () => over.generals ?? []),
+        }),
+      },
     } as any,
     {
       find: jest.fn(async () => [
@@ -501,6 +508,18 @@ describe('the weekly cleaning', () => {
     const { svc, sent } = build({ parts: [], cleaning: [weekly()] });
     await svc.sendDigests('cong-1', '2026-10-23');
     expect(sent[0].emailFallback).toBe(true);
+  });
+
+  it('says nothing in a week a general cleaning covers (R-11)', async () => {
+    const { svc, sent } = build({
+      parts: [],
+      cleaning: [weekly()],
+      generals: [
+        { id: 'e1', date: '2026-10-24', endDate: null, time: '09:00' },
+      ],
+    });
+    await svc.sendDigests('cong-1', '2026-10-23');
+    expect(sent).toHaveLength(0);
   });
 
   it('says nothing while no day is chosen', async () => {

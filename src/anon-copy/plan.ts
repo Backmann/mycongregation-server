@@ -336,7 +336,10 @@ export const PLAN: Record<string, TablePlan> = {
       deleted_at end_date co_midweek_dow co_role
       co_accommodation_publisher_id time_end memorial_published_at
       co_published_at co_noticed_at co_wife_comes
-      meeting_mode meeting_time aux_reduced_hours elsewhere`),
+      meeting_mode meeting_time aux_reduced_hours elsewhere
+      cleaning_done_at cleaning_done_by_user_id`),
+    // What ran out after a general cleaning, typed by a person (R-12).
+    remove('cleaning_shortage'),
     {
       title: 'eventTitle',
       time: 'time',

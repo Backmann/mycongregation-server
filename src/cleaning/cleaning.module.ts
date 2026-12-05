@@ -12,6 +12,7 @@ import { Responsibility } from '../entities/responsibility.entity';
 import { Congregation } from '../entities/congregation.entity';
 import { MeetingSettings } from '../entities/meeting-settings.entity';
 import { ReminderLog } from '../entities/reminder-log.entity';
+import { SpecialEvent } from '../entities/special-event.entity';
 import { PushNotificationsModule } from '../push-notifications/push-notifications.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { MeetingAttendanceModule } from '../meeting-attendance/meeting-attendance.module';
@@ -28,6 +29,7 @@ import { MeetingAttendanceModule } from '../meeting-attendance/meeting-attendanc
       Congregation,
       MeetingSettings,
       ReminderLog,
+      SpecialEvent,
     ]),
     PushNotificationsModule,
     NotificationsModule,

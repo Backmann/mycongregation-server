@@ -20,12 +20,17 @@ function build(opts: {
   privileged?: boolean;
   readsAll?: boolean;
 }) {
-  const repo = (overrides: Record<string, unknown> = {}) => ({
-    find: jest.fn().mockResolvedValue([]),
-    findOne: jest.fn().mockResolvedValue(null),
-    count: jest.fn().mockResolvedValue(0),
-    ...overrides,
-  });
+  const repo = (overrides: Record<string, unknown> = {}): any => {
+    const r: any = {
+      find: jest.fn().mockResolvedValue([]),
+      findOne: jest.fn().mockResolvedValue(null),
+      count: jest.fn().mockResolvedValue(0),
+      ...overrides,
+    };
+    // Other tables reached through the same manager (the general cleaning).
+    r.manager = { getRepository: () => repo() };
+    return r;
+  };
   const tasks = repo({
     find: jest
       .fn()

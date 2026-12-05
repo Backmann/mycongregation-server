@@ -422,6 +422,72 @@ export class SpecialEventsService {
     return event;
   }
 
+  /**
+   * «Убрано» after a general cleaning (cleaning R-12, 5 December 2026), with
+   * what ran out — said by whoever keeps the general cleaning (R-09): the
+   * cleaning coordinator, the coordinator of the body, an administrator.
+   * From its first day until two weeks after its last.
+   */
+  async markCleaningDone(
+    tenantId: string,
+    id: string,
+    dto: { done: boolean; shortage?: string | null },
+    user: AuthenticatedUser,
+  ): Promise<SpecialEvent> {
+    const event = await this.specialEventsRepo.findOne({
+      where: { congregationId: tenantId, id },
+    });
+    if (!event || event.type !== GENERAL_CLEANING_TYPE) {
+      throw new NotFoundException(
+        refusal('CLEANING_NOT_GENERAL', 'Not a general cleaning'),
+      );
+    }
+    await this.assertKeeps(user, GENERAL_CLEANING_TYPE, GENERAL_CLEANING_TYPE);
+    const today = await this.clock.todayFor(tenantId);
+    const first = String(event.date).slice(0, 10);
+    const last = String(event.endDate ?? event.date).slice(0, 10);
+    const until = new Date(`${last}T00:00:00Z`);
+    until.setUTCDate(until.getUTCDate() + 14);
+    if (today < first || today > until.toISOString().slice(0, 10)) {
+      throw new BadRequestException(
+        refusal(
+          'CLEANING_DONE_OUT_OF_TIME',
+          'It can be marked from its day until two weeks after',
+        ),
+      );
+    }
+    const before = {
+      done: !!event.cleaningDoneAt,
+      shortage: event.cleaningShortage ?? null,
+    };
+    if (dto.done) {
+      event.cleaningDoneAt = event.cleaningDoneAt ?? new Date();
+      event.cleaningDoneByUserId = event.cleaningDoneByUserId ?? user.id;
+      if (dto.shortage !== undefined) {
+        const note = dto.shortage?.trim();
+        event.cleaningShortage = note ? note : null;
+      }
+    } else {
+      event.cleaningDoneAt = null;
+      event.cleaningDoneByUserId = null;
+      event.cleaningShortage = null;
+    }
+    const saved = await this.specialEventsRepo.save(event);
+    await this.auditLog.logUpdate({
+      tenantId,
+      entityType: 'special_event',
+      entityId: saved.id,
+      actorUserId: user.id,
+      before,
+      after: {
+        done: !!saved.cleaningDoneAt,
+        shortage: saved.cleaningShortage ?? null,
+      },
+      fields: ['done', 'shortage'],
+    });
+    return saved;
+  }
+
   /** One event as this person may read it; a removed one only for keepers. */
   async findOneFor(
     tenantId: string,

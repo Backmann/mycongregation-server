@@ -9,6 +9,7 @@ import { AuditLogService } from '../audit-log/audit-log.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   And,
+  Between,
   IsNull,
   LessThan,
   MoreThanOrEqual,
@@ -36,6 +37,9 @@ import {
 import type { SupportedLanguage } from '../common/i18n/supported-languages';
 import { FillCleaningDto } from './dto/fill-cleaning.dto';
 import { MarkThoroughDoneDto } from './dto/mark-thorough-done.dto';
+import { SpecialEvent } from '../entities/special-event.entity';
+import { GeneralCover, generalWeeks } from './general-cover';
+import { GENERAL_CLEANING_TYPE } from '../special-events/event-shape';
 
 /** How far ahead «Заполнить квартал» reaches (cleaning R-05). */
 export const FILL_WEEKS = 13;
@@ -92,6 +96,8 @@ export interface FillWeek {
   /** Null: no meeting that week (a convention), nothing to clean after. */
   afterMeeting: { serviceGroupId: string | null; existing: boolean } | null;
   thorough: { serviceGroupId: string | null; existing: boolean };
+  /** A general cleaning covers the week: no weekly cleaning (R-11). */
+  general: GeneralCover | null;
 }
 
 /** What waits for this person in the cleaning (cleaning R-03, R-05). */
@@ -100,6 +106,12 @@ export interface CleaningWaiting {
   pickDay: { weekStartDate: string } | null;
   /** Empty weeks soon, for the coordinator: how many and the first one. */
   gaps: { count: number; first: string } | null;
+  /**
+   * No general cleaning before the Memorial (within eight weeks of it), or
+   * none in the coming year — for the coordinator (R-13). `before` is the
+   * Memorial's day, null when the year rule spoke.
+   */
+  generalMissing: { before: string | null } | null;
 }
 
 export interface CleaningWeek {
@@ -126,7 +138,18 @@ export class CleaningService {
     private readonly congregationRepo: Repository<Congregation>,
     private readonly notifications: NotificationsService,
     private readonly meetingAttendance: MeetingAttendanceService,
+    @InjectRepository(SpecialEvent)
+    private readonly events: Repository<SpecialEvent>,
   ) {}
+
+  /** The weeks a general cleaning covers, from one Monday to another. */
+  coveredWeeks(
+    congregationId: string,
+    fromWeek: string,
+    toWeek: string,
+  ): Promise<Map<string, GeneralCover>> {
+    return generalWeeks(this.events, congregationId, fromWeek, toWeek);
+  }
 
   async getWeek(
     congregationId: string,
@@ -313,6 +336,24 @@ export class CleaningService {
 
     const plannedAt = dto.plannedAt ? new Date(dto.plannedAt) : null;
     CleaningService.assertInsideWeek(plannedAt, dto.weekStartDate);
+    // A week with a general cleaning has no weekly one to plan (R-11).
+    if (
+      plannedAt &&
+      (
+        await this.coveredWeeks(
+          congregationId,
+          dto.weekStartDate,
+          dto.weekStartDate,
+        )
+      ).size
+    ) {
+      throw new BadRequestException(
+        refusal(
+          'CLEANING_COVERED_BY_GENERAL',
+          'This week has a general cleaning; the weekly one is part of it',
+        ),
+      );
+    }
 
     const allowed = await this.canPlanThorough(
       congregationId,
@@ -703,6 +744,11 @@ export class CleaningService {
     };
     const after = await turn(CleaningSlotType.AFTER_MEETING);
     const weekly = await turn(CleaningSlotType.THOROUGH);
+    const covered = await this.coveredWeeks(
+      congregationId,
+      from,
+      addDays(from, (weeks - 1) * 7),
+    );
     const out: FillWeek[] = [];
     for (const week of span) {
       // A row without a group is an empty week too (review, 5 December 2026).
@@ -729,8 +775,12 @@ export class CleaningService {
         afterMeeting = { serviceGroupId: after.next(), existing: false };
       }
       const t = has(CleaningSlotType.THOROUGH);
+      const general = covered.get(week) ?? null;
       let thorough: FillWeek['thorough'];
-      if (t) {
+      if (general && !t) {
+        // Covered by the general cleaning: nobody, and the turn stays.
+        thorough = { serviceGroupId: null, existing: false };
+      } else if (t) {
         weekly.saw(t.serviceGroupId);
         thorough = { serviceGroupId: t.serviceGroupId, existing: true };
       } else {
@@ -742,7 +792,7 @@ export class CleaningService {
           g = weekly.next();
         thorough = { serviceGroupId: g, existing: false };
       }
-      out.push({ weekStartDate: week, afterMeeting, thorough });
+      out.push({ weekStartDate: week, afterMeeting, thorough, general });
     }
     return out;
   }
@@ -790,7 +840,16 @@ export class CleaningService {
           slotType: item.slotType,
         },
       });
-      if (exists?.serviceGroupId) {
+      const coveredWeek =
+        item.slotType === CleaningSlotType.THOROUGH &&
+        (
+          await this.coveredWeeks(
+            congregationId,
+            item.weekStartDate,
+            item.weekStartDate,
+          )
+        ).size > 0;
+      if (exists?.serviceGroupId || coveredWeek) {
         skipped += 1;
         continue;
       }
@@ -835,8 +894,14 @@ export class CleaningService {
       },
     });
 
+    const covered = await this.coveredWeeks(
+      congregationId,
+      monday,
+      addDays(monday, (GAP_HORIZON_WEEKS - 1) * 7),
+    );
     let pickDay: CleaningWaiting['pickDay'] = null;
     for (const s of soon) {
+      if (covered.has(s.weekStartDate)) continue;
       if (s.slotType !== CleaningSlotType.THOROUGH) continue;
       if (!s.serviceGroupId || s.thoroughPlannedAt) continue;
       // From a week before the week begins until its last day.
@@ -867,7 +932,7 @@ export class CleaningService {
             (r) =>
               r.weekStartDate === week && r.slotType === t && r.serviceGroupId,
           );
-        if (!has(CleaningSlotType.THOROUGH)) {
+        if (!has(CleaningSlotType.THOROUGH) && !covered.has(week)) {
           empty.push(week);
           continue;
         }
@@ -882,7 +947,48 @@ export class CleaningService {
       }
       if (empty.length) gaps = { count: empty.length, first: empty[0] };
     }
-    return { pickDay, gaps };
+    const generalMissing = coordinates
+      ? await this.generalMissing(congregationId, today)
+      : null;
+    return { pickDay, gaps, generalMissing };
+  }
+
+  /**
+   * The general cleaning not yet set (cleaning R-13, 5 December 2026). On
+   * the live site the only one was «Уборка перед Вечерей» — so the Memorial
+   * is what it is set before: within eight weeks of it, with none between
+   * today and it, the coordinator is told. And with none at all in the
+   * coming year.
+   */
+  private async generalMissing(
+    congregationId: string,
+    today: string,
+  ): Promise<CleaningWaiting['generalMissing']> {
+    const year = addDays(today, 365);
+    const memorial = await this.events.findOne({
+      where: {
+        congregationId,
+        type: 'memorial',
+        date: Between(today, addDays(today, 8 * 7)),
+      },
+      order: { date: 'ASC' },
+      select: { id: true, date: true },
+    });
+    const generals = await this.events.find({
+      where: {
+        congregationId,
+        type: GENERAL_CLEANING_TYPE,
+        date: Between(today, year),
+      },
+      select: { id: true, date: true },
+    });
+    if (memorial) {
+      const m = String(memorial.date).slice(0, 10);
+      if (!generals.some((g) => String(g.date).slice(0, 10) <= m))
+        return { before: m };
+    }
+    if (generals.length === 0) return { before: null };
+    return null;
   }
 
   /** The overseer or the assistant of the group — not the coordinator. */

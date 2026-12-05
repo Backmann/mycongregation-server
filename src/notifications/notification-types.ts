@@ -42,6 +42,9 @@ export const NOTIFICATION_TYPES = [
   'cleaning_weekly_day',
   'cleaning_weekly_pick',
   'cleaning_weekly_no_day',
+  // A general cleaning covers the group's week, or no longer does (R-11).
+  'cleaning_weekly_covered',
+  'cleaning_weekly_back',
   'cleaning_general_planned',
   'assignment_reminder',
   'meeting_gaps',
