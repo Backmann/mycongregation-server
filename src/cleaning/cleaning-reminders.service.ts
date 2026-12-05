@@ -449,8 +449,9 @@ export class CleaningRemindersService {
       if (!slot?.serviceGroupId || slot.thoroughPlannedAt) continue;
       const users = await this.leaderUserIds(cong.id, slot.serviceGroupId);
       if (users.length === 0) continue;
-      if (!(await this.claim(cong.id, 'cleaning_weekly_pick', `${week}:pick`)))
-        continue;
+      // Per group: a week given to another group asks its leaders anew.
+      const key = `${week}:pick:${slot.serviceGroupId}`;
+      if (!(await this.claim(cong.id, 'cleaning_weekly_pick', key))) continue;
       const words = (l: SupportedLanguage) => weekWords(week, l);
       await this.notifications.notify({
         tenantId: cong.id,

@@ -140,6 +140,47 @@ describe('the weekly cleaning (real database)', () => {
     expect(after.length).toBe(before.length);
   });
 
+  it('the same day set again after it was taken off is told again (review)', async () => {
+    const count = async () =>
+      (
+        await h.sql(
+          `SELECT 1 FROM notification_outbox WHERE kind = 'cleaning_weekly_day'`,
+        )
+      ).length;
+    const n0 = await count();
+    const as = h.as('cwovuser');
+    await as
+      .patch('/cleaning/thorough-plan', {
+        weekStartDate: nextWeek,
+        plannedAt: null,
+      })
+      .expect(200);
+    await as
+      .patch('/cleaning/thorough-plan', {
+        weekStartDate: nextWeek,
+        plannedAt: saturday(),
+      })
+      .expect(200);
+    // Three people, twice: taken off, then set again.
+    expect((await count()) - n0).toBe(6);
+  });
+
+  it('a week is given by its Monday (review)', async () => {
+    const tuesday = addDays(thisWeek, 1);
+    expect(
+      (
+        await h.as('cwmemuser').patch('/cleaning/thorough-done', {
+          weekStartDate: tuesday,
+          done: true,
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await h.as('cwcouser').get(`/cleaning/fill-preview?from=${tuesday}`))
+        .status,
+    ).toBe(400);
+  });
+
   it('«Убрано»: anybody of the group, from the first day of the week (R-06)', async () => {
     await slot(thisWeek, 'thorough', groupA);
     expect(
@@ -158,6 +199,12 @@ describe('the weekly cleaning (real database)', () => {
     expect(res.status).toBe(200);
     expect(res.body.doneAt).toBeTruthy();
     expect(res.body.shortage).toBe('перчатки');
+    // A second «done» without a note keeps the note (review).
+    const again = await h.as('cwasuser').patch('/cleaning/thorough-done', {
+      weekStartDate: thisWeek,
+      done: true,
+    });
+    expect(again.body.shortage).toBe('перчатки');
     expect(
       (
         await h.as('cwmemuser').patch('/cleaning/thorough-done', {
@@ -200,7 +247,7 @@ describe('the weekly cleaning (real database)', () => {
   });
 
   it('«Заполнить квартал»: each slot keeps its turn, filled weeks stay (R-05)', async () => {
-    const from = '2033-01-03';
+    const from = addDays(thisWeek, 7 * 20);
     const groups = (
       await h.sql<{ id: string }>(
         `SELECT id FROM service_groups WHERE congregation_id = $1 AND deleted_at IS NULL ORDER BY name ASC`,
@@ -209,8 +256,10 @@ describe('the weekly cleaning (real database)', () => {
     ).map((g) => g.id);
     const ia = groups.indexOf(groupA);
     // Group A had the weekly cleaning last; the week after next is filled.
-    await slot('2032-12-27', 'thorough', groupA);
-    await slot('2033-01-17', 'thorough', groupB);
+    const before = addDays(from, -7);
+    const third = addDays(from, 14);
+    await slot(before, 'thorough', groupA);
+    await slot(third, 'thorough', groupB);
     expect(
       (await h.as('cwmemuser').get(`/cleaning/fill-preview?from=${from}`))
         .status,
@@ -237,7 +286,7 @@ describe('the weekly cleaning (real database)', () => {
     const items = [
       { weekStartDate: from, slotType: 'thorough', serviceGroupId: groupA },
       {
-        weekStartDate: '2033-01-17',
+        weekStartDate: third,
         slotType: 'thorough',
         serviceGroupId: groupA,
       },
@@ -246,8 +295,8 @@ describe('the weekly cleaning (real database)', () => {
     expect(w.status).toBe(201);
     expect(w.body).toEqual({ written: 1, skipped: 1 });
     const [kept] = await h.sql<{ service_group_id: string }>(
-      `SELECT service_group_id FROM cleaning_assignments WHERE congregation_id = $1 AND week_start_date = '2033-01-17' AND slot_type = 'thorough'`,
-      [tenant],
+      `SELECT service_group_id FROM cleaning_assignments WHERE congregation_id = $1 AND week_start_date = $2 AND slot_type = 'thorough'`,
+      [tenant, third],
     );
     expect(kept.service_group_id).toBe(groupB);
   });

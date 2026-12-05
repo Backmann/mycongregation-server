@@ -556,6 +556,21 @@ describe('CleaningRemindersService — choosing the day', () => {
     ).toHaveLength(1);
   });
 
+  it('a week given to another group asks its leaders anew (review)', async () => {
+    const rows = [next()];
+    const { svc, sends } = makeSvc({
+      cleaningRepo: byWeek(rows),
+      groupRepo: leaders,
+      publisherRepo: people,
+    });
+    await svc['forCongregation'](cong, new Date('2026-05-18T07:00:00Z'));
+    rows[0].serviceGroupId = 'g-other';
+    await svc['forCongregation'](cong, new Date('2026-05-18T08:00:00Z'));
+    expect(
+      sends.filter((s) => s.data.type === 'cleaning_weekly_pick'),
+    ).toHaveLength(2);
+  });
+
   it('does not ask earlier than a week before', async () => {
     const { svc, sends } = makeSvc({
       cleaningRepo: byWeek([next({ weekStartDate: '2026-06-01' })]),

@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -109,6 +110,8 @@ export interface CleaningWeek {
 
 @Injectable()
 export class CleaningService {
+  private readonly logger = new Logger(CleaningService.name);
+
   constructor(
     @InjectRepository(CleaningAssignment)
     private readonly repo: Repository<CleaningAssignment>,
@@ -243,6 +246,10 @@ export class CleaningService {
       // A different group means the previously agreed day no longer applies.
       if (isThorough && existing.serviceGroupId !== serviceGroupId) {
         existing.thoroughPlannedAt = null;
+        // Nor is another group's «done» this one's (review, 5 December 2026).
+        existing.doneAt = null;
+        existing.doneByUserId = null;
+        existing.shortage = null;
       }
       const previousGroupId = existing.serviceGroupId ?? null;
       existing.serviceGroupId = serviceGroupId;
@@ -340,7 +347,16 @@ export class CleaningService {
       after: { thoroughPlannedAt: after },
       fields: ['thoroughPlannedAt'],
     });
-    await this.tellGroupOfDay(congregationId, saved, before, plannedAt);
+    // The day is saved; a notification that fails must not turn that into
+    // an error the person retries (review, 5 December 2026).
+    try {
+      await this.tellGroupOfDay(congregationId, saved, before, plannedAt);
+    } catch (err) {
+      this.logger.error(
+        `cleaning day notice failed for tenant=${congregationId}`,
+        err as Error,
+      );
+    }
     return saved;
   }
 
@@ -389,8 +405,9 @@ export class CleaningService {
         };
       },
       kind: 'cleaning_weekly_day',
-      // Each change is news of its own; the same change twice is not.
-      key: `cleaning_day:${slot.id}:${plannedAt ? plannedAt.toISOString() : 'none'}:${before ?? 'none'}`,
+      // Each change is news of its own — the same day set again after it was
+      // taken off too (review, 5 December 2026), so the moment is in the key.
+      key: `cleaning_day:${slot.id}:${new Date(slot.updatedAt ?? Date.now()).getTime()}:${plannedAt ? plannedAt.toISOString() : 'none'}`,
       data: { type: 'cleaning_weekly_day', weekStart: slot.weekStartDate },
       emailFallback: true,
     });
@@ -442,6 +459,18 @@ export class CleaningService {
         'The general cleaning is kept in the events now.',
       ),
     );
+  }
+
+  /** A week is named by its Monday, as a plain date and nothing else. */
+  private static assertMonday(date: string): void {
+    const ok =
+      /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+      new Date(`${date}T00:00:00Z`).getUTCDay() === 1;
+    if (!ok) {
+      throw new BadRequestException(
+        refusal('CLEANING_NOT_MONDAY', 'A week is given by its Monday'),
+      );
+    }
   }
 
   /** Throws if the planned datetime falls outside the assignment week. */
@@ -530,22 +559,6 @@ export class CleaningService {
     }
   }
 
-  /** Whether this user holds the cleaning coordinator's responsibility. */
-  private async isCoordinator(
-    congregationId: string,
-    user: AuthenticatedUser,
-  ): Promise<boolean> {
-    if (user.role === UserRole.ADMIN) return true;
-    const n = await this.responsibilityRepo.count({
-      where: {
-        congregationId,
-        userId: user.id,
-        type: ResponsibilityType.CLEANING_COORDINATOR,
-      },
-    });
-    return n > 0;
-  }
-
   /**
    * «Убрано» — or taken back (cleaning R-06). Anybody of the group says it,
    * as do its leaders, the coordinator and an administrator; with it, what ran
@@ -557,6 +570,7 @@ export class CleaningService {
     dto: MarkThoroughDoneDto,
     user: AuthenticatedUser,
   ): Promise<CleaningAssignment> {
+    CleaningService.assertMonday(dto.weekStartDate);
     const slot = await this.repo.findOne({
       where: {
         congregationId,
@@ -606,14 +620,18 @@ export class CleaningService {
     if (dto.done) {
       slot.doneAt = slot.doneAt ?? new Date();
       slot.doneByUserId = slot.doneByUserId ?? user.id;
-      const note = dto.shortage?.trim();
-      slot.shortage = note ? note : null;
+      // A second «done» without a note keeps the note somebody left.
+      if (dto.shortage !== undefined) {
+        const note = dto.shortage?.trim();
+        slot.shortage = note ? note : null;
+      }
     } else {
       slot.doneAt = null;
       slot.doneByUserId = null;
       slot.shortage = null;
     }
     const saved = await this.repo.save(slot);
+    // logUpdate writes nothing when nothing changed.
     await this.auditLog.logUpdate({
       tenantId: congregationId,
       entityType: 'cleaning',
@@ -646,6 +664,7 @@ export class CleaningService {
     from: string,
     weeks = FILL_WEEKS,
   ): Promise<FillWeek[]> {
+    CleaningService.assertMonday(from);
     const groups = await this.orderedGroups(congregationId);
     const span = Array.from({ length: weeks }, (_, i) => addDays(from, i * 7));
     const rows = await this.repo.find({
@@ -686,8 +705,12 @@ export class CleaningService {
     const weekly = await turn(CleaningSlotType.THOROUGH);
     const out: FillWeek[] = [];
     for (const week of span) {
+      // A row without a group is an empty week too (review, 5 December 2026).
       const has = (t: CleaningSlotType) =>
-        rows.find((r) => r.weekStartDate === week && r.slotType === t);
+        rows.find(
+          (r) =>
+            r.weekStartDate === week && r.slotType === t && r.serviceGroupId,
+        );
       const gatherings = await this.meetingAttendance.gatheringsForWeek(
         congregationId,
         week,
@@ -731,7 +754,16 @@ export class CleaningService {
     const groupIds = new Set(
       (await this.orderedGroups(congregationId)).map((g) => g.id),
     );
+    const firstWeek = mondayOf(await this.todayOf(congregationId));
+    const lastWeek = addDays(firstWeek, (FILL_WEEKS * 2 - 1) * 7);
     for (const item of dto.items) {
+      CleaningService.assertMonday(item.weekStartDate);
+      // A past week is not filled from here, nor one half a year away.
+      if (item.weekStartDate < firstWeek || item.weekStartDate > lastWeek) {
+        throw new BadRequestException(
+          refusal('CLEANING_OUTSIDE_WEEK', 'That week cannot be filled here'),
+        );
+      }
       if (item.slotType === CleaningSlotType.GENERAL) {
         throw new BadRequestException(
           refusal(
@@ -752,16 +784,25 @@ export class CleaningService {
           slotType: item.slotType,
         },
       });
-      if (exists) {
+      if (exists?.serviceGroupId) {
         skipped += 1;
         continue;
       }
-      await this.setSlot(congregationId, {
-        weekStartDate: item.weekStartDate,
-        slotType: item.slotType,
-        serviceGroupId: item.serviceGroupId,
-      });
-      written += 1;
+      try {
+        await this.setSlot(congregationId, {
+          weekStartDate: item.weekStartDate,
+          slotType: item.slotType,
+          serviceGroupId: item.serviceGroupId,
+        });
+        written += 1;
+      } catch (err) {
+        // Two fills at once: the other one wrote this week first.
+        if ((err as { code?: string }).code === '23505') {
+          skipped += 1;
+          continue;
+        }
+        throw err;
+      }
     }
     return { written, skipped };
   }
@@ -802,7 +843,16 @@ export class CleaningService {
     }
 
     let gaps: CleaningWaiting['gaps'] = null;
-    if (await this.isCoordinator(congregationId, user)) {
+    // The coordinator's, not every administrator's (cleaning R-05).
+    const coordinates =
+      (await this.responsibilityRepo.count({
+        where: {
+          congregationId,
+          userId: user.id,
+          type: ResponsibilityType.CLEANING_COORDINATOR,
+        },
+      })) > 0;
+    if (coordinates) {
       const empty: string[] = [];
       for (let i = 0; i < GAP_HORIZON_WEEKS; i++) {
         const week = addDays(monday, i * 7);
