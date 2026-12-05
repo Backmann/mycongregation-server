@@ -72,6 +72,7 @@ import { AuxiliaryPioneersModule } from './auxiliary-pioneers/auxiliary-pioneers
 import { ServiceLogModule } from './service-log/service-log.module';
 import { RetentionModule } from './retention/retention.module';
 import { CleaningModule } from './cleaning/cleaning.module';
+import { GuideImagesModule } from './guide-images/guide-images.module';
 import { CartLocationsModule } from './cart-locations/cart-locations.module';
 import { CartWeeksModule } from './cart-weeks/cart-weeks.module';
 import { ReadinessModule } from './readiness/readiness.module';
@@ -178,6 +179,7 @@ import { AnnouncementsModule } from './announcements/announcements.module';
     ServiceLogModule,
     RetentionModule,
     CleaningModule,
+    GuideImagesModule,
     CartLocationsModule,
     CartWeeksModule,
     ReadinessModule,

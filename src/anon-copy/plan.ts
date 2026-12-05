@@ -235,6 +235,9 @@ export const PLAN: Record<string, TablePlan> = {
     { custom_label: 'label:Место' },
     remove('notes'),
   ),
+  // The cleaning instruction pictures: the platform's, no person in them,
+  // and a test copy does not need them (cleaning R-10).
+  guide_images: 'skip',
   cleaning_assignments: table(
     copy(`id congregation_id week_start_date slot_type
     service_group_id created_at updated_at windows thorough_planned_at
