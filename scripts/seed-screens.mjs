@@ -502,13 +502,13 @@ async function main() {
       slotType: 'after_meeting',
       serviceGroupId: groups[WEEKS.indexOf(w) % 3],
     });
-    // The weekly cleaning (cleaning R-01, 5 December 2026): the first group
+    // The weekly cleaning (cleaning R-01, 5 December 2026): the publisher's group
     // has it this week, its day not chosen yet — the card on Home shows it.
     if (WEEKS.indexOf(w) === 1) {
       await put('/cleaning', {
         weekStartDate: iso(w),
         slotType: 'thorough',
-        serviceGroupId: groups[0],
+        serviceGroupId: groups[PEOPLE.findIndex((x) => x[0] === 'Анна') % 3],
         windows: [3, 4],
       });
     }
