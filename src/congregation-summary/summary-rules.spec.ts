@@ -160,6 +160,48 @@ describe('cleaningSummary', () => {
         slot: 'thorough',
         plannedAt: '2026-10-01T16:00:00.000Z',
       },
+      weekly: {
+        weekStart: '2026-09-28',
+        plannedAt: '2026-10-01T16:00:00.000Z',
+        windows: [],
+        doneAt: null,
+        canPick: false,
+      },
+    });
+  });
+
+  // «Ваше ближайшее» (cleaning R-01, 5 December 2026): the own group's weekly
+  // cleaning this week, else next week — never further.
+  describe('the own weekly cleaning', () => {
+    const t = (week: string, group = 'g1', over: object = {}) => ({
+      weekStartDate: week,
+      slotType: 'thorough',
+      serviceGroupId: group,
+      thoroughPlannedAt: null,
+      ...over,
+    });
+    const of = (r: any[], canPick = false) =>
+      cleaningSummary(r, () => null, '2026-09-28', 'g1', true, canPick).weekly;
+
+    it('is next week’s from a week before, with its windows', () => {
+      expect(of([t('2026-10-05', 'g1', { windows: [3, 4] })], true)).toEqual({
+        weekStart: '2026-10-05',
+        plannedAt: null,
+        windows: [3, 4],
+        doneAt: null,
+        canPick: true,
+      });
+    });
+    it('is not shown two weeks ahead', () => {
+      expect(of([t('2026-10-12')])).toBeNull();
+    });
+    it('is not another group’s', () => {
+      expect(of([t('2026-09-28', 'g2')])).toBeNull();
+    });
+    it('this week’s comes before next week’s', () => {
+      expect(of([t('2026-10-05'), t('2026-09-28')])?.weekStart).toBe(
+        '2026-09-28',
+      );
     });
   });
 

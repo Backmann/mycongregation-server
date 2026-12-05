@@ -235,8 +235,13 @@ export const PLAN: Record<string, TablePlan> = {
     { custom_label: 'label:Место' },
     remove('notes'),
   ),
-  cleaning_assignments: copy(`id congregation_id week_start_date slot_type
-    service_group_id created_at updated_at windows thorough_planned_at`),
+  cleaning_assignments: table(
+    copy(`id congregation_id week_start_date slot_type
+    service_group_id created_at updated_at windows thorough_planned_at
+    done_at done_by_user_id`),
+    // What ran out is typed by a person — it may name one (cleaning R-06).
+    remove('shortage'),
+  ),
   cart_locations: table(
     copy('id congregation_id kind is_active created_at updated_at deleted_at'),
     { name: 'label:Точка' },

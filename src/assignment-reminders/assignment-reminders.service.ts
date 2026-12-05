@@ -308,7 +308,7 @@ export class AssignmentRemindersService {
   ): Promise<Map<string, ReminderItem[]>> {
     const fromWeek = mondayOf(today);
     const lastWeek = addDaysISO(fromWeek, (Math.min(weeks, MAX_WEEKS) - 1) * 7);
-    const [days, parts, duties, service, cleaning, talks, toRead] =
+    const [days, parts, duties, service, cleaning, weekly, talks, toRead] =
       await Promise.all([
         this.meetingDays(congregationId, fromWeek, weeks),
         this.assignments.find({
@@ -345,6 +345,17 @@ export class AssignmentRemindersService {
             congregationId,
             slotType: CleaningSlotType.AFTER_MEETING,
             serviceGroupId: Not(IsNull()),
+            weekStartDate: Between(fromWeek, addDaysISO(fromWeek, 7)),
+          },
+        }),
+        // The weekly cleaning, once the group has chosen its day: recalled
+        // the evening before too (cleaning R-03, 5 December 2026).
+        this.cleaning.find({
+          where: {
+            congregationId,
+            slotType: CleaningSlotType.THOROUGH,
+            serviceGroupId: Not(IsNull()),
+            thoroughPlannedAt: Not(IsNull()),
             weekStartDate: Between(fromWeek, addDaysISO(fromWeek, 7)),
           },
         }),
@@ -538,6 +549,50 @@ export class AssignmentRemindersService {
               slot: null,
             });
           }
+        }
+      }
+    }
+
+    // The query asks for exactly these; the filter keeps the rule in the
+    // code, not only in a WHERE that a mock or a refactor can lose.
+    const chosen = weekly.filter(
+      (c) =>
+        c.slotType === CleaningSlotType.THOROUGH &&
+        !!c.serviceGroupId &&
+        !!c.thoroughPlannedAt,
+    );
+    if (chosen.length > 0) {
+      const cong = await this.congregations.findOne({
+        where: { id: congregationId },
+        select: { id: true, timezone: true },
+      });
+      const tz = cong?.timezone || DEFAULT_CONGREGATION_TIMEZONE;
+      const members = await this.publishers.find({
+        where: {
+          congregationId,
+          serviceGroupId: In(chosen.map((c) => c.serviceGroupId as string)),
+        },
+        select: { id: true, serviceGroupId: true },
+      });
+      for (const c of chosen) {
+        const at = new Date(c.thoroughPlannedAt as Date);
+        const date = todayIn(at, tz);
+        if (date < today) continue;
+        const min = minutesOfDayIn(at, tz);
+        const time = `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+        for (const m of members) {
+          if (m.serviceGroupId !== c.serviceGroupId) continue;
+          add(m.id, {
+            type: 'cleaning',
+            id: `${c.id}:hall`,
+            date,
+            kind: 'hall',
+            labelKey: 'cleaningWeekly',
+            labelTitle: null,
+            assistant: false,
+            slot: null,
+            time,
+          });
         }
       }
     }
@@ -926,10 +981,15 @@ export class AssignmentRemindersService {
       const lang = coerceLanguage(user.uiLanguage);
       const digest = writeDigest(plan.lines, lang);
       const text = digest;
-      // A letter is for what must not be missed. «Your group cleans tomorrow»
-      // alone is not that: a mailbox filling with cleaning reminders would be
-      // a complaint of its own.
-      const worthALetter = plan.lines.some((l) => l.item.type !== 'cleaning');
+      // A letter is for what must not be missed. «Your group cleans after the
+      // meeting tomorrow» alone is not that: twice a week, a mailbox filling
+      // with it would be a complaint of its own. The weekly cleaning is: it
+      // comes round once in several weeks, on a day the group chose, and
+      // without the app a letter is the only way to hear of it (cleaning
+      // R-03, 5 December 2026).
+      const worthALetter = plan.lines.some(
+        (l) => l.item.type !== 'cleaning' || l.item.kind === 'hall',
+      );
       if (text) {
         await this.notifications.notify({
           tenantId: congregationId,

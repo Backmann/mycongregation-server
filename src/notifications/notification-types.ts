@@ -35,6 +35,13 @@ export const NOTIFICATION_TYPES = [
   'cleaning_after_meeting',
   'cleaning_weekly_monday',
   'cleaning_weekly_planned',
+  // The weekly cleaning made visible (cleaning R-03, 5 December 2026): the
+  // day chosen, changed or taken off — to the group; «choose the day» — to
+  // its leaders a week before; still no day on Thursday — to them and the
+  // coordinator.
+  'cleaning_weekly_day',
+  'cleaning_weekly_pick',
+  'cleaning_weekly_no_day',
   'cleaning_general_planned',
   'assignment_reminder',
   'meeting_gaps',

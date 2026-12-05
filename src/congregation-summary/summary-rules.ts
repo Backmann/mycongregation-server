@@ -134,6 +134,21 @@ export interface CleaningRow {
   slotType: string;
   serviceGroupId: string | null;
   thoroughPlannedAt: Date | null;
+  windows?: number[] | null;
+  doneAt?: Date | null;
+}
+
+/**
+ * The own group's weekly cleaning, from a week before its week until the
+ * week's end (cleaning R-01, 5 December 2026): what «Ваше ближайшее» shows.
+ */
+export interface WeeklyCleaning {
+  weekStart: string;
+  plannedAt: string | null;
+  windows: number[];
+  doneAt: string | null;
+  /** He may choose the day: a leader of the group, the coordinator, admin. */
+  canPick: boolean;
 }
 
 export interface CleaningSummary {
@@ -153,6 +168,8 @@ export interface CleaningSummary {
     slot: string;
     plannedAt: string | null;
   } | null;
+  /** The own group's weekly cleaning this week or next (R-01). */
+  weekly: WeeklyCleaning | null;
 }
 
 export function cleaningSummary(
@@ -161,6 +178,7 @@ export function cleaningSummary(
   thisMonday: string,
   myGroupId: string | null,
   meetingsHeld: boolean,
+  canPick = false,
 ): CleaningSummary {
   const of = (slot: string) => {
     const r = rows.find(
@@ -187,6 +205,7 @@ export function cleaningSummary(
       thorough: of('thorough'),
       meetingsHeld,
     },
+    weekly: weeklyOf(rows, thisMonday, myGroupId, canPick),
     mine: mineRow
       ? {
           weekStart: mineRow.weekStartDate,
@@ -202,4 +221,40 @@ export function cleaningSummary(
 /** The Monday after the window, for range queries whose end is exclusive. */
 export function windowEnd(thisMonday: string, weeks: number): string {
   return addDaysISO(thisMonday, 7 * weeks);
+}
+
+/**
+ * This week's weekly cleaning of the own group, else next week's — a week is
+ * «next» from its Monday minus 7 days, which next week always is by today.
+ */
+function weeklyOf(
+  rows: CleaningRow[],
+  thisMonday: string,
+  myGroupId: string | null,
+  canPick: boolean,
+): WeeklyCleaning | null {
+  if (!myGroupId) return null;
+  const d = new Date(`${thisMonday}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 7);
+  const nextMonday = d.toISOString().slice(0, 10);
+  const row = [thisMonday, nextMonday]
+    .map((w) =>
+      rows.find(
+        (r) =>
+          r.weekStartDate === w &&
+          r.slotType === 'thorough' &&
+          r.serviceGroupId === myGroupId,
+      ),
+    )
+    .find(Boolean);
+  if (!row) return null;
+  return {
+    weekStart: row.weekStartDate,
+    plannedAt: row.thoroughPlannedAt
+      ? new Date(row.thoroughPlannedAt).toISOString()
+      : null,
+    windows: row.windows ?? [],
+    doneAt: row.doneAt ? new Date(row.doneAt).toISOString() : null,
+    canPick,
+  };
 }

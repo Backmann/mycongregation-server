@@ -11,6 +11,7 @@ import {
 import { CongregationClock } from '../common/congregation-clock.service';
 import { mondayOf } from '../common/week';
 import { Responsibility } from '../entities/responsibility.entity';
+import { ResponsibilityType } from '../common/enums/responsibility-type.enum';
 import { Publisher } from '../entities/publisher.entity';
 import { ServiceGroup } from '../entities/service-group.entity';
 import { ElderTask } from '../entities/elder-task.entity';
@@ -111,6 +112,39 @@ export class CongregationSummaryService {
         congregationId: user.congregationId,
         userId: user.id,
         type: In([...PROGRAMME_READINESS_READERS]),
+      },
+    });
+    return held > 0;
+  }
+
+  /**
+   * Whether he may choose his group's cleaning day (cleaning R-02): its
+   * overseer or assistant, the cleaning coordinator, an administrator.
+   */
+  private async mayPickCleaningDay(
+    tenantId: string,
+    user: AuthenticatedUser,
+    me: { id: string } | null,
+    groups: {
+      id: string;
+      overseerPublisherId: string | null;
+      assistantPublisherId: string | null;
+    }[],
+    myGroupId: string | null,
+  ): Promise<boolean> {
+    if (user.role === UserRole.ADMIN) return true;
+    const g = groups.find((x) => x.id === myGroupId);
+    if (
+      me &&
+      g &&
+      (g.overseerPublisherId === me.id || g.assistantPublisherId === me.id)
+    )
+      return true;
+    const held = await this.responsibilities.count({
+      where: {
+        congregationId: tenantId,
+        userId: user.id,
+        type: In([ResponsibilityType.CLEANING_COORDINATOR]),
       },
     });
     return held > 0;
@@ -266,6 +300,7 @@ export class CongregationSummaryService {
         // rules, whether the congregation meets at all.
         (weeks.find((w) => w.weekStart === thisMonday)?.meetings.length ?? 0) >
           0,
+        await this.mayPickCleaningDay(tenantId, user, me, groups, myGroupId),
       ),
       meetingPlace: settings
         ? {

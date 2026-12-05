@@ -1,3 +1,4 @@
+jest.mock('expo-server-sdk', () => ({ Expo: class {} }));
 import { CleaningService } from './cleaning.service';
 import { CleaningSlotType } from '../common/enums/cleaning-slot-type.enum';
 
@@ -19,6 +20,11 @@ function svcWith(
     logEvent: jest.fn(),
     logFieldsChanged: jest.fn(),
   },
+  congregationRepo: any = {
+    findOne: jest.fn(async () => ({ id: CONG, timezone: 'Europe/Berlin' })),
+  },
+  notifications: any = { notify: jest.fn(async () => undefined) },
+  meetingAttendance: any = { gatheringsForWeek: jest.fn(async () => []) },
 ) {
   return new CleaningService(
     repo,
@@ -26,6 +32,9 @@ function svcWith(
     publisherRepo,
     responsibilityRepo,
     auditLog,
+    congregationRepo,
+    notifications,
+    meetingAttendance,
   );
 }
 

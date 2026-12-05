@@ -8,6 +8,7 @@ import { TasksService } from '../tasks/tasks.service';
 import { AuxApplicationsService } from '../auxiliary-pioneers/aux-applications.service';
 import { TerritoryAssignmentsService } from '../territories/territory-assignments.service';
 import { TerritoryNoCallsService } from '../territories/territory-no-calls.service';
+import { CleaningService } from '../cleaning/cleaning.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 
 /**
@@ -58,13 +59,22 @@ const MAX_ITEMS = 5;
  * 'territory_review': «не посещать» addresses up for review (12 November
  * 2026), for the territory servant, his assistant and the service committee —
  * one line; `title` is how many, `dueOn` the earliest review day.
+ *
+ * 'cleaning_day': his group's weekly cleaning without a day, for the overseer
+ * and the assistant, from a week before it (cleaning R-03, 5 December 2026);
+ * `id` and `dueOn` are the Monday of that week.
+ *
+ * 'cleaning_gaps': empty cleaning weeks in the next three, for the cleaning
+ * coordinator (R-05); `title` is how many, `dueOn` the first of them.
  */
 export type PendingKind =
   | 'contacts'
   | 'task'
   | 'aux_application'
   | 'territory'
-  | 'territory_review';
+  | 'territory_review'
+  | 'cleaning_day'
+  | 'cleaning_gaps';
 
 export interface PendingItem {
   kind: PendingKind;
@@ -101,6 +111,7 @@ export class MePendingService {
     private readonly auxApplications: AuxApplicationsService,
     private readonly territories: TerritoryAssignmentsService,
     private readonly noCalls: TerritoryNoCallsService,
+    private readonly cleaning: CleaningService,
   ) {}
 
   async pending(
@@ -171,6 +182,24 @@ export class MePendingService {
         title: String(review.count),
         dueOn: review.first,
         overdue: review.first < today,
+      });
+    }
+
+    const clean = await this.cleaning.waitingFor(tenantId, user, today);
+    if (clean.pickDay) {
+      items.push({
+        kind: 'cleaning_day',
+        id: clean.pickDay.weekStartDate,
+        dueOn: clean.pickDay.weekStartDate,
+        overdue: clean.pickDay.weekStartDate <= today,
+      });
+    }
+    if (clean.gaps) {
+      items.push({
+        kind: 'cleaning_gaps',
+        title: String(clean.gaps.count),
+        dueOn: clean.gaps.first,
+        overdue: clean.gaps.first <= today,
       });
     }
 

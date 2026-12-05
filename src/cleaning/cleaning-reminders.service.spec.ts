@@ -89,7 +89,7 @@ function makeSvc(over: Partial<Record<string, any>> = {}) {
     over.congregationRepo ?? ({ find: jest.fn() } as any),
     over.meetingSettingsRepo ?? ({ find: jest.fn(async () => []) } as any),
     over.cleaningRepo ?? ({ find: jest.fn() } as any),
-    over.groupRepo ?? ({} as any),
+    over.groupRepo ?? ({ findOne: jest.fn(async () => null) } as any),
     over.publisherRepo ??
       ({
         find: jest.fn(async () => [{ userId: 'u1' }, { userId: 'u2' }]),
@@ -133,6 +133,7 @@ function makeSvc(over: Partial<Record<string, any>> = {}) {
         );
       }),
     }) as any,
+    over.responsibilityRepo ?? ({ find: jest.fn(async () => []) } as any),
   );
   return { svc, sends, inserted, push, logRepo, notifications };
 }
@@ -483,5 +484,154 @@ describe('CleaningRemindersService.forCongregation', () => {
     });
     await svc['forCongregation'](cong, new Date('2026-05-19T15:00:00Z'));
     expect(sends).toHaveLength(0);
+  });
+});
+
+// The weekly cleaning made visible (cleaning R-03, 5 December 2026).
+describe('CleaningRemindersService — choosing the day', () => {
+  const cong = {
+    id: CONG,
+    timezone: 'Europe/Berlin',
+    language: 'ru',
+  } as any;
+  // Rows know their week; the repository answers by it.
+  const byWeek = (rows: any[]) =>
+    ({
+      find: jest.fn(async (q: any) =>
+        rows.filter(
+          (r) =>
+            !q?.where?.weekStartDate ||
+            r.weekStartDate === q.where.weekStartDate,
+        ),
+      ),
+    }) as any;
+  const leaders = {
+    findOne: jest.fn(async () => ({
+      id: 'g-weekly',
+      overseerPublisherId: 'p-ov',
+      assistantPublisherId: 'p-as',
+    })),
+  } as any;
+  const people = {
+    find: jest.fn(async (q: any) => {
+      const ids = Array.isArray(q?.where)
+        ? q.where.map((w: any) => w.id)
+        : null;
+      const all = [
+        { id: 'p-ov', userId: 'u-ov' },
+        { id: 'p-as', userId: 'u-as' },
+        { id: 'p-x', userId: 'u-x' },
+      ];
+      return ids ? all.filter((p) => ids.includes(p.id)) : all;
+    }),
+  } as any;
+  const coordinator = {
+    find: jest.fn(async () => [{ userId: 'u-co' }]),
+  } as any;
+  const next = (over: any = {}) => ({
+    weekStartDate: '2026-05-25',
+    slotType: CleaningSlotType.THOROUGH,
+    serviceGroupId: 'g-weekly',
+    windows: null,
+    thoroughPlannedAt: null,
+    ...over,
+  });
+
+  it('asks the overseer and the assistant on the Monday a week before', async () => {
+    const { svc, sends } = makeSvc({
+      cleaningRepo: byWeek([next()]),
+      groupRepo: leaders,
+      publisherRepo: people,
+    });
+    // Monday 2026-05-18, 09:00 Berlin.
+    await svc['forCongregation'](cong, new Date('2026-05-18T07:00:00Z'));
+    const pick = sends.filter((s) => s.data.type === 'cleaning_weekly_pick');
+    expect(pick).toHaveLength(1);
+    expect(pick[0].users.sort()).toEqual(['u-as', 'u-ov']);
+    expect(pick[0].text('ru').body).toContain('25–31 мая');
+    // Once: the next tick says nothing more.
+    await svc['forCongregation'](cong, new Date('2026-05-18T07:15:00Z'));
+    expect(
+      sends.filter((s) => s.data.type === 'cleaning_weekly_pick'),
+    ).toHaveLength(1);
+  });
+
+  it('does not ask earlier than a week before', async () => {
+    const { svc, sends } = makeSvc({
+      cleaningRepo: byWeek([next({ weekStartDate: '2026-06-01' })]),
+      groupRepo: leaders,
+      publisherRepo: people,
+    });
+    await svc['forCongregation'](cong, new Date('2026-05-18T07:00:00Z'));
+    expect(sends).toHaveLength(0);
+  });
+
+  it('does not ask when the day is chosen', async () => {
+    const { svc, sends } = makeSvc({
+      cleaningRepo: byWeek([
+        next({ thoroughPlannedAt: '2026-05-30T13:00:00.000Z' }),
+      ]),
+      groupRepo: leaders,
+      publisherRepo: people,
+    });
+    await svc['forCongregation'](cong, new Date('2026-05-18T07:00:00Z'));
+    expect(sends).toHaveLength(0);
+  });
+
+  it('a week assigned late is asked about at once, but not at night', async () => {
+    const { svc, sends } = makeSvc({
+      cleaningRepo: byWeek([next()]),
+      groupRepo: leaders,
+      publisherRepo: people,
+    });
+    // Wednesday 2026-05-20, 22:00 Berlin — night.
+    await svc['forCongregation'](cong, new Date('2026-05-20T20:00:00Z'));
+    expect(sends).toHaveLength(0);
+    // Thursday 10:00.
+    await svc['forCongregation'](cong, new Date('2026-05-21T08:00:00Z'));
+    expect(
+      sends.filter((s) => s.data.type === 'cleaning_weekly_pick'),
+    ).toHaveLength(1);
+  });
+
+  it('Thursday 18:00 with no day: the leaders and the coordinator', async () => {
+    const { svc, sends } = makeSvc({
+      cleaningRepo: byWeek([next()]),
+      groupRepo: leaders,
+      publisherRepo: people,
+      responsibilityRepo: coordinator,
+    });
+    // Thursday 2026-05-21, 18:00 Berlin = 16:00Z.
+    await svc['forCongregation'](cong, new Date('2026-05-21T16:00:00Z'));
+    const warn = sends.filter((s) => s.data.type === 'cleaning_weekly_no_day');
+    expect(warn).toHaveLength(1);
+    expect(warn[0].users.sort()).toEqual(['u-as', 'u-co', 'u-ov']);
+  });
+
+  it('the Monday message to the whole group only when no day was chosen', async () => {
+    const chosen = makeSvc({
+      cleaningRepo: byWeek([
+        next({
+          weekStartDate: '2026-05-18',
+          thoroughPlannedAt: '2026-05-23T13:00:00.000Z',
+        }),
+      ]),
+      groupRepo: leaders,
+      publisherRepo: people,
+    });
+    await chosen.svc['forCongregation'](cong, new Date('2026-05-18T07:00:00Z'));
+    expect(
+      chosen.sends.filter((s) => s.data.type === 'cleaning_weekly_monday'),
+    ).toHaveLength(0);
+
+    const open = makeSvc({
+      cleaningRepo: byWeek([next({ weekStartDate: '2026-05-18' })]),
+      groupRepo: leaders,
+      publisherRepo: people,
+    });
+    await open.svc['forCongregation'](cong, new Date('2026-05-18T07:00:00Z'));
+    expect(
+      open.sends.filter((s) => s.data.type === 'cleaning_weekly_monday'),
+    ).toHaveLength(1);
   });
 });

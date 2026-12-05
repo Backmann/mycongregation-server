@@ -217,8 +217,11 @@ column circuit_overseers.updated_at
 column circuit_overseers.wife_name
 column cleaning_assignments.congregation_id
 column cleaning_assignments.created_at
+column cleaning_assignments.done_at
+column cleaning_assignments.done_by_user_id
 column cleaning_assignments.id
 column cleaning_assignments.service_group_id
+column cleaning_assignments.shortage
 column cleaning_assignments.slot_type
 column cleaning_assignments.thorough_planned_at
 column cleaning_assignments.updated_at

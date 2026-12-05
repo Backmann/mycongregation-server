@@ -3,6 +3,7 @@ import { AuxiliaryPioneersModule } from '../auxiliary-pioneers/auxiliary-pioneer
 import { PioneerMeeting } from '../entities/pioneer-meeting.entity';
 import { PioneerSchoolDuty } from '../entities/pioneer-school-duty.entity';
 import { PioneerSpell } from '../entities/pioneer-spell.entity';
+import { CleaningModule } from '../cleaning/cleaning.module';
 import { Module } from '@nestjs/common';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { AuditLogModule } from '../audit-log/audit-log.module';
@@ -32,6 +33,7 @@ import { MePendingService } from './me-pending.service';
     TasksModule,
     AuxiliaryPioneersModule,
     TerritoriesModule,
+    CleaningModule,
     CongregationClockModule,
     NotificationsModule,
     AuditLogModule,
