@@ -387,6 +387,7 @@ describe('the cleaning reminder', () => {
       { gatheringsForWeek: async () => [] } as any,
       memRepo<any>([]) as any, // responsibilities
       memRepo<any>([]) as any, // events
+      { logUpdate: async () => undefined } as any,
     );
 
     await service.runTick(new Date());

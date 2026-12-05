@@ -579,7 +579,7 @@ export class AgendaService {
       // The thorough one: only once a day is set for it, and not in a week
       // a general cleaning covers (cleaning R-11).
       if (!c.thoroughPlannedAt) continue;
-      if (generalCover.has(c.weekStartDate)) continue;
+      if (generalCover.has(c.weekStartDate.slice(0, 10))) continue;
       const at = new Date(c.thoroughPlannedAt);
       const p = localDateParts(at, tz);
       const date = `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;

@@ -781,7 +781,8 @@ export class CleaningService {
         // Covered by the general cleaning: nobody, and the turn stays.
         thorough = { serviceGroupId: null, existing: false };
       } else if (t) {
-        weekly.saw(t.serviceGroupId);
+        // A row in a covered week moves no turn: that group cleans nothing.
+        if (!general) weekly.saw(t.serviceGroupId);
         thorough = { serviceGroupId: t.serviceGroupId, existing: true };
       } else {
         // Not the group that already cleans after the meetings that week,
@@ -974,19 +975,25 @@ export class CleaningService {
       order: { date: 'ASC' },
       select: { id: true, date: true },
     });
+    // Past ones count too: the cleaning done on Saturday is the cleaning
+    // before Thursday's Memorial (review, 5 December 2026).
     const generals = await this.events.find({
       where: {
         congregationId,
         type: GENERAL_CLEANING_TYPE,
-        date: Between(today, year),
+        date: Between(addDays(today, -365), year),
       },
-      select: { id: true, date: true },
+      select: { id: true, date: true, endDate: true },
     });
+    const lastDay = (g: SpecialEvent) =>
+      String(g.endDate ?? g.date).slice(0, 10);
     if (memorial) {
       const m = String(memorial.date).slice(0, 10);
-      if (!generals.some((g) => String(g.date).slice(0, 10) <= m))
+      const from = addDays(m, -8 * 7);
+      if (!generals.some((g) => lastDay(g) >= from && lastDay(g) <= m))
         return { before: m };
     }
+    // A year gone by with none behind and none ahead.
     if (generals.length === 0) return { before: null };
     return null;
   }

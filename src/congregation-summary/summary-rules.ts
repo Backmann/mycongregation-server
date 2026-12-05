@@ -189,9 +189,12 @@ export function cleaningSummary(
     { eventId: string; date: string; time: string | null }
   > = new Map(),
 ): CleaningSummary {
+  // A weekly row in a week a general cleaning covers is no cleaning (R-11).
+  const live = (x: CleaningRow) =>
+    !(x.slotType === 'thorough' && covered.has(x.weekStartDate));
   const of = (slot: string) => {
     const r = rows.find(
-      (x) => x.weekStartDate === thisMonday && x.slotType === slot,
+      (x) => x.weekStartDate === thisMonday && x.slotType === slot && live(x),
     );
     return r?.serviceGroupId ? groupName(r.serviceGroupId) : null;
   };
@@ -199,7 +202,9 @@ export function cleaningSummary(
     ? rows
         .filter(
           (r) =>
-            r.serviceGroupId === myGroupId && r.weekStartDate >= thisMonday,
+            r.serviceGroupId === myGroupId &&
+            r.weekStartDate >= thisMonday &&
+            live(r),
         )
         .sort(
           (a, b) =>

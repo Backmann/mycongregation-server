@@ -78,6 +78,10 @@ function makeSvc(over: Partial<Record<string, any>> = {}) {
       }
       inserted.push({ kind: row.kind, key: row.key });
     }),
+    delete: jest.fn(async (w: { kind: string; key: string }) => {
+      const i = inserted.findIndex((r) => r.kind === w.kind && r.key === w.key);
+      if (i >= 0) inserted.splice(i, 1);
+    }),
     findOne: jest.fn(
       async (q: { where: { kind: string; key: string } }) =>
         inserted.find(
@@ -141,6 +145,7 @@ function makeSvc(over: Partial<Record<string, any>> = {}) {
     }) as any,
     over.responsibilityRepo ?? ({ find: jest.fn(async () => []) } as any),
     over.eventRepo ?? ({ find: jest.fn(async () => over.events ?? []) } as any),
+    { logUpdate: jest.fn(async () => undefined) } as any,
   );
   return { svc, sends, inserted, push, logRepo, notifications };
 }
@@ -764,5 +769,35 @@ describe('CleaningRemindersService — the general cleaning covers the week', ()
       'cleaning_weekly_back',
       'cleaning_weekly_pick',
     ]);
+    // Covered once more (the event restored): told once more (review).
+    events.push(general);
+    await svc['forCongregation'](cong, new Date('2026-05-18T09:00:00Z'));
+    expect(sends.map((s) => s.data.type).slice(-1)).toEqual([
+      'cleaning_weekly_covered',
+    ]);
+  });
+
+  it('a week already cleaned is not told «not needed», its day kept (review)', async () => {
+    const row = {
+      weekStartDate: '2026-05-18',
+      slotType: CleaningSlotType.THOROUGH,
+      serviceGroupId: 'g-weekly',
+      windows: null,
+      // Marked done on Tuesday, though planned for Friday: done is done.
+      thoroughPlannedAt: '2026-05-22T16:00:00.000Z',
+      doneAt: new Date('2026-05-19T19:00:00Z'),
+    };
+    const { svc, sends } = makeSvc({
+      cleaningRepo: byWeek([row]),
+      groupRepo: leaders,
+      publisherRepo: people,
+      events: [{ id: 'e2', date: '2026-05-23', endDate: null, time: '09:00' }],
+    });
+    // Wednesday 20 May, 10:00.
+    await svc['forCongregation'](cong, new Date('2026-05-20T08:00:00Z'));
+    expect(row.thoroughPlannedAt).not.toBeNull();
+    expect(sends.map((s) => s.data.type)).not.toContain(
+      'cleaning_weekly_covered',
+    );
   });
 });

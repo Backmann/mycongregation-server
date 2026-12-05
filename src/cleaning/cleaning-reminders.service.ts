@@ -22,6 +22,7 @@ import { Responsibility } from '../entities/responsibility.entity';
 import { ResponsibilityType } from '../common/enums/responsibility-type.enum';
 import { PICK_LEAD_DAYS } from './cleaning.service';
 import { SpecialEvent } from '../entities/special-event.entity';
+import { AuditLogService } from '../audit-log/audit-log.service';
 import { generalWeeks } from './general-cover';
 
 const LEAD_MINUTES = 120; // push 2 hours before a meeting / planned time
@@ -164,6 +165,7 @@ export class CleaningRemindersService {
     private readonly responsibilityRepo: Repository<Responsibility>,
     @InjectRepository(SpecialEvent)
     private readonly eventRepo: Repository<SpecialEvent>,
+    private readonly auditLog: AuditLogService,
   ) {}
 
   /** Wall-clock parts for `now` in the given IANA timezone. */
@@ -311,7 +313,7 @@ export class CleaningRemindersService {
       weekStart,
       addDays(weekStart, 7),
     );
-    await this.askToPick(cong, p, weekStart, covered);
+    await this.askToPick(cong, p, weekStart, covered, now);
     await this.warnNoDay(cong, p, weekStart, covered);
 
     const afterSlot = assignments.find(
@@ -472,6 +474,7 @@ export class CleaningRemindersService {
     p: LocalParts,
     weekStart: string,
     covered: Map<string, unknown>,
+    now: Date,
   ): Promise<void> {
     if (p.hour < PICK_FROM_HOUR || p.hour >= PICK_UNTIL_HOUR) return;
     for (const week of [weekStart, addDays(weekStart, 7)]) {
@@ -487,10 +490,10 @@ export class CleaningRemindersService {
       ).find((a) => a.slotType === CleaningSlotType.THOROUGH);
       if (!slot?.serviceGroupId) continue;
       if (covered.has(week)) {
-        await this.tellCovered(cong, week, slot);
+        await this.tellCovered(cong, week, slot, now);
         continue;
       }
-      if (await this.tellBack(cong, week, slot)) continue;
+      if (await this.tellBack(cong, week, slot, p.date)) continue;
       if (slot.thoroughPlannedAt) continue;
       const users = await this.leaderUserIds(cong.id, slot.serviceGroupId);
       if (users.length === 0) continue;
@@ -576,12 +579,16 @@ export class CleaningRemindersService {
     cong: Congregation,
     week: string,
     slot: CleaningAssignment,
+    now: Date,
   ): Promise<void> {
     const group = slot.serviceGroupId as string;
-    if (slot.thoroughPlannedAt) {
-      slot.thoroughPlannedAt = null;
-      await this.cleaningRepo.save(slot);
-    }
+    // Done already, or its day gone: that is history, not news (review).
+    if (slot.doneAt) return;
+    if (
+      slot.thoroughPlannedAt &&
+      new Date(slot.thoroughPlannedAt).getTime() < now.getTime()
+    )
+      return;
     if (
       !(await this.claim(
         cong.id,
@@ -590,6 +597,26 @@ export class CleaningRemindersService {
       ))
     )
       return;
+    // Covered again after «yours again»: the next disappearance is news too.
+    await this.logRepo.delete({
+      congregationId: cong.id,
+      kind: 'cleaning_weekly_back',
+      key: `${week}:back:${group}`,
+    });
+    if (slot.thoroughPlannedAt) {
+      const before = new Date(slot.thoroughPlannedAt).toISOString();
+      slot.thoroughPlannedAt = null;
+      await this.cleaningRepo.save(slot);
+      await this.auditLog.logUpdate({
+        tenantId: cong.id,
+        entityType: 'cleaning',
+        entityId: slot.id,
+        before: { thoroughPlannedAt: before },
+        after: { thoroughPlannedAt: null },
+        fields: ['thoroughPlannedAt'],
+        system: true,
+      });
+    }
     const users = await this.userIdsForGroup(cong.id, group);
     await this.notifications.notify({
       tenantId: cong.id,
@@ -613,8 +640,11 @@ export class CleaningRemindersService {
     cong: Congregation,
     week: string,
     slot: CleaningAssignment,
+    todayDate: string,
   ): Promise<boolean> {
     const group = slot.serviceGroupId as string;
+    // Only while a day can still be chosen in that week (review).
+    if (todayDate > addDays(week, 5)) return false;
     const told = await this.logRepo.findOne({
       where: {
         congregationId: cong.id,
@@ -631,6 +661,12 @@ export class CleaningRemindersService {
       ))
     )
       return false;
+    // Covered once more later: told once more.
+    await this.logRepo.delete({
+      congregationId: cong.id,
+      kind: 'cleaning_weekly_covered',
+      key: `${week}:covered:${group}`,
+    });
     const users = await this.userIdsForGroup(cong.id, group);
     await this.notifications.notify({
       tenantId: cong.id,

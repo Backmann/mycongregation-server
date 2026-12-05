@@ -7,6 +7,7 @@ import { AuditLogService } from '../audit-log/audit-log.service';
 import { Assignment } from '../entities/assignment.entity';
 import { Duty } from '../entities/duty.entity';
 import { CleaningAssignment } from '../entities/cleaning-assignment.entity';
+import { generalWeeks } from '../cleaning/general-cover';
 import { FieldServiceMeeting } from '../entities/field-service-meeting.entity';
 import { TalkExchange } from '../entities/talk-exchange.entity';
 import { ExternalCongregation } from '../entities/external-congregation.entity';
@@ -485,6 +486,16 @@ export class MeService {
         .select('c.week_start_date', 'week')
         .where('c.congregation_id = :tenantId', { tenantId })
         .andWhere('c.service_group_id = :groupId', { groupId })
+        .andWhere(
+          // The weekly one in a week a general cleaning covers is no
+          // cleaning of the group's (R-11).
+          `NOT (c.slot_type = 'thorough' AND EXISTS (
+            SELECT 1 FROM special_events e
+             WHERE e.congregation_id = c.congregation_id
+               AND e.type = 'general_cleaning' AND e.deleted_at IS NULL
+               AND date_trunc('week', e.date) <= c.week_start_date
+               AND date_trunc('week', COALESCE(e.end_date, e.date)) >= c.week_start_date))`,
+        )
         .groupBy('c.week_start_date')
         .getRawMany<{ week: string }>();
       for (const r of cleaning) {
@@ -685,7 +696,17 @@ export class MeService {
         .andWhere('c.service_group_id = :gid', { gid: me.serviceGroupId })
         .orderBy('c.week_start_date', 'ASC')
         .getMany();
+      // A week a general cleaning covers has no weekly cleaning (R-11).
+      const covered = cleanings.some((c) => c.slotType === 'thorough')
+        ? await generalWeeks(
+            this.cleaningRepo.manager.getRepository(SpecialEvent),
+            tenantId,
+            weekFloor,
+            horizon,
+          )
+        : new Map();
       for (const c of cleanings) {
+        if (c.slotType === 'thorough' && covered.has(c.weekStartDate)) continue;
         items.push({
           agendaId: `cleaning:${c.id}`,
           kind: 'cleaning',

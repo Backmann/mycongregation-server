@@ -307,7 +307,7 @@ export class CongregationSummaryService {
           this.cleaning.manager.getRepository(SpecialEvent),
           tenantId,
           thisMonday,
-          windowEnd(thisMonday, 1),
+          windowEnd(thisMonday, LOOKAHEAD_WEEKS),
         ),
       ),
       meetingPlace: settings
