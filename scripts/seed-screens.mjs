@@ -503,7 +503,7 @@ async function main() {
       serviceGroupId: groups[WEEKS.indexOf(w) % 3],
     });
     // The weekly cleaning (cleaning R-01, 5 December 2026): the first group
-    // has it next week, its day not chosen yet — the card on Home shows it.
+    // has it this week, its day not chosen yet — the card on Home shows it.
     if (WEEKS.indexOf(w) === 1) {
       await put('/cleaning', {
         weekStartDate: iso(w),
