@@ -270,6 +270,8 @@ export const REFUSAL_CODES = [
   'CLEANING_DONE_OUT_OF_TIME',
   'CLEANING_GROUP_UNKNOWN',
   'CLEANING_NOT_MONDAY',
+  'CLEANING_NOT_GENERAL',
+  'CLEANING_COVERED_BY_GENERAL',
   // ---- talks, local needs, the elders' agenda ----
   'TALK_SLOT_NOBODY',
   'TALK_WEEK_TAKEN',

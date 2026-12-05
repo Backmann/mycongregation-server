@@ -74,7 +74,10 @@ export type PendingKind =
   | 'territory'
   | 'territory_review'
   | 'cleaning_day'
-  | 'cleaning_gaps';
+  | 'cleaning_gaps'
+  // No general cleaning before the Memorial / in the coming year (R-13):
+  // `dueOn` the Memorial's day, or null.
+  | 'cleaning_general_missing';
 
 export interface PendingItem {
   kind: PendingKind;
@@ -192,6 +195,13 @@ export class MePendingService {
         id: clean.pickDay.weekStartDate,
         dueOn: clean.pickDay.weekStartDate,
         overdue: clean.pickDay.weekStartDate <= today,
+      });
+    }
+    if (clean.generalMissing) {
+      items.push({
+        kind: 'cleaning_general_missing',
+        dueOn: clean.generalMissing.before,
+        overdue: false,
       });
     }
     if (clean.gaps) {

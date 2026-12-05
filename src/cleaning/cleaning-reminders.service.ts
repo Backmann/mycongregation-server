@@ -21,6 +21,9 @@ import { MeetingAttendanceService } from '../meeting-attendance/meeting-attendan
 import { Responsibility } from '../entities/responsibility.entity';
 import { ResponsibilityType } from '../common/enums/responsibility-type.enum';
 import { PICK_LEAD_DAYS } from './cleaning.service';
+import { SpecialEvent } from '../entities/special-event.entity';
+import { AuditLogService } from '../audit-log/audit-log.service';
+import { generalWeeks } from './general-cover';
 
 const LEAD_MINUTES = 120; // push 2 hours before a meeting / planned time
 const TICK_MINUTES = 15; // must match the cron cadence
@@ -58,6 +61,10 @@ const STR: Record<
     pickBody: (week: string) => string;
     noDayTitle: string;
     noDayBody: (week: string) => string;
+    coveredTitle: string;
+    coveredBody: (week: string) => string;
+    backTitle: string;
+    backBody: (week: string) => string;
   }
 > = {
   ru: {
@@ -77,6 +84,12 @@ const STR: Record<
     noDayTitle: 'День уборки не выбран',
     noDayBody: (w) =>
       `На неделе ${w} группа убирает зал, но день ещё не выбран.`,
+    coveredTitle: 'Еженедельная уборка входит в генеральную',
+    coveredBody: (w) =>
+      `На неделе ${w} генеральная уборка — отдельная еженедельная уборка вашей группы не нужна.`,
+    backTitle: 'Еженедельная уборка снова ваша',
+    backBody: (w) =>
+      `Генеральной уборки на неделе ${w} больше нет — ваша группа убирает зал. Выберите день.`,
   },
   en: {
     afterTitle: 'Cleaning after the meeting',
@@ -95,6 +108,12 @@ const STR: Record<
     noDayTitle: 'No cleaning day yet',
     noDayBody: (w) =>
       `In the week of ${w} the group cleans the hall, but no day is chosen yet.`,
+    coveredTitle: 'Weekly cleaning is part of the general one',
+    coveredBody: (w) =>
+      `In the week of ${w} there is a general cleaning — your group needs no weekly cleaning of its own.`,
+    backTitle: 'The weekly cleaning is yours again',
+    backBody: (w) =>
+      `There is no general cleaning in the week of ${w} any more — your group cleans the hall. Choose the day.`,
   },
   de: {
     afterTitle: 'Reinigung nach der Zusammenkunft',
@@ -113,6 +132,12 @@ const STR: Record<
     noDayTitle: 'Noch kein Reinigungstag',
     noDayBody: (w) =>
       `In der Woche ${w} reinigt die Gruppe den Saal, aber der Tag ist noch nicht gewählt.`,
+    coveredTitle: 'Wöchentliche Reinigung ist Teil der Grundreinigung',
+    coveredBody: (w) =>
+      `In der Woche ${w} ist Grundreinigung – Ihre Gruppe braucht keine eigene wöchentliche Reinigung.`,
+    backTitle: 'Die wöchentliche Reinigung ist wieder Ihre',
+    backBody: (w) =>
+      `In der Woche ${w} ist keine Grundreinigung mehr – Ihre Gruppe reinigt den Saal. Bitte den Tag wählen.`,
   },
 };
 
@@ -138,6 +163,9 @@ export class CleaningRemindersService {
     private readonly meetingAttendance: MeetingAttendanceService,
     @InjectRepository(Responsibility)
     private readonly responsibilityRepo: Repository<Responsibility>,
+    @InjectRepository(SpecialEvent)
+    private readonly eventRepo: Repository<SpecialEvent>,
+    private readonly auditLog: AuditLogService,
   ) {}
 
   /** Wall-clock parts for `now` in the given IANA timezone. */
@@ -278,8 +306,15 @@ export class CleaningRemindersService {
     const assignments = await this.cleaningRepo.find({
       where: { congregationId: cong.id, weekStartDate: weekStart },
     });
-    await this.askToPick(cong, p, weekStart);
-    await this.warnNoDay(cong, p, weekStart);
+    // Weeks a general cleaning covers have no weekly cleaning (R-11).
+    const covered = await generalWeeks(
+      this.eventRepo,
+      cong.id,
+      weekStart,
+      addDays(weekStart, 7),
+    );
+    await this.askToPick(cong, p, weekStart, covered, now);
+    await this.warnNoDay(cong, p, weekStart, covered);
 
     const afterSlot = assignments.find(
       (a) => a.slotType === CleaningSlotType.AFTER_MEETING,
@@ -357,6 +392,7 @@ export class CleaningRemindersService {
     if (
       thoroughSlot?.serviceGroupId &&
       !thoroughSlot.thoroughPlannedAt &&
+      !covered.has(weekStart) &&
       p.isoDow === 1
     ) {
       const target = MONDAY_HOUR * 60;
@@ -390,7 +426,11 @@ export class CleaningRemindersService {
     }
 
     // 3. Weekly group: optional 2h-before push once a day was agreed.
-    if (thoroughSlot?.serviceGroupId && thoroughSlot.thoroughPlannedAt) {
+    if (
+      thoroughSlot?.serviceGroupId &&
+      thoroughSlot.thoroughPlannedAt &&
+      !covered.has(weekStart)
+    ) {
       const planned = CleaningRemindersService.localParts(
         new Date(thoroughSlot.thoroughPlannedAt),
         tz,
@@ -433,6 +473,8 @@ export class CleaningRemindersService {
     cong: Congregation,
     p: LocalParts,
     weekStart: string,
+    covered: Map<string, unknown>,
+    now: Date,
   ): Promise<void> {
     if (p.hour < PICK_FROM_HOUR || p.hour >= PICK_UNTIL_HOUR) return;
     for (const week of [weekStart, addDays(weekStart, 7)]) {
@@ -446,7 +488,13 @@ export class CleaningRemindersService {
           },
         })
       ).find((a) => a.slotType === CleaningSlotType.THOROUGH);
-      if (!slot?.serviceGroupId || slot.thoroughPlannedAt) continue;
+      if (!slot?.serviceGroupId) continue;
+      if (covered.has(week)) {
+        await this.tellCovered(cong, week, slot, now);
+        continue;
+      }
+      if (await this.tellBack(cong, week, slot, p.date)) continue;
+      if (slot.thoroughPlannedAt) continue;
       const users = await this.leaderUserIds(cong.id, slot.serviceGroupId);
       if (users.length === 0) continue;
       // Per group: a week given to another group asks its leaders anew.
@@ -475,7 +523,9 @@ export class CleaningRemindersService {
     cong: Congregation,
     p: LocalParts,
     weekStart: string,
+    covered: Map<string, unknown>,
   ): Promise<void> {
+    if (covered.has(addDays(weekStart, 7))) return;
     if (p.isoDow !== NO_DAY_DOW) return;
     if (!CleaningRemindersService.hits(NO_DAY_HOUR * 60, p.minutesOfDay))
       return;
@@ -519,6 +569,117 @@ export class CleaningRemindersService {
       kind: 'cleaning_weekly_no_day',
       data: { type: 'cleaning_weekly_no_day', weekStart: week },
     });
+  }
+
+  /**
+   * The group's week turned out to be a general cleaning (R-11): its day,
+   * if chosen, is taken off, and the group is told once.
+   */
+  private async tellCovered(
+    cong: Congregation,
+    week: string,
+    slot: CleaningAssignment,
+    now: Date,
+  ): Promise<void> {
+    const group = slot.serviceGroupId as string;
+    // Done already, or its day gone: that is history, not news (review).
+    if (slot.doneAt) return;
+    if (
+      slot.thoroughPlannedAt &&
+      new Date(slot.thoroughPlannedAt).getTime() < now.getTime()
+    )
+      return;
+    if (
+      !(await this.claim(
+        cong.id,
+        'cleaning_weekly_covered',
+        `${week}:covered:${group}`,
+      ))
+    )
+      return;
+    // Covered again after «yours again»: the next disappearance is news too.
+    await this.logRepo.delete({
+      congregationId: cong.id,
+      kind: 'cleaning_weekly_back',
+      key: `${week}:back:${group}`,
+    });
+    if (slot.thoroughPlannedAt) {
+      const before = new Date(slot.thoroughPlannedAt).toISOString();
+      slot.thoroughPlannedAt = null;
+      await this.cleaningRepo.save(slot);
+      await this.auditLog.logUpdate({
+        tenantId: cong.id,
+        entityType: 'cleaning',
+        entityId: slot.id,
+        before: { thoroughPlannedAt: before },
+        after: { thoroughPlannedAt: null },
+        fields: ['thoroughPlannedAt'],
+        system: true,
+      });
+    }
+    const users = await this.userIdsForGroup(cong.id, group);
+    await this.notifications.notify({
+      tenantId: cong.id,
+      userIds: users,
+      text: (l) => ({
+        title: STR[l].coveredTitle,
+        body: STR[l].coveredBody(weekWords(week, l)),
+      }),
+      kind: 'cleaning_weekly_covered',
+      data: { type: 'cleaning_weekly_covered', weekStart: week },
+      emailFallback: true,
+    });
+  }
+
+  /**
+   * The general cleaning that covered the week is gone (removed, moved):
+   * the group that was told «not needed» hears «yours again», once. True
+   * when it spoke — the leaders' «choose the day» follows at the next tick.
+   */
+  private async tellBack(
+    cong: Congregation,
+    week: string,
+    slot: CleaningAssignment,
+    todayDate: string,
+  ): Promise<boolean> {
+    const group = slot.serviceGroupId as string;
+    // Only while a day can still be chosen in that week (review).
+    if (todayDate > addDays(week, 5)) return false;
+    const told = await this.logRepo.findOne({
+      where: {
+        congregationId: cong.id,
+        kind: 'cleaning_weekly_covered',
+        key: `${week}:covered:${group}`,
+      },
+    });
+    if (!told) return false;
+    if (
+      !(await this.claim(
+        cong.id,
+        'cleaning_weekly_back',
+        `${week}:back:${group}`,
+      ))
+    )
+      return false;
+    // Covered once more later: told once more.
+    await this.logRepo.delete({
+      congregationId: cong.id,
+      kind: 'cleaning_weekly_covered',
+      key: `${week}:covered:${group}`,
+    });
+    const users = await this.userIdsForGroup(cong.id, group);
+    await this.notifications.notify({
+      tenantId: cong.id,
+      userIds: users,
+      text: (l) => ({
+        title: STR[l].backTitle,
+        body: STR[l].backBody(weekWords(week, l)),
+      }),
+      kind: 'cleaning_weekly_back',
+      data: { type: 'cleaning_weekly_back', weekStart: week },
+      emailFallback: true,
+    });
+    return true;
   }
 
   /** The overseer's and the assistant's accounts, those that exist. */

@@ -16,6 +16,7 @@ import { SpecialEventsService } from './special-events.service';
 import { CreateSpecialEventDto } from './dto/create-special-event.dto';
 import { UpdateSpecialEventDto } from './dto/update-special-event.dto';
 import { QuerySpecialEventsDto } from './dto/query-special-events.dto';
+import { MarkCleaningDoneDto } from './dto/mark-cleaning-done.dto';
 import { UpdateAccommodationDto } from './dto/update-accommodation.dto';
 import { QueryBusyDto } from './dto/query-busy.dto';
 import {
@@ -126,6 +127,25 @@ export class SpecialEventsController {
     @Body() dto: UpdateAccommodationDto,
   ) {
     return this.service.updateAccommodation(tenantId, id, dto);
+  }
+
+  /**
+   * «Убрано» after a general cleaning (cleaning R-12). Who may: checked in
+   * the service, by the rule of who keeps the general cleaning.
+   */
+  @Patch(':id/cleaning-done')
+  @UseGuards(ResponsibilityGuard)
+  @RequireResponsibility(
+    ResponsibilityType.CLEANING_COORDINATOR,
+    ResponsibilityType.BODY_COORDINATOR,
+  )
+  markCleaningDone(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: MarkCleaningDoneDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.markCleaningDone(tenantId, id, dto, user);
   }
 
   @Delete(':id')

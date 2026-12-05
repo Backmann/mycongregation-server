@@ -17,6 +17,7 @@ import {
 } from '../cart-weeks/cart-time';
 import { Absence } from '../entities/absence.entity';
 import { SpecialEvent } from '../entities/special-event.entity';
+import { generalWeeks } from '../cleaning/general-cover';
 import { CoVisitItem } from '../entities/co-visit-item.entity';
 import { AuxiliaryPioneer } from '../entities/auxiliary-pioneer.entity';
 import { PublisherAppointment } from '../common/enums/publisher-appointment.enum';
@@ -561,6 +562,15 @@ export class AssignmentRemindersService {
         !!c.serviceGroupId &&
         !!c.thoroughPlannedAt,
     );
+    // A week a general cleaning covers has no weekly cleaning (R-11).
+    const covered = chosen.length
+      ? await generalWeeks(
+          this.publishers.manager.getRepository(SpecialEvent),
+          congregationId,
+          fromWeek,
+          addDaysISO(fromWeek, 7),
+        )
+      : new Map();
     if (chosen.length > 0) {
       const cong = await this.congregations.findOne({
         where: { id: congregationId },
@@ -575,6 +585,7 @@ export class AssignmentRemindersService {
         select: { id: true, serviceGroupId: true },
       });
       for (const c of chosen) {
+        if (covered.has(c.weekStartDate)) continue;
         const at = new Date(c.thoroughPlannedAt as Date);
         const date = todayIn(at, tz);
         if (date < today) continue;

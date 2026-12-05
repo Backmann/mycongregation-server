@@ -17,6 +17,8 @@ import { ServiceGroup } from '../entities/service-group.entity';
 import { ElderTask } from '../entities/elder-task.entity';
 import { TalkExchange } from '../entities/talk-exchange.entity';
 import { CleaningAssignment } from '../entities/cleaning-assignment.entity';
+import { SpecialEvent } from '../entities/special-event.entity';
+import { generalWeeks } from '../cleaning/general-cover';
 import { ReadinessService } from '../readiness/readiness.service';
 import { PROGRAMME_READINESS_READERS } from '../readiness/programme-readers';
 import { AbsencesService } from '../absences/absences.service';
@@ -301,6 +303,12 @@ export class CongregationSummaryService {
         (weeks.find((w) => w.weekStart === thisMonday)?.meetings.length ?? 0) >
           0,
         await this.mayPickCleaningDay(tenantId, user, me, groups, myGroupId),
+        await generalWeeks(
+          this.cleaning.manager.getRepository(SpecialEvent),
+          tenantId,
+          thisMonday,
+          windowEnd(thisMonday, LOOKAHEAD_WEEKS),
+        ),
       ),
       meetingPlace: settings
         ? {

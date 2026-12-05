@@ -78,6 +78,16 @@ function makeSvc(over: Partial<Record<string, any>> = {}) {
       }
       inserted.push({ kind: row.kind, key: row.key });
     }),
+    delete: jest.fn(async (w: { kind: string; key: string }) => {
+      const i = inserted.findIndex((r) => r.kind === w.kind && r.key === w.key);
+      if (i >= 0) inserted.splice(i, 1);
+    }),
+    findOne: jest.fn(
+      async (q: { where: { kind: string; key: string } }) =>
+        inserted.find(
+          (r) => r.kind === q.where.kind && r.key === q.where.key,
+        ) ?? null,
+    ),
     createQueryBuilder: jest.fn(() => ({
       delete: () => ({
         where: () => ({ execute: async () => ({ affected: 0 }) }),
@@ -134,6 +144,8 @@ function makeSvc(over: Partial<Record<string, any>> = {}) {
       }),
     }) as any,
     over.responsibilityRepo ?? ({ find: jest.fn(async () => []) } as any),
+    over.eventRepo ?? ({ find: jest.fn(async () => over.events ?? []) } as any),
+    { logUpdate: jest.fn(async () => undefined) } as any,
   );
   return { svc, sends, inserted, push, logRepo, notifications };
 }
@@ -648,5 +660,144 @@ describe('CleaningRemindersService — choosing the day', () => {
     expect(
       open.sends.filter((s) => s.data.type === 'cleaning_weekly_monday'),
     ).toHaveLength(1);
+  });
+});
+
+// A general cleaning covers the group's week (cleaning R-11, 5 December 2026).
+describe('CleaningRemindersService — the general cleaning covers the week', () => {
+  const cong = { id: CONG, timezone: 'Europe/Berlin', language: 'ru' } as any;
+  const byWeek = (rows: any[]) =>
+    ({
+      find: jest.fn(async (q: any) =>
+        rows.filter(
+          (r) =>
+            !q?.where?.weekStartDate ||
+            r.weekStartDate === q.where.weekStartDate,
+        ),
+      ),
+      save: jest.fn(async (r: any) => r),
+    }) as any;
+  const leaders = {
+    findOne: jest.fn(async () => ({
+      id: 'g-weekly',
+      overseerPublisherId: 'p-ov',
+      assistantPublisherId: null,
+    })),
+  } as any;
+  const people = {
+    find: jest.fn(async () => [
+      { id: 'p-ov', userId: 'u-ov' },
+      { id: 'p-x', userId: 'u-x' },
+    ]),
+  } as any;
+  const general = {
+    id: 'e1',
+    date: '2026-05-30',
+    endDate: null,
+    time: '09:00',
+  };
+
+  it('takes the chosen day off, tells the group once, and asks nobody to pick', async () => {
+    const row = {
+      weekStartDate: '2026-05-25',
+      slotType: CleaningSlotType.THOROUGH,
+      serviceGroupId: 'g-weekly',
+      windows: null,
+      thoroughPlannedAt: '2026-05-29T16:00:00.000Z',
+    };
+    const repo = byWeek([row]);
+    const { svc, sends } = makeSvc({
+      cleaningRepo: repo,
+      groupRepo: leaders,
+      publisherRepo: people,
+      events: [general],
+    });
+    await svc['forCongregation'](cong, new Date('2026-05-18T07:00:00Z'));
+    await svc['forCongregation'](cong, new Date('2026-05-18T07:15:00Z'));
+    expect(row.thoroughPlannedAt).toBeNull();
+    const kinds = sends.map((s) => s.data.type);
+    expect(kinds.filter((k) => k === 'cleaning_weekly_covered')).toHaveLength(
+      1,
+    );
+    expect(kinds).not.toContain('cleaning_weekly_pick');
+  });
+
+  it('the Monday message and Thursday warning keep silent in a covered week', async () => {
+    const row = {
+      weekStartDate: '2026-05-25',
+      slotType: CleaningSlotType.THOROUGH,
+      serviceGroupId: 'g-weekly',
+      windows: null,
+      thoroughPlannedAt: null,
+    };
+    const { svc, sends } = makeSvc({
+      cleaningRepo: byWeek([row]),
+      groupRepo: leaders,
+      publisherRepo: people,
+      events: [general],
+    });
+    // Thursday 21 May 18:00, Monday 25 May 09:00.
+    await svc['forCongregation'](cong, new Date('2026-05-21T16:00:00Z'));
+    await svc['forCongregation'](cong, new Date('2026-05-25T07:00:00Z'));
+    const kinds = sends.map((s) => s.data.type);
+    expect(kinds).not.toContain('cleaning_weekly_no_day');
+    expect(kinds).not.toContain('cleaning_weekly_monday');
+  });
+
+  it('the general cleaning gone: «yours again» once, then «choose the day»', async () => {
+    const row = {
+      weekStartDate: '2026-05-25',
+      slotType: CleaningSlotType.THOROUGH,
+      serviceGroupId: 'g-weekly',
+      windows: null,
+      thoroughPlannedAt: null,
+    };
+    const events: any[] = [general];
+    const { svc, sends } = makeSvc({
+      cleaningRepo: byWeek([row]),
+      groupRepo: leaders,
+      publisherRepo: people,
+      eventRepo: { find: jest.fn(async () => events) },
+    });
+    await svc['forCongregation'](cong, new Date('2026-05-18T07:00:00Z'));
+    events.length = 0;
+    await svc['forCongregation'](cong, new Date('2026-05-18T08:00:00Z'));
+    await svc['forCongregation'](cong, new Date('2026-05-18T08:15:00Z'));
+    const kinds = sends.map((s) => s.data.type);
+    expect(kinds).toEqual([
+      'cleaning_weekly_covered',
+      'cleaning_weekly_back',
+      'cleaning_weekly_pick',
+    ]);
+    // Covered once more (the event restored): told once more (review).
+    events.push(general);
+    await svc['forCongregation'](cong, new Date('2026-05-18T09:00:00Z'));
+    expect(sends.map((s) => s.data.type).slice(-1)).toEqual([
+      'cleaning_weekly_covered',
+    ]);
+  });
+
+  it('a week already cleaned is not told «not needed», its day kept (review)', async () => {
+    const row = {
+      weekStartDate: '2026-05-18',
+      slotType: CleaningSlotType.THOROUGH,
+      serviceGroupId: 'g-weekly',
+      windows: null,
+      // Marked done on Tuesday, though planned for Friday: done is done.
+      thoroughPlannedAt: '2026-05-22T16:00:00.000Z',
+      doneAt: new Date('2026-05-19T19:00:00Z'),
+    };
+    const { svc, sends } = makeSvc({
+      cleaningRepo: byWeek([row]),
+      groupRepo: leaders,
+      publisherRepo: people,
+      events: [{ id: 'e2', date: '2026-05-23', endDate: null, time: '09:00' }],
+    });
+    // Wednesday 20 May, 10:00.
+    await svc['forCongregation'](cong, new Date('2026-05-20T08:00:00Z'));
+    expect(row.thoroughPlannedAt).not.toBeNull();
+    expect(sends.map((s) => s.data.type)).not.toContain(
+      'cleaning_weekly_covered',
+    );
   });
 });

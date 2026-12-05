@@ -49,7 +49,8 @@ function build(opts: {
     { mine: () => Promise.resolve(opts.territories ?? []) } as never,
     { waitingFor: () => Promise.resolve(opts.review ?? null) } as never,
     {
-      waitingFor: () => Promise.resolve({ pickDay: null, gaps: null }),
+      waitingFor: () =>
+        Promise.resolve({ pickDay: null, gaps: null, generalMissing: null }),
     } as never,
   );
 }

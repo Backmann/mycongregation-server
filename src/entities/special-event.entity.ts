@@ -184,6 +184,20 @@ export class SpecialEvent {
   @Column({ type: 'timestamptz', nullable: true, name: 'co_noticed_at' })
   coNoticedAt!: Date | null;
 
+  /**
+   * A general cleaning done (cleaning R-12, 5 December 2026): when, by whom,
+   * and what ran out — the coordinator's shopping list for the next one.
+   * Only for the type general_cleaning.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  cleaningDoneAt!: Date | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  cleaningDoneByUserId!: string | null;
+
+  @Column({ type: 'varchar', length: 300, nullable: true })
+  cleaningShortage!: string | null;
+
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
 

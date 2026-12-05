@@ -25,6 +25,10 @@ function svcWith(
   },
   notifications: any = { notify: jest.fn(async () => undefined) },
   meetingAttendance: any = { gatheringsForWeek: jest.fn(async () => []) },
+  events: any = {
+    find: jest.fn(async () => []),
+    findOne: jest.fn(async () => null),
+  },
 ) {
   return new CleaningService(
     repo,
@@ -35,6 +39,7 @@ function svcWith(
     congregationRepo,
     notifications,
     meetingAttendance,
+    events,
   );
 }
 
