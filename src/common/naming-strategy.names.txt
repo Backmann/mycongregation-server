@@ -487,6 +487,12 @@ column field_service_template_slots.position
 column field_service_template_slots.service_group_id
 column field_service_template_slots.start_time
 column field_service_template_slots.updated_at
+column guide_images.bytes
+column guide_images.content
+column guide_images.content_type
+column guide_images.name
+column guide_images.sha256
+column guide_images.updated_at
 column halls.address
 column halls.congregation_id
 column halls.created_at
@@ -1505,6 +1511,7 @@ pk field_service_month_themes.PK_de48e40fcde7e06e37f0fdd4c1a
 pk field_service_removed_days.PK_832bda649e6c1766b86c856a240
 pk field_service_settings.PK_29781990c25bbfb5ab224ab29bf
 pk field_service_template_slots.PK_a5a6d258e60b223cc5abfae760e
+pk guide_images.PK_82af1cd3b7ad33d2ca800e957a4
 pk halls.PK_4665c2f3b1e718e12b06278bae8
 pk inbox_seen.PK_7eb4aa0e2c9ca643cad2a367c61
 pk local_needs_topics.PK_7198a422b545b73530daefa05c7
@@ -1614,6 +1621,7 @@ table field_service_month_themes
 table field_service_removed_days
 table field_service_settings
 table field_service_template_slots
+table guide_images
 table halls
 table inbox_seen
 table local_needs_topics
