@@ -678,9 +678,20 @@ export class AuthService {
         { secret: this.config.get<string>('jwt.refreshSecret') },
       );
       if (payload?.sid) {
-        await endSessions(this.dataSource.getRepository(RefreshSession), {
-          id: payload.sid,
+        // The whole chain of this device, not the row the token names: the
+        // rows before it were only stamped at each renewal and still run for
+        // weeks, and a sign-in counts as alive while one of them does
+        // (UsersService.signInAlive) — signing out after the first renewal
+        // left the access token working (review of 6 December 2026).
+        const sessions = this.dataSource.getRepository(RefreshSession);
+        const row = await sessions.findOne({
+          where: { id: payload.sid, userId: payload.sub },
+          select: { id: true, familyId: true },
         });
+        await endSessions(
+          sessions,
+          row ? { familyId: row.familyId } : { id: payload.sid },
+        );
       }
     } catch {
       // Invalid or expired token — nothing to revoke.

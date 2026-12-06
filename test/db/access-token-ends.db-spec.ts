@@ -47,6 +47,23 @@ describe('an ended sign-in stops its access token at once (real database)', () =
     expect((await me(t.accessToken)).status).toBe(401);
   });
 
+  it('signing out after renewals ends the chain — every token of it', async () => {
+    const t = await signIn();
+    const r1 = await api()
+      .post('/api/auth/refresh')
+      .send({ refreshToken: t.refreshToken });
+    const r2 = await api()
+      .post('/api/auth/refresh')
+      .send({ refreshToken: r1.body.refreshToken });
+    expect(r2.status).toBe(200);
+    await api()
+      .post('/api/auth/logout')
+      .send({ refreshToken: r2.body.refreshToken });
+    for (const a of [t, r1.body, r2.body]) {
+      expect((await me(a.accessToken)).status).toBe(401);
+    }
+  });
+
   it('«Выйти там» from another device, and only that one', async () => {
     const there = await signIn();
     const here = await signIn();

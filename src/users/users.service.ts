@@ -1486,6 +1486,11 @@ export class UsersService {
    * stamps `revoked_at` on the old row and adds a new one — so «a row of the
    * chain not yet expired» is alive through a renewal and dead the moment
    * the sign-in is ended. One query on the indexed `family_id`.
+   *
+   * `revoked_at` is left out on purpose: a renewal stamps the old row before
+   * it adds the new one, and a request landing between the two would be
+   * thrown out. So every ending must reach the whole chain (endSessions by
+   * user or by chain; signing out looks its chain up).
    */
   async signInAlive(userId: string, familyId: string): Promise<boolean> {
     const rows: unknown[] = await this.usersRepo.manager.query(
