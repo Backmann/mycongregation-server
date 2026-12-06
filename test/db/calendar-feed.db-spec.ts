@@ -228,6 +228,10 @@ describe('calendar feed (real database)', () => {
     });
     expect(r.status).toBe(204);
     expectNotice(await feed(token));
+    // Her sign-ins are ended: she signs in with the new password, and the
+    // screen says why the calendar stopped.
+    expect((await h.as('anna').get('/me/calendar-feed')).status).toBe(401);
+    await h.signInAgain('anna', 'Another-Pass-77x!');
     const v = (await h.as('anna').get('/me/calendar-feed')).body as View;
     expect(v).toMatchObject({
       connected: false,

@@ -1476,6 +1476,32 @@ export class UsersService {
     return typeof count === 'number' ? count : 0;
   }
 
+  /**
+   * Is the sign-in an access token came from still alive? (6 December 2026.)
+   *
+   * An access token lives fifteen minutes and used to outlive the ending of
+   * its sign-in: a stolen phone thrown out by «Выйти на всех устройствах»
+   * kept reading for those minutes. Ending a sign-in moves `expires_at` to
+   * now on every row of its chain (auth/end-sessions.ts); a renewal only
+   * stamps `revoked_at` on the old row and adds a new one — so «a row of the
+   * chain not yet expired» is alive through a renewal and dead the moment
+   * the sign-in is ended. One query on the indexed `family_id`.
+   *
+   * `revoked_at` is left out on purpose: a renewal stamps the old row before
+   * it adds the new one, and a request landing between the two would be
+   * thrown out. So every ending must reach the whole chain (endSessions by
+   * user or by chain; signing out looks its chain up).
+   */
+  async signInAlive(userId: string, familyId: string): Promise<boolean> {
+    const rows: unknown[] = await this.usersRepo.manager.query(
+      `SELECT 1 FROM refresh_sessions
+        WHERE family_id = $1 AND user_id = $2 AND expires_at > now()
+        LIMIT 1`,
+      [familyId, userId],
+    );
+    return rows.length > 0;
+  }
+
   async revokeAllSessions(userId: string): Promise<void> {
     await endSessions(this.sessionsRepo, { userId });
     // The calendar link goes with the sessions (7 November 2026): signing out

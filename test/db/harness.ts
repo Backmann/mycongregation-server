@@ -34,6 +34,12 @@ export interface Harness {
     publisherId?: string;
   }): Promise<string>;
   addPublisher(body: Record<string, unknown>): Promise<string>;
+  /**
+   * Sign in afresh, as the person would after his sign-ins were ended (a new
+   * password, «на всех устройствах»): an ended sign-in stops its access
+   * token at once since 6 December 2026, so the one kept here is dead.
+   */
+  signInAgain(login: string, password?: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -114,12 +120,13 @@ export async function startHarness(): Promise<Harness> {
     throw new Error('test/db: the template database is not empty');
   }
 
+  const passwords = new Map<string, string>();
   const token = async (who: string): Promise<string> => {
     const known = tokens.get(who);
     if (known) return known;
     const res = await request(server)
       .post('/api/auth/login')
-      .send({ login: who, password: PASSWORD });
+      .send({ login: who, password: passwords.get(who) ?? PASSWORD });
     if (res.status !== 200 && res.status !== 201) {
       throw new Error(
         `login ${who}: ${res.status} ${JSON.stringify(res.body)}`,
@@ -209,6 +216,12 @@ export async function startHarness(): Promise<Harness> {
       }
       tokens.delete(login);
       return id;
+    },
+    async signInAgain(login, password) {
+      const who = login === 'admin' ? adminLogin : login;
+      if (password) passwords.set(who, password);
+      tokens.delete(who);
+      await token(who);
     },
     async close() {
       await app.close();
