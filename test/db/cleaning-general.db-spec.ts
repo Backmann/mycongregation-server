@@ -195,4 +195,47 @@ describe('the general cleaning covers the weekly one (real database)', () => {
     expect(ok.body.cleaningShortage).toBe('перчатки M');
     expect(ok.body.cleaningDoneAt).toBeTruthy();
   });
+
+  // Review of the cleaning section (6 December 2026): the mark and what ran
+  // out are the keepers' (R-12); every reader of the event received them.
+  it('«Убрано» and what ran out reach its keepers only', async () => {
+    const reader = await h.as('cgmemuser').get(`/special-events/${general}`);
+    expect(reader.status).toBe(200);
+    expect(reader.body.cleaningDoneAt).toBeNull();
+    expect(reader.body.cleaningShortage).toBeNull();
+    expect(reader.body.cleaningDoneByUserId).toBeNull();
+    const list = await h.as('cgmemuser').get(`/special-events?since=${today}`);
+    const inList = list.body.find((e: { id: string }) => e.id === general);
+    expect(inList.cleaningShortage).toBeNull();
+
+    const keeper = await h.as('cgcouser').get(`/special-events/${general}`);
+    expect(keeper.body.cleaningShortage).toBe('перчатки M');
+    expect(keeper.body.cleaningDoneAt).toBeTruthy();
+  });
+
+  // Moved to a day not yet come, the mark would say that what has not
+  // happened is done: it goes, and the journal says so.
+  it('«Убрано» goes when the cleaning moves to a day not yet come', async () => {
+    const later = addDays(today, 7);
+    const moved = await h
+      .as('cgcouser')
+      .patch(`/special-events/${general}`, { date: later });
+    expect(moved.status).toBe(200);
+    const [row] = await h.sql<{
+      cleaning_done_at: Date | null;
+      cleaning_shortage: string | null;
+    }>(
+      `SELECT cleaning_done_at, cleaning_shortage FROM special_events WHERE id = $1`,
+      [general],
+    );
+    expect(row).toEqual({ cleaning_done_at: null, cleaning_shortage: null });
+    // The journal is sealed; that two entries name «done» — the mark and its
+    // removal — is enough.
+    const journal = await h.sql<{ n: string }>(
+      `SELECT count(*) AS n FROM audit_logs
+        WHERE entity_id = $1 AND changed_fields::text LIKE '%done%'`,
+      [general],
+    );
+    expect(Number(journal[0].n)).toBe(2);
+  });
 });
