@@ -22,6 +22,7 @@ import { AuditLogService } from '../audit-log/audit-log.service';
 import { UsersService } from '../users/users.service';
 import { PublishersService } from './publishers.service';
 import { deriveRoleFromAppointment } from './derive-role';
+import { endSessions } from '../auth/end-sessions';
 import { alike, emailKey, nameKey, phoneKey } from './duplicate-keys';
 import { pairPeriod } from '../tasks/possible-duplicate.service';
 
@@ -326,6 +327,23 @@ export class CardMergeService {
         after: { isActive: false },
         fields: ['isActive'],
       });
+      // An administrator's sign-in closed by a merge is an administrator
+      // gone, said like any change of the role (users audit, 6 December 2026).
+      const closed = await this.usersService.findByIdInCongregation(
+        uid as string,
+        tenantId,
+      );
+      if (
+        closed.role === UserRole.ADMIN &&
+        done.payload.accounts.closedWasActive
+      ) {
+        await this.usersService.tellAdminChange(
+          tenantId,
+          closed.id,
+          false,
+          actor.id,
+        );
+      }
     }
     await this.auditLog.logRawUpdate({
       tenantId,
@@ -501,10 +519,11 @@ export class CardMergeService {
         B,
       ]);
       if (acc.closedUserId) {
-        await m.query(`UPDATE users SET is_active = $1 WHERE id = $2`, [
-          acc.closedWasActive,
-          acc.closedUserId,
-        ]);
+        await m.query(
+          `UPDATE users SET is_active = $1, closed_on_departure_at = NULL
+            WHERE id = $2`,
+          [acc.closedWasActive, acc.closedUserId],
+        );
         if (acc.movedResponsibilities.length > 0) {
           await m.query(
             `UPDATE responsibilities SET user_id = $1 WHERE id = ANY($2::uuid[])`,
@@ -1281,8 +1300,16 @@ export class CardMergeService {
         await this.assertClosable(m, tenantId, account, actor.id);
         payload.accounts.closedUserId = account.id;
         payload.accounts.closedWasActive = account.isActive;
-        await users.update(account.id, { isActive: false });
-        await m.getRepository(RefreshSession).delete({ userId: account.id });
+        // A merge is an administrator's own decision: no departure mark for a
+        // restore to act on, and the sign-ins ended the one way every closed
+        // sign-in ends (users audit, 6 December 2026).
+        await users.update(account.id, {
+          isActive: false,
+          closedOnDepartureAt: null,
+        });
+        await endSessions(m.getRepository(RefreshSession), {
+          userId: account.id,
+        });
         const resp = m.getRepository(Responsibility);
         const held = await resp.find({
           where: { congregationId: tenantId, userId: account.id },

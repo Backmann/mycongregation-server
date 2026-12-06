@@ -10,11 +10,14 @@ import { Congregation } from '../entities/congregation.entity';
 import { UsersService } from './users.service';
 import { UsersController } from './users.controller';
 import { AuditLogModule } from '../audit-log/audit-log.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([User, Publisher, RefreshSession, Congregation]),
     AuditLogModule,
+    // An administrator made or unmade is said to those responsible (6 December 2026).
+    NotificationsModule,
   ],
   controllers: [UsersController],
   providers: [UsersService],

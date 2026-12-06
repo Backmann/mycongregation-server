@@ -173,6 +173,17 @@ export class User {
     select: false,
   })
   lastFailedLoginReason!: string | null;
+  /**
+   * Set when the sign-in was closed because its card left the congregation;
+   * a card brought back within 30 days opens it again (users audit,
+   * 6 December 2026). Cleared whenever an administrator switches it.
+   */
+  @Column({
+    name: 'closed_on_departure_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  closedOnDepartureAt!: Date | null;
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
   @UpdateDateColumn({ type: 'timestamptz' })

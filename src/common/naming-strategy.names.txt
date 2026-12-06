@@ -1156,6 +1156,7 @@ column users.client_kind
 column users.client_os
 column users.client_platform
 column users.client_seen_at
+column users.closed_on_departure_at
 column users.congregation_id
 column users.created_at
 column users.deleted_at

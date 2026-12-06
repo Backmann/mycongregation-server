@@ -56,7 +56,7 @@ describe('people: departure, sign-in, pioneer spells (real database)', () => {
       ]);
     });
 
-    it('loses his responsibilities and, when asked, his sign-in — all at once', async () => {
+    it('loses his responsibilities and his sign-in — all at once', async () => {
       const r = await h.as('admin').post(`/publishers/${cardId}/remove`, {
         reason: 'moved',
         closeAccount: true,
@@ -78,8 +78,11 @@ describe('people: departure, sign-in, pioneer spells (real database)', () => {
         [userId],
       );
       expect(user.is_active).toBe(false);
+      // Ended, not deleted: «Где вы вошли» and the journal keep the rows
+      // (users audit, 6 December 2026); none of them can renew.
       const sessions = await h.sql(
-        `SELECT 1 FROM refresh_sessions WHERE user_id = $1`,
+        `SELECT 1 FROM refresh_sessions
+          WHERE user_id = $1 AND (revoked_at IS NULL OR expires_at > now())`,
         [userId],
       );
       expect(sessions).toHaveLength(0);
@@ -115,7 +118,10 @@ describe('people: departure, sign-in, pioneer spells (real database)', () => {
     });
   });
 
-  it('a departure without the box keeps the sign-in but still takes the responsibilities', async () => {
+  // Until 6 December 2026 the sign-in stayed open unless a box was ticked,
+  // and a departed card could still read the congregation's data (users
+  // audit, Д1). The box is gone; an older app still sends it, unticked.
+  it('a departure closes the sign-in even when an older app sends the box unticked', async () => {
     const card = await h.addPublisher({
       firstName: 'Марк',
       lastName: 'Фогт',
@@ -130,15 +136,16 @@ describe('people: departure, sign-in, pioneer spells (real database)', () => {
     await h
       .as('admin')
       .post('/responsibilities', { type: 'attendant_overseer', userId });
-    const r = await h
-      .as('admin')
-      .post(`/publishers/${card}/remove`, { reason: 'other' });
+    const r = await h.as('admin').post(`/publishers/${card}/remove`, {
+      reason: 'other',
+      closeAccount: false,
+    });
     expect([200, 201]).toContain(r.status);
     const [user] = await h.sql<{ is_active: boolean }>(
       `SELECT is_active FROM users WHERE id = $1`,
       [userId],
     );
-    expect(user.is_active).toBe(true);
+    expect(user.is_active).toBe(false);
     expect(
       await h.sql(`SELECT 1 FROM responsibilities WHERE user_id = $1`, [
         userId,

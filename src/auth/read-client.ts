@@ -103,7 +103,10 @@ export function readClient(
         : 'browser';
 
   let platform: ClientPlatform = 'other';
-  if (ua.includes('android')) platform = 'android';
+  // OkHttp is Android's own network library: our builds from before the
+  // header (August 2026) say only «okhttp/4.x», and were listed as
+  // «Неизвестно · приложение» (users audit, 6 December 2026).
+  if (ua.includes('android') || ua.includes('okhttp')) platform = 'android';
   else if (/iphone|ipad|ipod|cfnetwork|darwin/.test(ua)) platform = 'ios';
   else if (ua.includes('windows')) platform = 'windows';
   else if (ua.includes('macintosh') || ua.includes('mac os')) platform = 'mac';

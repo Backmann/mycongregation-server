@@ -5,11 +5,12 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Optional,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, MoreThan, QueryFailedError, Repository } from 'typeorm';
+import { In, IsNull, MoreThan, QueryFailedError, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import {
   makeInviteCode,
@@ -19,6 +20,9 @@ import {
   RESET_CODE_LIFETIME_MS,
 } from '../auth/invite-code';
 import { MailService } from '../mail/mail.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { Responsibility } from '../entities/responsibility.entity';
+import { ResponsibilityType } from '../common/enums/responsibility-type.enum';
 import { User } from '../entities/user.entity';
 import { Publisher } from '../entities/publisher.entity';
 import { Gender } from '../common/enums/gender.enum';
@@ -348,6 +352,7 @@ export class UsersService {
     private readonly auditLog: AuditLogService,
     private readonly config: ConfigService,
     private readonly mailService: MailService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   count(): Promise<number> {
@@ -603,7 +608,13 @@ export class UsersService {
               kind: u.clientKind ?? 'app',
               os: u.clientOs,
               appVersion: u.clientAppVersion,
-              outdated: behindCurrent(u.clientAppVersion, currentBuild),
+              // An app that names no build is one from before the header
+              // (August 2026): older than any update can reach (users
+              // audit, 6 December 2026). Said as old, not as «unknown».
+              outdated:
+                (u.clientKind ?? 'app') === 'app' && !u.clientAppVersion
+                  ? true
+                  : behindCurrent(u.clientAppVersion, currentBuild),
               at: u.clientSeenAt,
             }
           : null,
@@ -874,6 +885,11 @@ export class UsersService {
       }
     }
 
+    // A new account made an administrator straight away is the same event
+    // as a role changed to one (users audit, 6 December 2026).
+    if (user.role === UserRole.ADMIN) {
+      await this.tellAdminChange(congregationId, user.id, true, actorUserId);
+    }
     return { ...toPublicUser(user), invitation };
   }
 
@@ -1119,6 +1135,14 @@ export class UsersService {
       after: { role: newRole },
       fields: ['role'],
     });
+    if ((oldRole === UserRole.ADMIN) !== (newRole === UserRole.ADMIN)) {
+      await this.tellAdminChange(
+        congregationId,
+        targetId,
+        newRole === UserRole.ADMIN,
+        actorUserId,
+      );
+    }
 
     return toPublicUser({ ...user, role: newRole });
   }
@@ -1158,7 +1182,12 @@ export class UsersService {
       }
     }
 
-    await this.usersRepo.update(targetId, { isActive });
+    // An administrator's own decision replaces the departure's: a sign-in he
+    // closes is not reopened by bringing a card back, nor one he opens marked.
+    await this.usersRepo.update(targetId, {
+      isActive,
+      closedOnDepartureAt: null,
+    });
 
     await this.auditLog.logUpdate({
       tenantId: congregationId,
@@ -1624,6 +1653,123 @@ export class UsersService {
       after: { role: newRole },
       fields: ['role'],
     });
+  }
+
+  /**
+   * An administrator made or unmade — said to every administrator, to the
+   * coordinator of the body of elders and to the person himself (users audit,
+   * 6 December 2026). The role opens every record of the congregation; it
+   * used to change with nothing but a line in the journal. Every road to the
+   * role passes here: updateRoleByAdmin and createUserByAdmin, held by
+   * src/users/admin-role-roads.spec.ts. Not to the one who did it.
+   */
+  async tellAdminChange(
+    congregationId: string,
+    targetId: string,
+    became: boolean,
+    actorUserId?: string | null,
+  ): Promise<void> {
+    if (!this.notifications) return;
+    try {
+      const admins = await this.usersRepo.find({
+        where: { congregationId, role: UserRole.ADMIN, isActive: true },
+        select: { id: true },
+      });
+      const coordinators = await this.usersRepo.manager
+        .getRepository(Responsibility)
+        .find({
+          where: {
+            congregationId,
+            type: ResponsibilityType.BODY_COORDINATOR,
+          },
+          select: { userId: true },
+        });
+      const ids = new Set<string>([
+        ...admins.map((a) => a.id),
+        ...coordinators.map((c) => c.userId).filter((x): x is string => !!x),
+        targetId,
+      ]);
+      if (actorUserId) ids.delete(actorUserId);
+      // Only to sign-ins still open: a closed one has nobody to read it, and
+      // a lingering device of his should not learn who rules now.
+      const open = ids.size
+        ? await this.usersRepo.find({
+            where: { id: In([...ids]), congregationId, isActive: true },
+            select: { id: true },
+          })
+        : [];
+      const to = new Set(open.map((u) => u.id));
+      if (to.size === 0) return;
+      const who = (await this.nameOfAccount(targetId)) ?? '—';
+      const by = actorUserId ? await this.nameOfAccount(actorUserId) : null;
+      // A tap leads an administrator to the list of sign-ins, where the role
+      // is seen and put right; the others — the coordinator of the body of
+      // elders who is not one, a person no longer one — to their profile.
+      // The browser's copy of the route table cannot ask who taps, so the
+      // notice says it (`list`).
+      const adminIds = new Set(admins.map((a) => a.id));
+      const at = Date.now();
+      const groups: [string[], Record<string, string>][] = [
+        [
+          [...to].filter((id) => adminIds.has(id)),
+          { type: 'admin_changed', list: '1' },
+        ],
+        [[...to].filter((id) => !adminIds.has(id)), { type: 'admin_changed' }],
+      ];
+      for (const [userIds, data] of groups) {
+        if (userIds.length === 0) continue;
+        await this.notifications.notify({
+          tenantId: congregationId,
+          userIds,
+          kind: 'security_admin',
+          urgent: true,
+          emailFallback: true,
+          key: `admin-role:${targetId}:${became ? 'on' : 'off'}:${at}`,
+          text: (lang) => ({
+            title: became
+              ? {
+                  ru: 'Новый администратор',
+                  de: 'Neuer Administrator',
+                  en: 'New administrator',
+                }[lang]
+              : {
+                  ru: 'Права администратора сняты',
+                  de: 'Administratorrechte entzogen',
+                  en: 'Administrator rights removed',
+                }[lang],
+            body: (became
+              ? {
+                  ru: `${who} теперь администратор приложения собрания${by ? ` — сделал ${by}` : ''}.`,
+                  de: `${who} ist jetzt Administrator der App der Versammlung${by ? ` — durch ${by}` : ''}.`,
+                  en: `${who} is now an administrator of the congregation's app${by ? ` — by ${by}` : ''}.`,
+                }
+              : {
+                  ru: `${who} больше не администратор приложения собрания${by ? ` — сделал ${by}` : ''}.`,
+                  de: `${who} ist nicht mehr Administrator der App der Versammlung${by ? ` — durch ${by}` : ''}.`,
+                  en: `${who} is no longer an administrator of the congregation's app${by ? ` — by ${by}` : ''}.`,
+                })[lang],
+          }),
+          data,
+        });
+      }
+    } catch (err) {
+      // The role is changed and journalled; telling about it must not undo it.
+      this.logger.warn(`admin change notice failed: ${(err as Error).message}`);
+    }
+  }
+
+  /** The person's name on his card, or what he signs in with. */
+  private async nameOfAccount(userId: string): Promise<string | null> {
+    const card = await this.publishersRepo.findOne({
+      where: { userId },
+      select: { id: true, displayName: true },
+    });
+    if (card?.displayName) return card.displayName;
+    const u = await this.usersRepo.findOne({
+      where: { id: userId },
+      select: { id: true, loginName: true, displayLabel: true },
+    });
+    return u?.loginName ?? u?.displayLabel ?? null;
   }
 
   // ---------------------------------------------------------------------------

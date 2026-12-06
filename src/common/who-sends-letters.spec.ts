@@ -32,6 +32,15 @@ describe('who is allowed to send a letter', () => {
     // A notification for somebody with no device, sent as a letter instead —
     // only for kinds marked emailFallback (the person's own assignments).
     'mailUndelivered',
+    // An administrator gave somebody a code for a new device (3 December
+    // 2026): the person hears it, as for a password set for him.
+    'createFor',
+    // An administrator ended every sign-in of somebody (users audit,
+    // 6 December 2026): a push may reach no device that is still signed in.
+    'endAllFor',
+    // An administrator signed in with the password: his sign-in opens every
+    // record of the congregation (users audit, 6 December 2026).
+    'tellNewSignIn',
   ]);
 
   const walk = (dir: string): string[] =>
@@ -51,7 +60,9 @@ describe('who is allowed to send a letter', () => {
       }
       const lines = readFileSync(file, 'utf8').split('\n');
       lines.forEach((line, i) => {
-        if (!/this\.mailService\.send/.test(line)) return;
+        // Under any name the service is held by — `this.mail?.send…` went
+        // unseen until 6 December 2026.
+        if (!/this\.(?:mailService|mail)\??\.send/.test(line)) return;
         // Walk back to the nearest method declaration.
         let owner = '(top level)';
         for (let j = i; j >= 0; j--) {

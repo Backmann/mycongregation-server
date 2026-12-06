@@ -6,6 +6,7 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Optional,
   Logger,
   NotFoundException,
   UnauthorizedException,
@@ -16,6 +17,9 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { createHash } from 'crypto';
 import { MailService } from '../mail/mail.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { placeWords } from './place-words';
+import type { SupportedLanguage } from '../common/i18n/supported-languages';
 import { User } from '../entities/user.entity';
 import { RefreshSession } from '../entities/refresh-session.entity';
 import { Congregation } from '../entities/congregation.entity';
@@ -78,6 +82,7 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly config: ConfigService,
     private readonly mailService: MailService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   /**
@@ -231,7 +236,65 @@ export class AuthService {
     // counted something else, which would have left a successful sign-in
     // counting against the next one.
     this.loginAttempts.delete(`login:id:${identifier}`);
-    return this.letIn(user, client);
+    const entered = await this.letIn(user, client);
+    try {
+      await this.tellNewSignIn(user, client);
+    } catch (err) {
+      // Saying so must never cost the person his sign-in.
+      this.logger.warn(`new sign-in notice failed: ${(err as Error).message}`);
+    }
+    return entered;
+  }
+
+  /**
+   * «Новый вход» after a password (users audit, 6 December 2026). Said only
+   * on a code sign-in until now — and a password read over a shoulder is the
+   * commoner way in. Told on the person's OTHER devices, so it is said only
+   * when there are some; an administrator hears it always, and by letter
+   * too: his sign-in opens every record of the congregation.
+   */
+  private async tellNewSignIn(user: User, client?: ClientInfo): Promise<void> {
+    const alive = await this.dataSource
+      .getRepository(RefreshSession)
+      .createQueryBuilder('s')
+      .select('COUNT(DISTINCT s.family_id)', 'n')
+      .where('s.user_id = :id', { id: user.id })
+      .andWhere('s.revoked_at IS NULL')
+      .andWhere('s.expires_at > now()')
+      .getRawOne<{ n: string }>();
+    const others = Math.max(0, Number(alive?.n ?? 0) - 1);
+    const admin = user.role === UserRole.ADMIN;
+    if (others === 0 && !admin) return;
+    const words = (lang: SupportedLanguage) => ({
+      title: { ru: 'Новый вход', de: 'Neue Anmeldung', en: 'New sign-in' }[
+        lang
+      ],
+      body: {
+        ru: `Выполнен вход по паролю: ${placeWords(client?.platform ?? null, client?.kind ?? null, lang)}. Если это не вы, выйдите там в «Где вы вошли» и смените пароль.`,
+        de: `Anmeldung mit Passwort: ${placeWords(client?.platform ?? null, client?.kind ?? null, lang)}. Wenn Sie das nicht waren, melden Sie das Gerät unter „Wo Sie angemeldet sind“ ab und ändern Sie das Passwort.`,
+        en: `Signed in with the password: ${placeWords(client?.platform ?? null, client?.kind ?? null, lang)}. If this was not you, sign it out under “Where you are signed in” and change the password.`,
+      }[lang],
+    });
+    if (others > 0) {
+      await this.notifications?.notify({
+        tenantId: user.congregationId,
+        userIds: [user.id],
+        kind: 'sign_in',
+        urgent: true,
+        key: `sign-in-pw:${user.id}:${Date.now()}`,
+        text: words,
+        data: { type: 'sign_in_new' },
+      });
+    }
+    if (admin && user.email) {
+      // Not awaited: a slow mail server must not hold up the sign-in.
+      const lang = (user.uiLanguage as SupportedLanguage) ?? 'ru';
+      void this.mailService
+        .sendNotice(user.email, lang, words(lang))
+        .catch((err: Error) =>
+          this.logger.warn(`new sign-in letter failed: ${err.message}`),
+        );
+    }
   }
 
   // ---- Password reset (forgot password) ----

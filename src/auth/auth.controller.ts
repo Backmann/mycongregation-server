@@ -241,6 +241,12 @@ export class AuthController {
     return this.usersService.signedInPlaces(user.id, user.sessionFamilyId);
   }
 
+  /** «Выйти на всех других устройствах» (users audit, 6 December 2026). */
+  @Post('sessions/end-others')
+  signOutOthers(@CurrentUser() user: AuthenticatedUser) {
+    return this.signInCodes.signOutOthers(user);
+  }
+
   /** «Выйти там»: one of one's own sign-ins ended from here. */
   @Delete('sessions/:id')
   signOutPlace(

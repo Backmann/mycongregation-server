@@ -1,3 +1,5 @@
+import type { SupportedLanguage } from '../common/i18n/supported-languages';
+import { placeWords } from './place-words';
 import { endSessions } from './end-sessions';
 import {
   BadRequestException,
@@ -24,7 +26,6 @@ import { UserRole } from '../common/enums/user-role.enum';
 import { refusal } from '../common/errors/refusal';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import type { SupportedLanguage } from '../common/i18n/supported-languages';
 import type { AuthenticatedUser } from './decorators/current-user.decorator';
 import type { ClientInfo } from './read-client';
 import { AuthService } from './auth.service';
@@ -94,33 +95,7 @@ export interface SignInCodeStatus {
   sessionId: string | null;
 }
 
-const PLATFORM_WORDS: Record<string, Record<SupportedLanguage, string>> = {
-  android: { ru: 'Android', de: 'Android', en: 'Android' },
-  ios: { ru: 'iPhone или iPad', de: 'iPhone oder iPad', en: 'iPhone or iPad' },
-  windows: { ru: 'Windows', de: 'Windows', en: 'Windows' },
-  mac: { ru: 'Mac', de: 'Mac', en: 'Mac' },
-  other: { ru: 'устройство', de: 'Gerät', en: 'device' },
-};
-const KIND_WORDS: Record<string, Record<SupportedLanguage, string>> = {
-  app: { ru: 'приложение', de: 'App', en: 'app' },
-  browser: { ru: 'браузер', de: 'Browser', en: 'browser' },
-  homescreen: {
-    ru: 'значок на экране',
-    de: 'Symbol auf dem Startbildschirm',
-    en: 'home screen icon',
-  },
-};
-
-/** «Windows · браузер», in the reader's language. */
-export function placeWords(
-  platform: string | null,
-  kind: string | null,
-  lang: SupportedLanguage,
-): string {
-  const p = PLATFORM_WORDS[platform ?? 'other'] ?? PLATFORM_WORDS.other;
-  const k = kind ? KIND_WORDS[kind] : undefined;
-  return k ? `${p[lang]} · ${k[lang]}` : p[lang];
-}
+export { placeWords };
 
 /**
  * «Войти на другом устройстве» (Lionel, 3 December 2026): a person already
@@ -345,6 +320,125 @@ export class SignInCodeService {
     );
     if (!ended) throw new NotFoundException('Sign-in not found');
     return { signedOut: true };
+  }
+
+  /**
+   * «Выйти на всех других устройствах» — from one's own device, every other
+   * sign-in ended at once (users audit, 6 December 2026). One by one was the
+   * only way, and a person with a lost phone and a tablet at home should not
+   * need to ring an elder.
+   */
+  async signOutOthers(user: AuthenticatedUser) {
+    const here = await this.liveSignIn(user);
+    // Every live chain from the table itself — the list a person sees is cut
+    // at twelve, and the thirteenth would have stayed signed in (review of
+    // 6 December 2026).
+    const others: { family: string }[] = await this.dataSource.query(
+      `SELECT DISTINCT family_id AS family FROM refresh_sessions
+        WHERE user_id = $1 AND family_id <> $2
+          AND revoked_at IS NULL AND expires_at > now()`,
+      [user.id, here],
+    );
+    let ended = 0;
+    for (const o of others) {
+      ended += await endSessions(
+        this.dataSource.getRepository(RefreshSession),
+        { userId: user.id, familyId: o.family },
+      );
+    }
+    return { ended };
+  }
+
+  /**
+   * Where a person is signed in, for an administrator helping him (users
+   * audit, 6 December 2026): the places only, as «Где вы вошли» shows them
+   * to the person himself.
+   */
+  async placesOf(admin: AuthenticatedUser, userId: string) {
+    const account = await this.dataSource.getRepository(User).findOne({
+      where: { id: userId, congregationId: admin.congregationId },
+      select: { id: true },
+    });
+    if (!account) throw new NotFoundException('User not found');
+    return (await this.users?.signedInPlaces(account.id)) ?? [];
+  }
+
+  /**
+   * «Выйти на всех устройствах» by an administrator — the lost or stolen
+   * phone of somebody with no other device (users audit, 6 December 2026).
+   * The password stays: a new one for a person who forgets passwords is the
+   * very thing a code exists to spare him. He is told, so that being thrown
+   * out is never a mystery, and the journal keeps who did it. Not for one's
+   * own account (that is «на всех других устройствах») nor the owner's.
+   */
+  async endAllFor(admin: AuthenticatedUser, userId: string) {
+    await this.liveSignIn(admin);
+    const account = await this.dataSource.getRepository(User).findOne({
+      where: { id: userId, congregationId: admin.congregationId },
+    });
+    if (!account) throw new NotFoundException('User not found');
+    if (account.id === admin.id) {
+      throw new ForbiddenException(
+        refusal(
+          'SESSIONS_OWN',
+          'Your own sign-ins are ended from «Где вы вошли».',
+        ),
+      );
+    }
+    if (account.isOwner) {
+      throw new ForbiddenException(
+        refusal('OWNER_PROTECTED', 'The owner account is protected'),
+      );
+    }
+    const ended = await endSessions(
+      this.dataSource.getRepository(RefreshSession),
+      { userId: account.id },
+    );
+    await this.auditLog?.logFact({
+      tenantId: admin.congregationId,
+      entityType: 'user',
+      entityId: account.id,
+      action: 'UPDATE',
+      actorUserId: admin.id,
+      detail: { signedOutEverywhere: ended },
+    });
+    const words = (lang: SupportedLanguage) => ({
+      title: {
+        ru: 'Входы завершены',
+        de: 'Anmeldungen beendet',
+        en: 'Sign-ins ended',
+      }[lang],
+      body: {
+        ru: 'Администратор собрания завершил ваши входы на всех устройствах. Пароль прежний — войдите снова. Если вы об этом не просили, сообщите ему.',
+        de: 'Der Administrator der Versammlung hat Ihre Anmeldungen auf allen Geräten beendet. Das Passwort ist unverändert — melden Sie sich erneut an. Wenn Sie das nicht wollten, sagen Sie es ihm.',
+        en: 'The congregation administrator ended your sign-ins on every device. Your password is unchanged — sign in again. If you did not ask for this, tell him.',
+      }[lang],
+    });
+    // A push may reach a device that is no longer signed in; the letter is
+    // what reaches him for sure. The sign-ins are ended and journalled
+    // already: a failed notice is not a failure of that.
+    try {
+      await this.notifications?.notify({
+        tenantId: admin.congregationId,
+        userIds: [account.id],
+        kind: 'sign_in',
+        urgent: true,
+        key: `signed-out-all:${account.id}:${Date.now()}`,
+        text: words,
+        data: { type: 'sign_in_new' },
+      });
+    } catch {
+      // see above
+    }
+    if (account.email) {
+      try {
+        const lang = (account.uiLanguage as SupportedLanguage) ?? 'ru';
+        await this.mail?.sendNotice(account.email, lang, words(lang));
+      } catch {
+        // see above
+      }
+    }
+    return { ended };
   }
 
   // ------------------------------------------------------------ inside ---

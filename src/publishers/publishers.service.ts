@@ -1,3 +1,4 @@
+import { endSessions } from '../auth/end-sessions';
 import {
   BadRequestException,
   ConflictException,
@@ -2075,9 +2076,27 @@ export class PublishersService {
           .getRepository(User)
           .findOne({ where: { id: userId, congregationId: tenantId } })
       : null;
-    const closing = !!account && !!dto.closeAccount && account.isActive;
-    if (closing)
-      await this.assertAccountClosable(tenantId, account, actorUserId);
+    /**
+     * The sign-in closes with the departure — always, no longer a box to tick
+     * (users audit, 6 December 2026). Unticked, it left a person who had left
+     * signing in and reading the congregation's data, and the users screen
+     * showed him as a mere «not linked to a card». The three it cannot close
+     * stay open, as the impact window already says: one's own, the owner's,
+     * the last administrator's. `dto.closeAccount` from an older app is not
+     * read.
+     */
+    let closing = !!account && account.isActive;
+    if (closing) {
+      try {
+        await this.assertAccountClosable(tenantId, account!, actorUserId);
+      } catch (err) {
+        // Only a refusal keeps the sign-in open. Anything else (the database)
+        // must stop the departure, not let it leave the sign-in open unseen
+        // (review of 6 December 2026).
+        if (!(err instanceof ForbiddenException)) throw err;
+        closing = false;
+      }
+    }
 
     const removedResponsibilities =
       await this.publishersRepo.manager.transaction(async (m) => {
@@ -2091,12 +2110,42 @@ export class PublishersService {
           });
           if (taken.length) await repo.remove(taken.map((r) => ({ ...r })));
         }
-        if (closing) {
-          await m.getRepository(User).update(account.id, { isActive: false });
-          await m.getRepository(RefreshSession).delete({ userId: account.id });
+        if (closing && account && account.role === UserRole.ADMIN) {
+          // Counted again under a lock: two administrators removing each
+          // other's cards at once each saw two, and both would close
+          // (review of 6 December 2026). The second waits for the first and
+          // then sees one.
+          const admins: { id: string }[] = await m.query(
+            `SELECT id FROM users
+              WHERE congregation_id = $1 AND role = 'admin' AND is_active
+              FOR UPDATE`,
+            [tenantId],
+          );
+          if (admins.length <= 1) closing = false;
+        }
+        if (closing && account) {
+          await m.getRepository(User).update(account.id, {
+            isActive: false,
+            closedOnDepartureAt: new Date(),
+          });
+          // Ended the one way every closed sign-in ends (auth R-15).
+          await endSessions(m.getRepository(RefreshSession), {
+            userId: account.id,
+          });
         }
         return taken;
       });
+
+    // An administrator's sign-in closed by his departure is an administrator
+    // gone: said like any change of the role (users audit, 6 December 2026).
+    if (closing && account?.role === UserRole.ADMIN) {
+      await this.usersService.tellAdminChange(
+        tenantId,
+        account.id,
+        false,
+        actorUserId,
+      );
+    }
 
     for (const r of removedResponsibilities) {
       await this.auditLogService.logEvent({
@@ -2109,7 +2158,7 @@ export class PublishersService {
         detail: { type: r.type, userId: r.userId, reason: 'departed' },
       });
     }
-    if (closing) {
+    if (closing && account) {
       await this.auditLogService.logUpdate({
         tenantId,
         entityType: 'user',
@@ -2280,7 +2329,54 @@ export class PublishersService {
       actorUserId: actorUserId ?? null,
       subjectId: publisher.userId ?? null,
     });
+    await this.reopenClosedOnDeparture(tenantId, publisher.userId, actorUserId);
     return this.findOne(tenantId, id);
+  }
+
+  /**
+   * A card brought back opens the sign-in its departure closed — the
+   * departure's own work undone, nothing more (users audit, 6 December 2026).
+   * Only within 30 days: a person back after a year is let in by somebody
+   * deciding to, through «Дать доступ», not by a side effect. A sign-in an
+   * administrator closed by hand carries no mark and stays closed.
+   */
+  private async reopenClosedOnDeparture(
+    tenantId: string,
+    userId: string | null,
+    actorUserId?: string,
+  ): Promise<void> {
+    if (!userId) return;
+    const repo = this.publishersRepo.manager.getRepository(User);
+    const account = await repo.findOne({
+      where: { id: userId, congregationId: tenantId },
+    });
+    const at = account?.closedOnDepartureAt?.getTime();
+    if (!account || account.isActive || !at) return;
+    if (Date.now() - at > REOPEN_AFTER_DEPARTURE_DAYS * 24 * 60 * 60 * 1000) {
+      return;
+    }
+    await repo.update(account.id, {
+      isActive: true,
+      closedOnDepartureAt: null,
+    });
+    await this.auditLogService.logUpdate({
+      tenantId,
+      entityType: 'user',
+      entityId: account.id,
+      actorUserId: actorUserId ?? null,
+      subjectId: account.id,
+      before: { isActive: false },
+      after: { isActive: true },
+      fields: ['isActive'],
+    });
+    if (account.role === UserRole.ADMIN) {
+      await this.usersService.tellAdminChange(
+        tenantId,
+        account.id,
+        true,
+        actorUserId,
+      );
+    }
   }
 
   /**
@@ -2294,6 +2390,9 @@ export class PublishersService {
     return [lastName, firstName, middleName].filter(Boolean).join(' ');
   }
 }
+
+/** How long a card brought back still opens the sign-in its departure closed. */
+export const REOPEN_AFTER_DEPARTURE_DAYS = 30;
 
 /**
  * The card's fields that the reports of a past year rest on — journaled with
