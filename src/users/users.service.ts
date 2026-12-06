@@ -164,6 +164,31 @@ function behindCurrent(
   return false;
 }
 
+/**
+ * Whether a refused sign-in still means «this person cannot get in».
+ *
+ * It used to end only with a NEWER SIGN-IN — and somebody already signed in
+ * never signs in again: the app keeps him in by refreshing its token. One
+ * wrong password typed on another device, and the list said «последняя
+ * попытка входа не удалась» and «нужна помощь» about a brother using the app
+ * every day — for ever (Lionel, 6 December 2026; reproduced on the stand:
+ * online, and still in «Нужна помощь»). Being in the app after the refusal is
+ * the same evidence of being in as a sign-in.
+ */
+export function failureStillOpen(u: {
+  lastFailedLoginAt?: Date | null;
+  lastLoginAt?: Date | null;
+  lastSeenAt?: Date | null;
+}): boolean {
+  const failed = u.lastFailedLoginAt?.getTime();
+  if (!failed) return false;
+  const inSince = Math.max(
+    u.lastLoginAt?.getTime() ?? 0,
+    u.lastSeenAt?.getTime() ?? 0,
+  );
+  return failed > inSince;
+}
+
 function toPublicUser(
   u: User,
   appointment: PublisherAppointment | null = null,
@@ -173,13 +198,9 @@ function toPublicUser(
   gender: Gender | null = null,
   publisherName: string | null = null,
 ): PublicUser {
-  // The same rule as the card: a refusal older than the last time the person
-  // got in is history, not a reason to help.
-  const failedAt =
-    u.lastFailedLoginAt &&
-    (!u.lastLoginAt || u.lastFailedLoginAt.getTime() > u.lastLoginAt.getTime())
-      ? u.lastFailedLoginAt
-      : null;
+  // The same rule as the card (failureStillOpen): a refusal the person has
+  // been in since is history, not a reason to help.
+  const failedAt = failureStillOpen(u) ? u.lastFailedLoginAt : null;
   return {
     gender,
     publisherName,
@@ -1789,13 +1810,7 @@ export class UsersService {
       .where('user.id = :id', { id: userId })
       .getOne()
       .catch(() => null);
-    if (!row?.lastFailedLoginAt) return null;
-    if (
-      row.lastLoginAt &&
-      row.lastFailedLoginAt.getTime() <= row.lastLoginAt.getTime()
-    ) {
-      return null;
-    }
+    if (!row?.lastFailedLoginAt || !failureStillOpen(row)) return null;
     return { at: row.lastFailedLoginAt, reason: row.lastFailedLoginReason };
   }
 

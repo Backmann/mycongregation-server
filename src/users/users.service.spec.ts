@@ -279,6 +279,43 @@ describe('UsersService — admin management (Phase 1 RBAC)', () => {
         expect(row.lastFailedLoginReason).toBeNull();
       });
 
+      // 6 December 2026: signed in once, mistyped on another device, and
+      // has gone on using the app — his session is refreshed, he never signs
+      // in again. Being in the app after the refusal ends it, as a sign-in
+      // does; it used to read «нужна помощь» about him for ever.
+      it('says nothing of a refusal he has been in the app since', async () => {
+        listReturns([
+          userFixture({
+            id: 'u-1',
+            lastLoginAt: new Date('2026-10-01T10:00:00Z'),
+            lastFailedLoginAt: new Date('2026-10-07T08:49:00Z'),
+            lastFailedLoginReason: 'wrong_password',
+            lastSeenAt: new Date('2026-10-07T09:30:00Z'),
+          }),
+        ]);
+
+        const [row] = await service.findAllInCongregation(CONG, 'viewer-1');
+
+        expect(row.lastFailedLoginAt).toBeNull();
+        expect(row.lastFailedLoginReason).toBeNull();
+      });
+
+      it('keeps a refusal nothing has followed', async () => {
+        listReturns([
+          userFixture({
+            id: 'u-1',
+            lastLoginAt: new Date('2026-10-01T10:00:00Z'),
+            lastFailedLoginAt: new Date('2026-10-07T08:49:00Z'),
+            lastFailedLoginReason: 'wrong_password',
+            lastSeenAt: new Date('2026-10-05T18:00:00Z'),
+          }),
+        ]);
+
+        const [row] = await service.findAllInCongregation(CONG, 'viewer-1');
+
+        expect(row.lastFailedLoginAt).toEqual(new Date('2026-10-07T08:49:00Z'));
+      });
+
       it('somebody who has never got in keeps the refusal', async () => {
         listReturns([
           userFixture({
