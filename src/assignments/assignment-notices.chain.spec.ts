@@ -509,7 +509,10 @@ describe('what stands between a press and a device', () => {
     expect(w.to('u-a').map((p) => p.title)).toEqual(['Вам назначено']);
   });
 
-  it('a person who switched «Мои назначения» off hears nothing', async () => {
+  // R-37 (6 December 2026): «Мои назначения» cannot be switched off — a
+  // brother must not miss his part because he once silenced the noise. A row
+  // left from before changes nothing.
+  it('a person with an old «Мои назначения» off row is told all the same', async () => {
     const w = world();
     w.preferences.rows.push({
       userId: 'u-a',
@@ -520,8 +523,7 @@ describe('what stands between a press and a device', () => {
     w.assign('chair', 'p-a');
     await w.tellNow();
 
-    expect(w.pushes).toEqual([]);
-    expect(w.outbox.rows).toEqual([]);
+    expect(w.to('u-a').map((p) => p.title)).toEqual(['Вам назначено']);
   });
 
   it('with no device at all it goes by post, and the ledger says so', async () => {

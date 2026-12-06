@@ -20,7 +20,6 @@ function build(over: {
   email?: string | null;
   service?: any[];
   cleaning?: any[];
-  cleaningOff?: boolean;
   generals?: any[];
   talks?: any[];
   hosts?: any[];
@@ -132,9 +131,6 @@ function build(over: {
     { forRange: jest.fn(async () => []) } as any,
     {
       notify: jest.fn(async (n: any) => void sent.push(n)),
-      switchedOff: jest.fn(
-        async () => new Set<string>(over.cleaningOff ? ['u1'] : []),
-      ),
     } as any,
     { find: jest.fn(async () => over.service ?? []) } as any,
     { find: jest.fn(async () => over.cleaning ?? []) } as any,
@@ -428,32 +424,22 @@ describe('the hall after a meeting', () => {
     );
   });
 
-  it('is said only the evening before', async () => {
-    const { svc, sent } = build({ parts: [], cleaning: [week()] });
+  // R-38: like a duty — a week before and the evening before, nothing between.
+  it('is said a week before and the evening before, not between', async () => {
+    const ahead = build({ parts: [], cleaning: [week()] });
+    await ahead.svc.sendDigests('cong-1', '2026-10-15'); // a week before
+    expect(ahead.sent).toHaveLength(1);
+    expect(ahead.sent[0].body).toContain('уборка после встречи');
 
-    await svc.sendDigests('cong-1', '2026-10-15'); // a week before
-
-    expect(sent).toEqual([]);
+    const between = build({ parts: [], cleaning: [week()] });
+    await between.svc.sendDigests('cong-1', '2026-10-18');
+    expect(between.sent).toEqual([]);
   });
 
   it("another group's week says nothing", async () => {
     const { svc, sent } = build({
       parts: [],
       cleaning: [week({ serviceGroupId: 'g2' })],
-    });
-
-    await svc.sendDigests('cong-1', '2026-10-21');
-
-    expect(sent).toEqual([]);
-  });
-
-  // The digest is one message of several kinds; the switch for cleaning must
-  // still mean something inside it.
-  it('is left out for whoever switched cleaning off', async () => {
-    const { svc, sent } = build({
-      parts: [],
-      cleaning: [week()],
-      cleaningOff: true,
     });
 
     await svc.sendDigests('cong-1', '2026-10-21');
@@ -498,10 +484,14 @@ describe('the weekly cleaning', () => {
     expect(marks).toEqual([]);
   });
 
+  // The group was told when it chose the day: no line a week before, unlike
+  // the cleaning after a meeting (notifications R-38).
   it('is said only the evening before', async () => {
-    const { svc, sent } = build({ parts: [], cleaning: [weekly()] });
-    await svc.sendDigests('cong-1', '2026-10-22');
-    expect(sent).toHaveLength(0);
+    for (const day of ['2026-10-17', '2026-10-22']) {
+      const { svc, sent } = build({ parts: [], cleaning: [weekly()] });
+      await svc.sendDigests('cong-1', day);
+      expect(sent).toHaveLength(0);
+    }
   });
 
   it('alone, it is worth a letter', async () => {

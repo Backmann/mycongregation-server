@@ -6,7 +6,14 @@ import { NotificationOutbox } from '../entities/notification-outbox.entity';
 
 /** How far back the list reaches. The ledger itself is kept for ninety days. */
 export const INBOX_DAYS = 45;
-export const INBOX_LIMIT = 60;
+/**
+ * A guard against a runaway sender, not a page size. It was 60, and a busy
+ * brother's 60 reached back only 36 days of the promised 45 — the oldest
+ * messages, the very ones this list is for, dropped without a word (live,
+ * 6 December 2026; notifications R-41). At the busiest pace seen, 45 days are
+ * about 80 messages.
+ */
+export const INBOX_LIMIT = 300;
 
 export interface InboxItem {
   id: string;

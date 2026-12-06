@@ -88,14 +88,25 @@ export const PART_STEPS: Record<Ladder, readonly number[]> = {
 };
 export const DUTY_STEPS: readonly number[] = [7, 1];
 export const SERVICE_STEPS: readonly number[] = [1];
-export const CLEANING_STEPS: readonly number[] = [1];
+// The cleaning after a meeting: a week before and the evening before, like
+// a duty (notifications R-17, R-38). The push two hours before stays: it is
+// the only word the group gets for the Memorial evening, which the digest
+// does not carry.
+export const CLEANING_STEPS: readonly number[] = [7, 1];
+// The weekly cleaning: the group was told the moment it chose its day, so the
+// digest recalls it only the evening before (cleaning R-03).
+export const HALL_STEPS: readonly number[] = [1];
 export const TALK_STEPS: readonly number[] = [7, 1];
 export const CART_STEPS: readonly number[] = [1];
 export const CO_STEPS: readonly number[] = [7, 1];
 
-export function stepsFor(type: ItemType, ladder: Ladder): readonly number[] {
+export function stepsFor(
+  type: ItemType,
+  ladder: Ladder,
+  kind?: string,
+): readonly number[] {
   if (type === 'service') return SERVICE_STEPS;
-  if (type === 'cleaning') return CLEANING_STEPS;
+  if (type === 'cleaning') return kind === 'hall' ? HALL_STEPS : CLEANING_STEPS;
   if (type === 'talk') return TALK_STEPS;
   if (type === 'cart') return CART_STEPS;
   if (type === 'co') return CO_STEPS;
@@ -264,7 +275,7 @@ export function planDigest(input: {
     // the item is on now, or a later «cancelled» would name the wrong day.
     if (told && told.date !== item.date) mark.push(item);
     if (daysLeft < 1) continue;
-    if (!stepsFor(item.type, ladder).includes(daysLeft)) continue;
+    if (!stepsFor(item.type, ladder, item.kind).includes(daysLeft)) continue;
     if (isRecallOnly(item.type)) {
       lines.push({ tone: 'reminder', item, daysLeft });
       continue;

@@ -198,7 +198,9 @@ describe("the group's week of cleaning", () => {
     expect(w.pushes).toEqual([]);
   });
 
-  it('whoever switched cleaning off does not get it back through the digest', async () => {
+  // R-37: one's group's cleaning cannot be switched off — an old «off» row
+  // changes nothing, in the digest as anywhere.
+  it('reaches the group even where an old row switched cleaning off', async () => {
     const w = world({
       preferences: [{ userId: 'u-a', category: 'cleaning', enabled: false }],
     });
@@ -206,7 +208,7 @@ describe("the group's week of cleaning", () => {
 
     await w.reminders.sendDigests(C, '2026-10-06');
 
-    expect(w.to('u-a')).toEqual([]);
+    expect(w.to('u-a')).toHaveLength(1);
     expect(w.to('u-c')).toHaveLength(1);
   });
 
