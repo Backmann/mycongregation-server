@@ -58,6 +58,12 @@ export interface ReachRow {
   browsers: number;
   /** Published parts in the weeks from this one to four ahead. */
   upcoming: number;
+  /**
+   * Whether a letter can stand in for the device: a login with an address.
+   * Only whether — the address itself is not this screen's business
+   * (notifications R-40, 6 December 2026).
+   */
+  letters: boolean;
   lastTest: { at: string; status: string } | null;
 }
 
@@ -199,6 +205,7 @@ export class NotificationReachService {
               clientKind: true,
               clientSeenAt: true,
               pushState: true,
+              email: true,
             },
           })
         : Promise.resolve([] as User[]),
@@ -279,6 +286,7 @@ export class NotificationReachService {
         phones,
         browsers,
         upcoming: upcomingOf.get(p.id) ?? 0,
+        letters: hasLogin && !!user.email?.trim(),
         lastTest: hasLogin ? (lastTestOf.get(user.id) ?? null) : null,
       };
     });

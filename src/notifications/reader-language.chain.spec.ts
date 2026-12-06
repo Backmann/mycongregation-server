@@ -137,27 +137,6 @@ describe('the gateway writes for each reader', () => {
       }),
     ).rejects.toThrow('NOTIFICATION_TYPES');
   });
-
-  it('knows who switched a category off', async () => {
-    const publishers = memRepo<any>([]);
-    const users = memRepo<any>([]);
-    const { notifications } = realGateway({
-      users,
-      publishers,
-      preferences: [
-        { userId: 'u-ru', category: 'cleaning', enabled: false },
-        { userId: 'u-en', category: 'cleaning', enabled: true },
-        { userId: 'u-de', category: 'reports', enabled: false },
-      ],
-    });
-
-    const off = await notifications.switchedOff(
-      ['u-ru', 'u-en', 'u-de'],
-      'cleaning',
-    );
-
-    expect([...off]).toEqual(['u-ru']);
-  });
 });
 
 describe('the carts', () => {

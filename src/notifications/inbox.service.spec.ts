@@ -65,6 +65,13 @@ describe('InboxService', () => {
     expect(qb.limit).toHaveBeenCalledWith(INBOX_LIMIT);
   });
 
+  // R-41: the cap must not cut the promised days short. On live a busy
+  // brother had 60 messages in 36 days; two a day for the whole window must
+  // fit, with room to spare.
+  it('holds the whole window even for the busiest reader', () => {
+    expect(INBOX_LIMIT).toBeGreaterThanOrEqual(INBOX_DAYS * 2 * 2);
+  });
+
   it('a message nobody received is in the list all the same — marked, not hidden', async () => {
     // The reason the list exists: a phone without Google services, an iPhone
     // that opens the site from Safari.

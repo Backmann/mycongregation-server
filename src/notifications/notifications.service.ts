@@ -44,6 +44,37 @@ export const NOTIFICATION_CATEGORIES = [
 ] as const;
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 
+/**
+ * Categories nobody can switch off: one's own assignments and one's own
+ * group's cleaning (notifications R-37, 6 December 2026). A brother must not
+ * miss that he was given a talk because he once silenced the noise (R-33);
+ * the honest way to silence the app altogether is the phone's own settings.
+ * The app reads this list from here (its gate compares them), so keep one
+ * per line, in quotes.
+ */
+export const ALWAYS_ON_CATEGORIES: readonly NotificationCategory[] = [
+  'assignments',
+  'cleaning',
+];
+
+export function isAlwaysOn(category: string): boolean {
+  return (ALWAYS_ON_CATEGORIES as readonly string[]).includes(category);
+}
+
+/**
+ * Whether a kind goes by letter when no device can take it, unless the
+ * sender said otherwise. What is one's own — an assignment, one's report —
+ * must reach the person by some road; each sender deciding it for itself
+ * left five of them without a letter (notifications R-39, 6 December 2026).
+ */
+export function letterByDefault(kind: string): boolean {
+  // Assignments, not the whole always-on list: the cleaning pushes go to a
+  // whole group, twice a week for the one after a meeting, and each of them
+  // says by itself whether it is worth a letter (cleaning R-03; review of
+  // 6 December 2026).
+  return categoryOfKind(kind) === 'assignments' || kind === 'report_reminder';
+}
+
 const PERSONAL_CART: ReadonlySet<string> = new Set([
   'cart_published',
   'cart_assigned',
@@ -115,6 +146,9 @@ export function categoryOfKind(kind: string): NotificationCategory | 'other' {
     kind === 'status_change' ||
     kind === 'meeting_gaps' ||
     kind === 'client_error' ||
+    // Assignments standing without a meeting: the editors' work (6 December
+    // 2026), not their own assignment.
+    kind === 'not_held_editors' ||
     // «Не посещать» addresses up for review: keepers and service committee.
     kind === 'territory_no_call_review'
   )
@@ -205,9 +239,10 @@ export interface NotifyInput {
    */
   urgent?: boolean;
   /**
-   * When the person has no device at all, send it as a letter instead. For
-   * what somebody must not miss — their own assignments — and nothing else:
-   * a mailbox filling up with cleaning reminders would be its own complaint.
+   * When no device takes it, send it as a letter instead. Left out, it
+   * follows letterByDefault (one's assignments and one's report); a sender
+   * whose message goes to many — the cleaning reminders to a whole group —
+   * says yes or no itself.
    */
   emailFallback?: boolean;
 }
@@ -316,7 +351,7 @@ export class NotificationsService {
 
       const category = categoryOfKind(input.kind);
       const switchedOff =
-        category === 'other'
+        category === 'other' || isAlwaysOn(category)
           ? new Set<string>()
           : new Set(
               (
@@ -365,7 +400,7 @@ export class NotificationsService {
           notBefore,
           status: 'pending',
           channel: null,
-          emailFallback: input.emailFallback === true,
+          emailFallback: input.emailFallback ?? letterByDefault(input.kind),
           sentAt: null,
         });
         try {
@@ -392,27 +427,6 @@ export class NotificationsService {
         }`,
       );
     }
-  }
-
-  /**
-   * Who of these people asked not to hear about a category.
-   *
-   * For a sender that puts several kinds into ONE message (the evening digest
-   * carries parts, duties and the hall's cleaning): the switch for the message
-   * as a whole is checked above, and this lets the sender leave out the part
-   * a person switched off rather than the whole message.
-   */
-  async switchedOff(
-    userIds: string[],
-    category: NotificationCategory,
-  ): Promise<Set<string>> {
-    const ids = [...new Set(userIds.filter(Boolean))];
-    if (ids.length === 0) return new Set();
-    const rows = await this.preferencesRepo.find({
-      where: { userId: In(ids), category, enabled: false },
-      select: { userId: true },
-    });
-    return new Set(rows.map((p) => p.userId));
   }
 
   /** Send one row and record what happened. */
@@ -612,8 +626,13 @@ export class NotificationsService {
   async getPreferences(userId: string): Promise<Record<string, boolean>> {
     const rows = await this.preferencesRepo.find({ where: { userId } });
     const off = new Map(rows.map((r) => [r.category, r.enabled]));
+    // An always-on category reads «on» whatever an old row says: a row left
+    // from before R-37 must not show a switch that does nothing as «off».
     return Object.fromEntries(
-      NOTIFICATION_CATEGORIES.map((c) => [c, off.get(c) ?? true]),
+      NOTIFICATION_CATEGORIES.map((c) => [
+        c,
+        isAlwaysOn(c) ? true : (off.get(c) ?? true),
+      ]),
     );
   }
 
@@ -624,7 +643,12 @@ export class NotificationsService {
     category: string,
     enabled: boolean,
   ): Promise<Record<string, boolean>> {
-    if (!NOTIFICATION_CATEGORIES.includes(category as NotificationCategory)) {
+    if (
+      !NOTIFICATION_CATEGORIES.includes(category as NotificationCategory) ||
+      // An app from before R-37 still shows these switches: the answer puts
+      // them back on rather than storing a choice that would do nothing.
+      isAlwaysOn(category)
+    ) {
       return this.getPreferences(userId);
     }
     if (enabled) {
@@ -645,19 +669,83 @@ export class NotificationsService {
     return this.getPreferences(userId);
   }
 
-  /** Volume by kind over a window — for seeing whether it is getting noisier. */
-  async countByKind(
+  /**
+   * How much the congregation was told over the last days, and how much of
+   * it reached nobody — for an administrator to see whether it is getting
+   * noisier (notifications R-42, 6 December 2026). Counts only: no names, no
+   * words. Test sends and what still waits for the morning are left out.
+   */
+  async volume(
     tenantId: string,
-    since: Date,
-  ): Promise<{ kind: string; count: number }[]> {
+    now: Date = new Date(),
+    days = VOLUME_DAYS,
+  ): Promise<NotificationVolume> {
+    const since = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
     const rows = await this.outboxRepo
       .createQueryBuilder('o')
       .select('o.kind', 'kind')
+      .addSelect('o.status', 'status')
+      .addSelect('o.user_id', 'userId')
       .addSelect('COUNT(*)', 'count')
       .where('o.congregation_id = :tenantId', { tenantId })
       .andWhere('o.created_at >= :since', { since })
+      .andWhere('o.kind <> :test', { test: 'test' })
+      .andWhere('o.status <> :pending', { pending: 'pending' })
       .groupBy('o.kind')
-      .getRawMany<{ kind: string; count: string }>();
-    return rows.map((r) => ({ kind: r.kind, count: Number(r.count) }));
+      .addGroupBy('o.status')
+      .addGroupBy('o.user_id')
+      .getRawMany<VolumeRow>();
+    return summarizeVolume(rows, days);
   }
+}
+
+export const VOLUME_DAYS = 30;
+
+export interface VolumeRow {
+  kind: string;
+  status: string;
+  userId: string;
+  count: string | number;
+}
+
+export interface NotificationVolume {
+  days: number;
+  total: number;
+  /** No device took it and no letter stood in, or the send failed. */
+  undelivered: number;
+  byCategory: Record<NotificationCategory | 'other', number>;
+  /** People told anything at all. */
+  people: number;
+  /** Per person told anything, one decimal. */
+  averagePerPerson: number;
+  mostForOne: number;
+}
+
+export function summarizeVolume(
+  rows: VolumeRow[],
+  days = VOLUME_DAYS,
+): NotificationVolume {
+  const byCategory = Object.fromEntries(
+    [...NOTIFICATION_CATEGORIES, 'other'].map((c) => [c, 0]),
+  ) as NotificationVolume['byCategory'];
+  const perPerson = new Map<string, number>();
+  let total = 0;
+  let undelivered = 0;
+  for (const r of rows) {
+    const n = Number(r.count);
+    total += n;
+    if (r.status !== 'sent') undelivered += n;
+    byCategory[categoryOfKind(r.kind)] += n;
+    perPerson.set(r.userId, (perPerson.get(r.userId) ?? 0) + n);
+  }
+  const people = perPerson.size;
+  return {
+    days,
+    total,
+    undelivered,
+    byCategory,
+    people,
+    averagePerPerson: people ? Math.round((total / people) * 10) / 10 : 0,
+    mostForOne: people ? Math.max(...perPerson.values()) : 0,
+  };
 }

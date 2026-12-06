@@ -971,22 +971,15 @@ export class AssignmentRemindersService {
       select: { id: true, uiLanguage: true, reminderLadder: true },
     });
 
-    // The digest is ONE message of several kinds. Whoever switched cleaning
-    // off does not get it back through the digest's door.
-    const noCleaning = await this.notifications.switchedOff(
-      users.map((u) => u.id),
-      'cleaning',
-    );
-
+    // One's group's cleaning is always on (notifications R-37): the digest
+    // carries it for everybody whose group it is.
     let sent = 0;
     for (const user of users) {
       const mine = itemsByUser.get(user.id) ?? [];
       const plan = planDigest({
         today,
         ladder: ladderOf(user),
-        items: noCleaning.has(user.id)
-          ? mine.filter((i) => i.type !== 'cleaning')
-          : mine,
+        items: mine,
         marks: marksByUser.get(user.id) ?? [],
       });
       const lang = coerceLanguage(user.uiLanguage);

@@ -1,6 +1,7 @@
 jest.mock('expo-server-sdk', () => ({ Expo: class {} }));
 
 import { TaskRemindersService } from './task-reminders.service';
+import { isKnownNotificationType } from '../notifications/notification-types';
 import { TaskAddresseesService } from './task-addressees.service';
 import { ResponsibilityType } from '../common/enums/responsibility-type.enum';
 
@@ -150,5 +151,16 @@ describe('TaskRemindersService.runDue — every congregation keeps its own day',
     expect(sent).toHaveLength(1);
     expect(sent[0].tenantId).toBe('c-de');
     expect((sent[0].data as { type: string }).type).toBe('task_overdue');
+    // The type must be one the app can open: this spec's gateway is a mock,
+    // which is how the three task types were nearly dropped from the list as
+    // «never sent» (review of 6 December 2026).
+    expect(isKnownNotificationType('task_overdue')).toBe(true);
   });
+
+  it.each(['task_tomorrow', 'task_soon', 'task_overdue'])(
+    '%s is on the list of types the app opens',
+    (type) => {
+      expect(isKnownNotificationType(type)).toBe(true);
+    },
+  );
 });

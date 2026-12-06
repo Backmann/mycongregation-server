@@ -73,6 +73,7 @@ describe('NotificationReachService.report', () => {
         clientKind: 'browser',
         clientSeenAt: seen,
         pushState: 'not_installed',
+        email: 'ios@example.invalid',
       },
       {
         id: 'u-web',
@@ -123,6 +124,19 @@ describe('NotificationReachService.report', () => {
     expect(by['p-web'].browsers).toBe(1);
     expect(by['p-ios'].reason).toBe('not_installed');
     expect(by['p-none'].reason).toBe('no_login');
+  });
+
+  // R-40: whether a letter stands in for the device — never the address.
+  it('says whether letters reach the person, and not the address', async () => {
+    const { svc } = build();
+
+    const r = await svc.report('cong-1');
+
+    const by = Object.fromEntries(r.rows.map((x) => [x.publisherId, x]));
+    expect(by['p-ios'].letters).toBe(true);
+    expect(by['p-web'].letters).toBe(false); // a login with no address
+    expect(by['p-none'].letters).toBe(false); // no login: no letter at all
+    expect(JSON.stringify(r)).not.toContain('ios@example.invalid');
   });
 
   // The order is the order in which to go and speak to people.

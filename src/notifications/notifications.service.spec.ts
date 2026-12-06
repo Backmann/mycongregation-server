@@ -11,7 +11,11 @@ jest.mock('expo-server-sdk', () => {
   return { Expo: MockExpo };
 });
 
-import { NotificationsService, fitKey } from './notifications.service';
+import {
+  categoryOfKind,
+  NotificationsService,
+  fitKey,
+} from './notifications.service';
 import { clockStub } from '../common/testing/clock-stub';
 
 const TZ = 'Europe/Berlin';
@@ -233,6 +237,15 @@ describe('NotificationsService.deliverDue', () => {
   });
 });
 
+// The editors' «assignments without a meeting» is their work, not their own
+// assignment: switchable with «Служебные» (review of 6 December 2026).
+describe('categoryOfKind', () => {
+  it("puts the editors' not-held alert with the switchable admin kinds", () => {
+    expect(categoryOfKind('not_held_editors')).toBe('admin');
+    expect(categoryOfKind('schedule')).toBe('assignments');
+  });
+});
+
 describe('NotificationsService — what a person chose not to hear', () => {
   it('says nothing to someone who switched that category off', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-07-15T16:00:00Z'));
@@ -247,6 +260,45 @@ describe('NotificationsService — what a person chose not to hear', () => {
     // not sent would lie about what the congregation receives.
     expect(rows).toHaveLength(0);
     jest.useRealTimers();
+  });
+
+  // R-37: one's own assignments and one's group's cleaning cannot be
+  // switched off. A row from before that — or from an old app — changes
+  // nothing.
+  it.each([
+    ['assignment_reminder', 'assignment_reminder', 'assignments'],
+    ['cleaning_weekly_day', 'cleaning_weekly_day', 'cleaning'],
+  ])(
+    'still says %s to someone with an old «off» row',
+    async (kind, type, category) => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-07-15T16:00:00Z'));
+      const { svc, push } = makeService({
+        switchedOff: [{ userId: 'u1', category, enabled: false }],
+      });
+
+      await svc.notify({ ...base, kind, data: { type }, userIds: ['u1'] });
+
+      expect(push.sendToUsers).toHaveBeenCalledTimes(1);
+      jest.useRealTimers();
+    },
+  );
+
+  it('shows the always-on categories as on and does not store them off', async () => {
+    const { svc, preferencesRepo } = makeService({
+      switchedOff: [
+        { userId: 'u1', category: 'assignments', enabled: false },
+        { userId: 'u1', category: 'reports', enabled: false },
+      ],
+    });
+
+    const prefs = await svc.getPreferences('u1');
+    expect(prefs.assignments).toBe(true);
+    expect(prefs.cleaning).toBe(true);
+    expect(prefs.reports).toBe(false);
+
+    await svc.setPreference('u1', 'cleaning', false);
+    expect(preferencesRepo.insert).not.toHaveBeenCalled();
+    expect(preferencesRepo.update).not.toHaveBeenCalled();
   });
 
   it('still reaches the others in the same send', async () => {
@@ -337,7 +389,13 @@ describe('NotificationsService — what really happened to it', () => {
     day();
     const { svc, rows } = makeService({ reach: 'no_device' });
 
-    await svc.notify({ ...base, userIds: ['u1'] });
+    // A kind that is not one's own: no letter stands in for the device.
+    await svc.notify({
+      ...base,
+      kind: 'field_service_notice',
+      data: { type: 'field_service_meeting' },
+      userIds: ['u1'],
+    });
 
     expect(rows[0].status).toBe('no_device');
     expect(rows[0].channel).toBeNull();
@@ -482,16 +540,69 @@ describe('NotificationsService — a letter when there is no device', () => {
     expect(mail.sendNotice).not.toHaveBeenCalled();
   });
 
-  // Cleaning, reports, events: a mailbox filling with those would be its own
-  // complaint. Only what is marked goes by post.
-  it('is not written for a kind that did not ask for it', async () => {
+  // Service, events, the keepers' notes: a mailbox filling with those would
+  // be its own complaint. What is not one's own goes by post only when the
+  // sender asks for it.
+  it("is not written for a kind that is not one's own", async () => {
     day();
     const { svc, rows, mail } = makeService({ reach: 'no_device' });
 
-    await svc.notify({ ...base, userIds: ['u1'] });
+    await svc.notify({
+      ...base,
+      kind: 'field_service_notice',
+      data: { type: 'field_service_meeting' },
+      userIds: ['u1'],
+    });
 
     expect(mail.sendNotice).not.toHaveBeenCalled();
     expect(rows[0].status).toBe('no_device');
+  });
+
+  // R-39: what is one's own reaches the person by some road, whichever
+  // sender wrote it — five senders had simply never asked for a letter.
+  it.each([
+    ['report_reminder', 'report_reminder'],
+    ['territory_assigned', 'territory_assigned'],
+    ['cart_assigned', 'cart_assigned'],
+  ])("is written for one's own %s without being asked", async (kind, type) => {
+    day();
+    const { svc, rows, mail } = makeService({ reach: 'no_device' });
+
+    await svc.notify({ ...base, kind, data: { type }, userIds: ['u1'] });
+
+    expect(mail.sendNotice).toHaveBeenCalledTimes(1);
+    expect(rows[0].channel).toBe('email');
+  });
+
+  // Review of 6 December: what goes to a whole group, and the editors' work,
+  // is no letter unless its sender asks — the push two hours before the
+  // cleaning after a meeting would otherwise be two letters a week.
+  it.each([
+    ['cleaning_after_meeting', 'cleaning_after_meeting'],
+    ['cleaning_weekly_monday', 'cleaning_weekly_monday'],
+    ['not_held_editors', 'meeting_not_held'],
+  ])('is not written for %s unless asked', async (kind, type) => {
+    day();
+    const { svc, mail } = makeService({ reach: 'no_device' });
+
+    await svc.notify({ ...base, kind, data: { type }, userIds: ['u1'] });
+
+    expect(mail.sendNotice).not.toHaveBeenCalled();
+  });
+
+  // The digest decides for itself: the cleaning after a meeting alone is
+  // not worth a letter, twice a week.
+  it("keeps a sender's own «no letter»", async () => {
+    day();
+    const { svc, mail } = makeService({ reach: 'no_device' });
+
+    await svc.notify({
+      ...digest,
+      emailFallback: false,
+      userIds: ['u1'],
+    });
+
+    expect(mail.sendNotice).not.toHaveBeenCalled();
   });
 
   it('stays «некуда отправить» when there is no address either', async () => {
