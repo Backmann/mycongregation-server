@@ -72,6 +72,18 @@ describe('readClient', () => {
     });
   });
 
+  it('calls the bare okhttp of a build from before the header an Android app', () => {
+    // users audit, 6 December 2026: two such phones were listed as «other»
+    // and so never as the old app they are. An iPhone build speaks through
+    // CFNetwork, never okhttp.
+    expect(readClient('okhttp/4.9.2')).toEqual({
+      platform: 'android',
+      kind: 'app',
+      os: null,
+      appVersion: null,
+    });
+  });
+
   it('reads the header whatever the spacing', () => {
     expect(
       readClient('okhttp/4.9.2', 'platform=ios;kind=app;  os=17.4;app=1.1.0'),

@@ -24,12 +24,10 @@ export class RemovePublisherDto {
   note?: string;
 
   /**
-   * Close the person's sign-in as well (23 October 2026). The window asks,
-   * ticked by default: a departed elder kept his role, his responsibilities
-   * and every report he could see before. Absent means «no» — an older app
-   * that does not ask must not close anybody's sign-in behind his back.
-   * His responsibilities go either way: nobody who has left the
-   * congregation can be its secretary.
+   * Ignored since 6 December 2026 (users audit, Д1): a departure closes the
+   * sign-in always — unticked, the box left a departed card able to read the
+   * congregation's data. Kept only so that an app from before is not refused
+   * for sending it; a restore within 30 days opens the sign-in again.
    */
   @IsOptional()
   @IsBoolean()

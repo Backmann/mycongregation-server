@@ -17,6 +17,8 @@
 export const NOTIFICATION_TYPES = [
   // A new sign-in by code, or a code an administrator made (3 December 2026).
   'sign_in_new',
+  // An administrator made or unmade (users audit, 6 December 2026).
+  'admin_changed',
   'publisher_status_change',
   'task_assigned',
   'task_tomorrow',

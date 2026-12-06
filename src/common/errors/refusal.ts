@@ -131,6 +131,8 @@ export const REFUSAL_CODES = [
   'OWNER_PROTECTED',
   'OWN_ROLE',
   'OWN_DEACTIVATION',
+  // An administrator's «выйти везде» is for others; one's own are ended from «Где вы вошли» (6 December 2026).
+  'SESSIONS_OWN',
   'LAST_ACTIVE_ADMIN',
   // ---- shared, second stage ----
   'NO_OWN_CARD',

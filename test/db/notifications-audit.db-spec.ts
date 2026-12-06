@@ -57,6 +57,10 @@ describe('notifications after the audit (real database)', () => {
          VALUES ($1, $2, 't', 'b', $3, $4, now() - ($5 || ' days')::interval)`,
         [cong, userId, kind, status, String(daysAgo)],
       );
+    // Only what this test puts in is counted: signing in here says «Новый
+    // вход» on its own since 6 December 2026 (the founding administrator is
+    // signed in twice — by the bootstrap and by his password).
+    await h.sql(`DELETE FROM notification_outbox`);
     await add(admin, 'assignment_reminder', 'sent');
     await add(admin, 'assignment_reminder', 'sent');
     await add(admin, 'cleaning_weekly_day', 'sent');

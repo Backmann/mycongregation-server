@@ -901,7 +901,10 @@ describe('UsersService — admin management (Phase 1 RBAC)', () => {
         CONG,
         ADMIN_ID,
       );
-      expect(repo.update).toHaveBeenCalledWith('u-1', { isActive: false });
+      expect(repo.update).toHaveBeenCalledWith('u-1', {
+        isActive: false,
+        closedOnDepartureAt: null,
+      });
       expect(audit.logUpdate).toHaveBeenCalledWith(
         expect.objectContaining({
           before: { isActive: true },
@@ -923,7 +926,10 @@ describe('UsersService — admin management (Phase 1 RBAC)', () => {
         ADMIN_ID,
       );
       expect(repo.count).not.toHaveBeenCalled();
-      expect(repo.update).toHaveBeenCalledWith('u-1', { isActive: true });
+      expect(repo.update).toHaveBeenCalledWith('u-1', {
+        isActive: true,
+        closedOnDepartureAt: null,
+      });
       expect(result.isActive).toBe(true);
     });
   });

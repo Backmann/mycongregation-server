@@ -1,5 +1,6 @@
 import {
   Controller,
+  Get,
   Param,
   ParseUUIDPipe,
   Post,
@@ -29,5 +30,23 @@ export class SignInCodeAdminController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.signInCodes.createFor(admin, id);
+  }
+
+  /** Where this person is signed in (users audit, 6 December 2026). */
+  @Get(':id/sessions')
+  places(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.signInCodes.placesOf(admin, id);
+  }
+
+  /** «Выйти на всех устройствах» — the password stays. */
+  @Post(':id/sessions/end')
+  endAll(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.signInCodes.endAllFor(admin, id);
   }
 }

@@ -119,7 +119,10 @@
       "**/*.(t|j)s"
     ],
     "coverageDirectory": "../coverage",
-    "testEnvironment": "node"
+    "testEnvironment": "node",
+    "moduleNameMapper": {
+      "^expo-server-sdk$": "<rootDir>/../test/db/stubs/expo-server-sdk.ts"
+    }
   },
   "lint-staged": {
     "src/**/*.ts": [
