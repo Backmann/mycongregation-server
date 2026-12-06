@@ -330,13 +330,20 @@ export class SignInCodeService {
    */
   async signOutOthers(user: AuthenticatedUser) {
     const here = await this.liveSignIn(user);
-    const places = (await this.users?.signedInPlaces(user.id, here)) ?? [];
+    // Every live chain from the table itself — the list a person sees is cut
+    // at twelve, and the thirteenth would have stayed signed in (review of
+    // 6 December 2026).
+    const others: { family: string }[] = await this.dataSource.query(
+      `SELECT DISTINCT family_id AS family FROM refresh_sessions
+        WHERE user_id = $1 AND family_id <> $2
+          AND revoked_at IS NULL AND expires_at > now()`,
+      [user.id, here],
+    );
     let ended = 0;
-    for (const p of places) {
-      if (p.id === here) continue;
+    for (const o of others) {
       ended += await endSessions(
         this.dataSource.getRepository(RefreshSession),
-        { userId: user.id, familyId: p.id },
+        { userId: user.id, familyId: o.family },
       );
     }
     return { ended };

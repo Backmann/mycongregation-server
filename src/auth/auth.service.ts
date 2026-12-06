@@ -287,8 +287,13 @@ export class AuthService {
       });
     }
     if (admin && user.email) {
+      // Not awaited: a slow mail server must not hold up the sign-in.
       const lang = (user.uiLanguage as SupportedLanguage) ?? 'ru';
-      await this.mailService.sendNotice(user.email, lang, words(lang));
+      void this.mailService
+        .sendNotice(user.email, lang, words(lang))
+        .catch((err: Error) =>
+          this.logger.warn(`new sign-in letter failed: ${err.message}`),
+        );
     }
   }
 

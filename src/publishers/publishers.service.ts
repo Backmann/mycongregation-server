@@ -2089,7 +2089,11 @@ export class PublishersService {
     if (closing) {
       try {
         await this.assertAccountClosable(tenantId, account!, actorUserId);
-      } catch {
+      } catch (err) {
+        // Only a refusal keeps the sign-in open. Anything else (the database)
+        // must stop the departure, not let it leave the sign-in open unseen
+        // (review of 6 December 2026).
+        if (!(err instanceof ForbiddenException)) throw err;
         closing = false;
       }
     }
@@ -2106,6 +2110,19 @@ export class PublishersService {
           });
           if (taken.length) await repo.remove(taken.map((r) => ({ ...r })));
         }
+        if (closing && account && account.role === UserRole.ADMIN) {
+          // Counted again under a lock: two administrators removing each
+          // other's cards at once each saw two, and both would close
+          // (review of 6 December 2026). The second waits for the first and
+          // then sees one.
+          const admins: { id: string }[] = await m.query(
+            `SELECT id FROM users
+              WHERE congregation_id = $1 AND role = 'admin' AND is_active
+              FOR UPDATE`,
+            [tenantId],
+          );
+          if (admins.length <= 1) closing = false;
+        }
         if (closing && account) {
           await m.getRepository(User).update(account.id, {
             isActive: false,
@@ -2118,6 +2135,17 @@ export class PublishersService {
         }
         return taken;
       });
+
+    // An administrator's sign-in closed by his departure is an administrator
+    // gone: said like any change of the role (users audit, 6 December 2026).
+    if (closing && account?.role === UserRole.ADMIN) {
+      await this.usersService.tellAdminChange(
+        tenantId,
+        account.id,
+        false,
+        actorUserId,
+      );
+    }
 
     for (const r of removedResponsibilities) {
       await this.auditLogService.logEvent({
@@ -2341,6 +2369,14 @@ export class PublishersService {
       after: { isActive: true },
       fields: ['isActive'],
     });
+    if (account.role === UserRole.ADMIN) {
+      await this.usersService.tellAdminChange(
+        tenantId,
+        account.id,
+        true,
+        actorUserId,
+      );
+    }
   }
 
   /**

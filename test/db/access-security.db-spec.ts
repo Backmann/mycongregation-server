@@ -274,6 +274,25 @@ describe('sign-in security (real database)', () => {
     expect((await renew(here.refreshToken)).status).toBe(200);
   });
 
+  it('ends every other sign-in, beyond the twelve the list shows', async () => {
+    await h.addUser({ login: 'sec.many', role: 'publisher' });
+    const all: { accessToken: string; refreshToken: string }[] = [];
+    for (let i = 0; i < 14; i++) all.push(await signIn('sec.many'));
+    const here = all[all.length - 1];
+    const r = await api()
+      .post('/api/auth/sessions/end-others')
+      .set('Authorization', `Bearer ${here.accessToken}`);
+    expect(r.body.ended).toBe(13);
+    const alive = await h.sql<{ n: number }>(
+      `SELECT count(DISTINCT family_id)::int AS n FROM refresh_sessions s
+         JOIN users u ON u.id = s.user_id
+        WHERE u.login_name = 'sec.many'
+          AND s.revoked_at IS NULL AND s.expires_at > now()`,
+    );
+    expect(alive[0].n).toBe(1);
+    expect((await renew(here.refreshToken)).status).toBe(200);
+  });
+
   it('a password sign-in is told on the other devices, and only then', async () => {
     const id = await h.addUser({ login: 'sec.new', role: 'publisher' });
     await signIn('sec.new');
@@ -367,6 +386,66 @@ describe('sign-in security (real database)', () => {
       expect(down.status).toBe(200);
       expect(await told(target)).toBe(2);
       expect(await told(coordinator)).toBe(coordBefore + 2);
+    });
+
+    it('an administrator who leaves is told as one gone, and as one back on a restore', async () => {
+      const card = await elderCard('Уходящий');
+      const target = await h.addUser({
+        login: 'sec.goneadmin',
+        role: 'elder',
+        publisherId: card,
+      });
+      expect(
+        (await h.as('admin').patch(`/users/${target}/role`, { role: 'admin' }))
+          .status,
+      ).toBe(200);
+      const before = await told(coordinator);
+      const r = await h.as('admin').post(`/publishers/${card}/remove`, {
+        reason: 'moved',
+        date: '2026-12-01',
+        note: 'Город',
+      });
+      expect([200, 201]).toContain(r.status);
+      expect((await userOf('sec.goneadmin')).is_active).toBe(false);
+      expect(await told(coordinator)).toBe(before + 1);
+      const back = await h.as('admin').post(`/publishers/${card}/restore`);
+      expect([200, 201]).toContain(back.status);
+      expect((await userOf('sec.goneadmin')).is_active).toBe(true);
+      expect(await told(coordinator)).toBe(before + 2);
+    });
+
+    it('a closed sign-in is not told', async () => {
+      // sec.admin2 is an administrator: told of every change while open.
+      const closed = (await userOf('sec.admin2')).id;
+      expect(
+        (await h.as('admin').patch(`/users/${closed}/deactivate`)).status,
+      ).toBe(200);
+      const before = await told(closed);
+      const target = await h.addUser({
+        login: 'sec.another',
+        role: 'elder',
+        publisherId: await elderCard('Другой'),
+      });
+      const r = await h
+        .as('admin')
+        .patch(`/users/${target}/role`, { role: 'admin' });
+      expect(r.status).toBe(200);
+      expect(await told(target)).toBe(1);
+      expect(await told(closed)).toBe(before);
+
+      // Nor the person himself, raised while his sign-in is closed: a phone
+      // still holding it should not learn who rules now.
+      const shut = await h.addUser({
+        login: 'sec.shutelder',
+        role: 'elder',
+        publisherId: await elderCard('Закрытый'),
+      });
+      await h.as('admin').patch(`/users/${shut}/deactivate`);
+      const raised = await h
+        .as('admin')
+        .patch(`/users/${shut}/role`, { role: 'admin' });
+      expect(raised.status).toBe(200);
+      expect(await told(shut)).toBe(0);
     });
 
     it('a change that does not cross the line says nothing', async () => {

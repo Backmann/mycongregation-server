@@ -76,61 +76,80 @@ const WRITE_METHODS = new Set([
   'set',
 ]);
 
+/** A query built on the table by its name: `.update('users').set({…})`. */
+const USERS_BY_NAME = /\.(?:update|into|insert)\(\s*['"`]"?users"?['"`]\s*\)/;
+
 /**
- * The types an object literal is meant to be. A literal handed to a generic
- * method takes its own type as the "contextual" one, so for a call the
- * parameter of the chosen signature is asked instead.
+ * Is this value, standing as `arg` of `call` (at `path` inside it), a role
+ * of the User being written? A literal handed to a generic method takes its
+ * own type as the "contextual" one, so the parameter of the chosen signature
+ * is asked instead.
  */
-function typesFor(checker: ts.TypeChecker, obj: ts.ObjectLiteralExpression) {
+function writesUserRole(
+  checker: ts.TypeChecker,
+  call: ts.CallExpression,
+  arg: ts.Expression,
+  path: string[],
+): boolean {
+  const callee = call.expression;
+  const name = ts.isPropertyAccessExpression(callee)
+    ? callee.name.text
+    : callee.getText();
+  const i = call.arguments.indexOf(arg);
+  // Object.assign(user, { role }): the target says what it is.
+  if (callee.getText() === 'Object.assign') {
+    if (i < 1) return false;
+    return hasUserRole(flat(checker.getTypeAtLocation(call.arguments[0])));
+  }
+  if (!WRITE_METHODS.has(name)) return false;
+  if (path.length === 0 && USERS_BY_NAME.test(callee.getText())) return true;
+  const sig = checker.getResolvedSignature(call);
+  const param = sig?.getParameters()[i];
+  if (!param) return false;
+  let t: ts.Type | undefined = checker.getTypeOfSymbolAtLocation(param, call);
+  for (const key of path) {
+    const prop = t?.getProperty(key);
+    t = prop ? checker.getTypeOfSymbolAtLocation(prop, call) : undefined;
+  }
+  // create<Entity, Like extends DeepPartial<Entity>>(target, like) infers the
+  // parameter from the value itself; what the call makes says what it is.
+  const made =
+    path.length === 0 ? unwrap(checker, checker.getTypeAtLocation(call)) : [];
+  return hasUserRole([...flat(t), ...made]);
+}
+
+function hasUserRole(types: ts.Type[]): boolean {
+  return types.some((part) => isUserRole(part.getProperty('role')));
+}
+
+/** The same question for an object literal, wherever it stands. */
+function literalWritesUserRole(
+  checker: ts.TypeChecker,
+  obj: ts.ObjectLiteralExpression,
+): boolean {
   // Climb out of nesting; a search condition is not a write.
   let top: ts.Node = obj;
+  const path: string[] = [];
   while (
     ts.isPropertyAssignment(top.parent) ||
     ts.isObjectLiteralExpression(top.parent) ||
     ts.isArrayLiteralExpression(top.parent)
   ) {
-    if (
-      ts.isPropertyAssignment(top.parent) &&
-      top.parent.name.getText() === 'where'
-    ) {
-      return [];
+    if (ts.isPropertyAssignment(top.parent)) {
+      if (top.parent.name.getText() === 'where') return false;
+      path.unshift(top.parent.name.getText());
     }
     top = top.parent;
   }
-  let t: ts.Type | undefined;
   const call = top.parent;
   if (ts.isCallExpression(call) && call.arguments.includes(top as never)) {
-    const callee = call.expression;
-    const name = ts.isPropertyAccessExpression(callee)
-      ? callee.name.text
-      : callee.getText();
-    if (!WRITE_METHODS.has(name)) return [];
-    const sig = checker.getResolvedSignature(call);
-    const i = call.arguments.indexOf(top as never);
-    const param = sig?.getParameters()[i];
-    if (!param) return [];
-    t = checker.getTypeOfSymbolAtLocation(param, call);
-    // The literal sits inside the argument: follow the same path down.
-    const path: string[] = [];
-    for (let m: ts.Node = obj; m !== top; m = m.parent) {
-      if (ts.isPropertyAssignment(m.parent)) {
-        path.unshift(m.parent.name.getText());
-      }
-    }
-    for (const key of path) {
-      const prop = t?.getProperty(key);
-      t = prop ? checker.getTypeOfSymbolAtLocation(prop, call) : undefined;
-    }
-    // create<Entity, Like extends DeepPartial<Entity>>(target, like) infers
-    // the parameter from the literal itself; what it makes says what it is.
-    if (path.length === 0) {
-      const made = unwrap(checker, checker.getTypeAtLocation(call));
-      return [...flat(t), ...made];
-    }
-  } else {
-    t = checker.getContextualType(obj);
+    return writesUserRole(checker, call, top as ts.Expression, path);
   }
-  return flat(t);
+  // const patch = { role }; …update(id, patch) — judged where it is passed.
+  if (ts.isVariableDeclaration(top.parent) && top.parent.initializer === top) {
+    return false;
+  }
+  return hasUserRole(flat(checker.getContextualType(obj)));
 }
 
 function flat(t: ts.Type | undefined): ts.Type[] {
@@ -157,8 +176,6 @@ function writesOfRole(): string[] {
   for (const sf of p.getSourceFiles()) {
     if (!sf.fileName.startsWith(SRC) || sf.fileName === USER_FILE) continue;
     const rel = sf.fileName.slice(SRC.length + 1);
-    const expectedTypes = (o: ts.ObjectLiteralExpression) =>
-      typesFor(checker, o);
     const visit = (node: ts.Node): void => {
       let hit = false;
       // { role: x } given where a User (or a part of one) is written.
@@ -168,9 +185,27 @@ function writesOfRole(): string[] {
         node.name.getText() === 'role' &&
         ts.isObjectLiteralExpression(node.parent)
       ) {
-        hit = expectedTypes(node.parent).some((part) =>
-          isUserRole(part.getProperty('role')),
-        );
+        hit = literalWritesUserRole(checker, node.parent);
+      }
+      // const patch = { role }; …update(id, patch): a name handed to a write,
+      // standing for a literal with a role in it.
+      if (ts.isCallExpression(node)) {
+        for (const arg of node.arguments) {
+          if (!ts.isIdentifier(arg)) continue;
+          const decl = checker.getSymbolAtLocation(arg)?.valueDeclaration;
+          if (
+            decl &&
+            ts.isVariableDeclaration(decl) &&
+            decl.initializer &&
+            ts.isObjectLiteralExpression(decl.initializer) &&
+            decl.initializer.properties.some(
+              (pr) => pr.name?.getText() === 'role',
+            ) &&
+            writesUserRole(checker, node, arg, [])
+          ) {
+            hit = true;
+          }
+        }
       }
       // user.role = x
       if (
@@ -181,12 +216,15 @@ function writesOfRole(): string[] {
       ) {
         hit = isUserRole(checker.getSymbolAtLocation(node.left.name));
       }
-      // Raw SQL on the users table.
+      // Raw SQL on the users table, with or without an alias.
       if (
         (ts.isStringLiteral(node) ||
           ts.isNoSubstitutionTemplateLiteral(node) ||
           ts.isTemplateExpression(node)) &&
-        /\bUPDATE\s+"?users"?\s+SET\b[\s\S]*\brole\b/i.test(node.getText())
+        (/\bUPDATE\s+"?users"?\b[\s\S]*?\bSET\b[\s\S]*\brole\b/i.test(
+          node.getText(),
+        ) ||
+          /\bINSERT\s+INTO\s+"?users"?\b[\s\S]*\brole\b/i.test(node.getText()))
       ) {
         hit = true;
       }
@@ -209,13 +247,27 @@ describe('the roads to the administrator role', () => {
     expect(writes.filter((w) => !ALLOWED.has(w))).toEqual([]);
   });
 
-  it('the methods that can make an administrator say so', () => {
-    const text = readFileSync(join(SRC, 'users/users.service.ts'), 'utf8');
-    for (const name of ['updateRoleByAdmin', 'createUserByAdmin']) {
-      const start = text.indexOf(`async ${name}(`);
-      expect(start).toBeGreaterThan(0);
-      const end = text.indexOf('\n  }\n', start);
-      expect(text.slice(start, end)).toContain('this.tellAdminChange(');
+  it('the methods that make or unmake an administrator say so', () => {
+    // The role itself, and the sign-in of an administrator closed or opened
+    // with his card: a departure, a merge, a restore within 30 days.
+    const tellers: [string, string][] = [
+      ['users/users.service.ts', 'updateRoleByAdmin'],
+      ['users/users.service.ts', 'createUserByAdmin'],
+      ['publishers/publishers.service.ts', 'remove'],
+      ['publishers/publishers.service.ts', 'reopenClosedOnDeparture'],
+      ['publishers/card-merge.service.ts', 'merge'],
+    ];
+    for (const [file, name] of tellers) {
+      const text = readFileSync(join(SRC, file), 'utf8');
+      const start = text.search(
+        new RegExp(`\\n {2}(?:private )?async ${name}\\(`),
+      );
+      expect([file, name, start > 0]).toEqual([file, name, true]);
+      const end = text.indexOf('\n  }\n', start + 1);
+      expect([
+        name,
+        text.slice(start, end).includes('tellAdminChange('),
+      ]).toEqual([name, true]);
     }
   });
 

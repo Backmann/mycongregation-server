@@ -10,7 +10,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, MoreThan, QueryFailedError, Repository } from 'typeorm';
+import { In, IsNull, MoreThan, QueryFailedError, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import {
   makeInviteCode,
@@ -1663,7 +1663,7 @@ export class UsersService {
    * role passes here: updateRoleByAdmin and createUserByAdmin, held by
    * src/users/admin-role-roads.spec.ts. Not to the one who did it.
    */
-  private async tellAdminChange(
+  async tellAdminChange(
     congregationId: string,
     targetId: string,
     became: boolean,
@@ -1690,12 +1690,21 @@ export class UsersService {
         targetId,
       ]);
       if (actorUserId) ids.delete(actorUserId);
-      if (ids.size === 0) return;
+      // Only to sign-ins still open: a closed one has nobody to read it, and
+      // a lingering device of his should not learn who rules now.
+      const open = ids.size
+        ? await this.usersRepo.find({
+            where: { id: In([...ids]), congregationId, isActive: true },
+            select: { id: true },
+          })
+        : [];
+      const to = new Set(open.map((u) => u.id));
+      if (to.size === 0) return;
       const who = (await this.nameOfAccount(targetId)) ?? '—';
       const by = actorUserId ? await this.nameOfAccount(actorUserId) : null;
       await this.notifications.notify({
         tenantId: congregationId,
-        userIds: [...ids],
+        userIds: [...to],
         kind: 'security_admin',
         urgent: true,
         emailFallback: true,
