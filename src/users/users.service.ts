@@ -1702,39 +1702,56 @@ export class UsersService {
       if (to.size === 0) return;
       const who = (await this.nameOfAccount(targetId)) ?? '—';
       const by = actorUserId ? await this.nameOfAccount(actorUserId) : null;
-      await this.notifications.notify({
-        tenantId: congregationId,
-        userIds: [...to],
-        kind: 'security_admin',
-        urgent: true,
-        emailFallback: true,
-        key: `admin-role:${targetId}:${became ? 'on' : 'off'}:${Date.now()}`,
-        text: (lang) => ({
-          title: became
-            ? {
-                ru: 'Новый администратор',
-                de: 'Neuer Administrator',
-                en: 'New administrator',
-              }[lang]
-            : {
-                ru: 'Права администратора сняты',
-                de: 'Administratorrechte entzogen',
-                en: 'Administrator rights removed',
-              }[lang],
-          body: (became
-            ? {
-                ru: `${who} теперь администратор приложения собрания${by ? ` — сделал ${by}` : ''}.`,
-                de: `${who} ist jetzt Administrator der App der Versammlung${by ? ` — durch ${by}` : ''}.`,
-                en: `${who} is now an administrator of the congregation's app${by ? ` — by ${by}` : ''}.`,
-              }
-            : {
-                ru: `${who} больше не администратор приложения собрания${by ? ` — сделал ${by}` : ''}.`,
-                de: `${who} ist nicht mehr Administrator der App der Versammlung${by ? ` — durch ${by}` : ''}.`,
-                en: `${who} is no longer an administrator of the congregation's app${by ? ` — by ${by}` : ''}.`,
-              })[lang],
-        }),
-        data: { type: 'admin_changed' },
-      });
+      // A tap leads an administrator to the list of sign-ins, where the role
+      // is seen and put right; the others — the coordinator of the body of
+      // elders who is not one, a person no longer one — to their profile.
+      // The browser's copy of the route table cannot ask who taps, so the
+      // notice says it (`list`).
+      const adminIds = new Set(admins.map((a) => a.id));
+      const at = Date.now();
+      const groups: [string[], Record<string, string>][] = [
+        [
+          [...to].filter((id) => adminIds.has(id)),
+          { type: 'admin_changed', list: '1' },
+        ],
+        [[...to].filter((id) => !adminIds.has(id)), { type: 'admin_changed' }],
+      ];
+      for (const [userIds, data] of groups) {
+        if (userIds.length === 0) continue;
+        await this.notifications.notify({
+          tenantId: congregationId,
+          userIds,
+          kind: 'security_admin',
+          urgent: true,
+          emailFallback: true,
+          key: `admin-role:${targetId}:${became ? 'on' : 'off'}:${at}`,
+          text: (lang) => ({
+            title: became
+              ? {
+                  ru: 'Новый администратор',
+                  de: 'Neuer Administrator',
+                  en: 'New administrator',
+                }[lang]
+              : {
+                  ru: 'Права администратора сняты',
+                  de: 'Administratorrechte entzogen',
+                  en: 'Administrator rights removed',
+                }[lang],
+            body: (became
+              ? {
+                  ru: `${who} теперь администратор приложения собрания${by ? ` — сделал ${by}` : ''}.`,
+                  de: `${who} ist jetzt Administrator der App der Versammlung${by ? ` — durch ${by}` : ''}.`,
+                  en: `${who} is now an administrator of the congregation's app${by ? ` — by ${by}` : ''}.`,
+                }
+              : {
+                  ru: `${who} больше не администратор приложения собрания${by ? ` — сделал ${by}` : ''}.`,
+                  de: `${who} ist nicht mehr Administrator der App der Versammlung${by ? ` — durch ${by}` : ''}.`,
+                  en: `${who} is no longer an administrator of the congregation's app${by ? ` — by ${by}` : ''}.`,
+                })[lang],
+          }),
+          data,
+        });
+      }
     } catch (err) {
       // The role is changed and journalled; telling about it must not undo it.
       this.logger.warn(`admin change notice failed: ${(err as Error).message}`);

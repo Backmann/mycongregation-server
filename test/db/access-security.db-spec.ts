@@ -379,6 +379,15 @@ describe('sign-in security (real database)', () => {
       expect(await told(coordinator)).toBe(coordBefore + 1);
       expect(await told(adminId)).toBe(ownerBefore + 1);
       expect(await told(actor)).toBe(actorBefore);
+      // An administrator's tap opens the list of sign-ins; the coordinator,
+      // who is not one, is not sent to a screen that would turn him away.
+      const lists = await h.sql<{ user_id: string; list: string | null }>(
+        `SELECT user_id, data->>'list' AS list FROM notification_outbox
+          WHERE kind = 'security_admin' AND dedupe_key LIKE $1`,
+        [`admin-role:${target}:on:%`],
+      );
+      expect(lists.find((r) => r.user_id === adminId)?.list).toBe('1');
+      expect(lists.find((r) => r.user_id === coordinator)?.list).toBeNull();
 
       const down = await h
         .as('sec.newadmin')
