@@ -83,6 +83,9 @@ import {
   rulesFromContext,
 } from '../common/week-rules.service';
 
+/** What a keeper's own save answers with: he sees all of it. */
+const KEEPER_SEES = { accommodation: true, cleaningDone: true } as const;
+
 @Injectable()
 export class SpecialEventsService {
   constructor(
@@ -327,10 +330,32 @@ export class SpecialEventsService {
   }
 
   /**
+   * Sees «Убрано» of a general cleaning and what ran out: those who keep it
+   * (R-09, R-12) — administrators, the coordinator of the body, the cleaning
+   * coordinator.
+   */
+  async seesCleaningDone(user: AuthenticatedUser): Promise<boolean> {
+    if (await this.canManage(user)) return true;
+    return this.holds(user, [ResponsibilityType.CLEANING_COORDINATOR]);
+  }
+
+  private async seesFor(
+    user: AuthenticatedUser,
+  ): Promise<{ accommodation: boolean; cleaningDone: boolean }> {
+    return {
+      accommodation: await this.seesAccommodation(user),
+      cleaningDone: await this.seesCleaningDone(user),
+    };
+  }
+
+  /**
    * What leaves the server. The undo plan of the visit template is internal
    * bookkeeping for everyone; the accommodation only for those above.
    */
-  private present(e: SpecialEvent, seesAccommodation: boolean): SpecialEvent {
+  private present(
+    e: SpecialEvent,
+    sees: { accommodation: boolean; cleaningDone: boolean },
+  ): SpecialEvent {
     const out: Partial<SpecialEvent> & {
       programmeApplied?: { midweek: boolean; weekend: boolean } | null;
     } = { ...e };
@@ -354,9 +379,17 @@ export class SpecialEventsService {
           : null;
     }
     delete out.coRevertData;
-    if (!seesAccommodation) {
+    if (!sees.accommodation) {
       out.coAccommodationAddress = null;
       out.coAccommodationPublisherId = null;
+    }
+    // «Убрано» and what ran out are for whoever keeps the general cleaning
+    // (cleaning R-12); every reader of the event received them — and who
+    // pressed it (review of the cleaning section, 6 December 2026).
+    if (!sees.cleaningDone) {
+      out.cleaningDoneAt = null;
+      out.cleaningDoneByUserId = null;
+      out.cleaningShortage = null;
     }
     return out as SpecialEvent;
   }
@@ -404,7 +437,7 @@ export class SpecialEventsService {
     qb.orderBy('e.date', 'ASC').addOrderBy('e.time', 'ASC');
     const rows = await qb.getMany();
     if (!user) return rows;
-    const sees = await this.seesAccommodation(user);
+    const sees = await this.seesFor(user);
     return (await this.visibleTo(user, rows)).map((e) => this.present(e, sees));
   }
 
@@ -501,7 +534,7 @@ export class SpecialEventsService {
     // Not invited: as if there were no such event.
     const [shown] = await this.visibleTo(user, [event]);
     if (!shown) throw new NotFoundException('Special event not found');
-    return this.present(shown, await this.seesAccommodation(user));
+    return this.present(shown, await this.seesFor(user));
   }
 
   private assertDates(date: string, endDate: string | null | undefined) {
@@ -704,7 +737,7 @@ export class SpecialEventsService {
     await this.eventNotifications.announce(applied, 'created');
     await this.schoolsFollow(tenantId);
     await this.absencesFollow(applied.id);
-    return this.present(applied, true);
+    return this.present(applied, KEEPER_SEES);
   }
 
   /**
@@ -862,6 +895,23 @@ export class SpecialEventsService {
       event.coWifeComes = !!dto.coWifeName?.trim();
     if (event.type !== CIRCUIT_OVERSEER_VISIT_TYPE) event.coWifeComes = false;
     if (event.type !== 'campaign') event.auxReducedHours = false;
+    // «Убрано» belongs to the cleaning that was held. Moved to a day not yet
+    // come, or no longer a general cleaning, the mark would say that what has
+    // not happened is done (review of the cleaning section, 6 December 2026).
+    // A longer cleaning that has begun keeps it.
+    const doneDropped =
+      !!event.cleaningDoneAt &&
+      (event.type !== GENERAL_CLEANING_TYPE ||
+        (datesChanged && String(nextDate).slice(0, 10) > today));
+    const doneBefore = {
+      done: !!event.cleaningDoneAt,
+      shortage: event.cleaningShortage ?? null,
+    };
+    if (doneDropped) {
+      event.cleaningDoneAt = null;
+      event.cleaningDoneByUserId = null;
+      event.cleaningShortage = null;
+    }
     const saved = await this.specialEventsRepo.save(event);
     await this.auditLog.logUpdate({
       tenantId,
@@ -871,6 +921,17 @@ export class SpecialEventsService {
       after: journalView(saved),
       fields: [...JOURNAL_FIELDS],
     });
+    if (doneDropped) {
+      await this.auditLog.logUpdate({
+        tenantId,
+        entityType: 'special_event',
+        entityId: saved.id,
+        actorUserId: user?.id,
+        before: doneBefore,
+        after: { done: false, shortage: null },
+        fields: ['done', 'shortage'],
+      });
+    }
 
     // The Memorial moved to another week: its places, and the brothers in
     // them, go with it (sync audit M4, Lionel 24 October 2026).
@@ -920,7 +981,7 @@ export class SpecialEventsService {
       if (told) await this.eventNotifications.announce(applied, 'changed');
       await this.schoolsFollow(tenantId);
       await this.absencesFollow(applied.id);
-      return this.present(applied, true);
+      return this.present(applied, KEEPER_SEES);
     }
     if (!(await this.coVisitTemplate.weekIsOver(saved))) {
       // Saving a visit offers its week the template again. A meeting that has
@@ -944,7 +1005,7 @@ export class SpecialEventsService {
     if (told) await this.eventNotifications.announce(saved, 'changed');
     await this.schoolsFollow(tenantId);
     await this.absencesFollow(saved.id);
-    return this.present(saved, true);
+    return this.present(saved, KEEPER_SEES);
   }
 
   /**
@@ -974,7 +1035,7 @@ export class SpecialEventsService {
     if (dto.coAccommodationAddress !== undefined) {
       event.coAccommodationAddress = dto.coAccommodationAddress;
     }
-    return this.present(await this.specialEventsRepo.save(event), true);
+    return this.present(await this.specialEventsRepo.save(event), KEEPER_SEES);
   }
 
   /**
@@ -1064,7 +1125,7 @@ export class SpecialEventsService {
     }
     await this.schoolsFollow(tenantId);
     await this.absencesFollow(applied.id);
-    return this.present(applied, true);
+    return this.present(applied, KEEPER_SEES);
   }
 }
 
