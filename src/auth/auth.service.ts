@@ -752,8 +752,9 @@ export class AuthService {
       role: user.role,
       congregationId: user.congregationId,
       // Which sign-in this token belongs to — the chain, not the row, because
-      // the row changes at every renewal. Read for one thing only: saying
-      // «это устройство» in the list of places somebody is signed in.
+      // the row changes at every renewal. Every request asks that it is still
+      // alive (JwtStrategy), and «это устройство» in the list of places is
+      // read from it.
       fid: familyId,
     };
     return this.jwtService.sign(payload);
