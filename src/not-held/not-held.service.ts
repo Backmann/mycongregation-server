@@ -64,6 +64,14 @@ export type NotHeldReason = 'congress' | 'memorial' | 'replaced';
  * held: an assignment notice (category «assignments»), as «у вас часть» is.
  */
 export const NOT_HELD_TOLD_KIND = 'schedule';
+/**
+ * The editors' alert that assignments stand without a meeting, and that the
+ * meeting is on again. Work for whoever keeps the programme, not one's own
+ * assignment: it sits with the switchable «Служебные» and is no letter
+ * (notifications audit review, 6 December 2026). It was `schedule`, which
+ * became always-on and letter-worthy with R-37/R-39.
+ */
+export const NOT_HELD_EDITORS_KIND = 'not_held_editors';
 
 /** One thing a person had at the meeting, as the digest words it. */
 type TakenOffItem = Parameters<typeof labelOf>[0];
@@ -1117,7 +1125,7 @@ export class NotHeldService {
           userIds: [u.id],
           title: w.title(what, count),
           body: w.body(dayOf),
-          kind: 'schedule',
+          kind: NOT_HELD_EDITORS_KIND,
           key: `not_held:${m.weekStartDate}:${m.eventType}:${round}:${u.id}`,
           data: {
             type: 'meeting_not_held',
@@ -1184,7 +1192,7 @@ export class NotHeldService {
           userIds: [u.id],
           title: w.againTitle(formatDay(rules.dateOf(kind) ?? week, lang)),
           body: w.againBody(count),
-          kind: 'schedule',
+          kind: NOT_HELD_EDITORS_KIND,
           key: `not_held_back:${r.id}:${u.id}`,
           data: {
             type: 'meeting_not_held',

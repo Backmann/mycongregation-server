@@ -609,6 +609,14 @@ describe('assignments on meetings that are not held (real database)', () => {
       weekStartDate: CONGRESS,
       eventType: 'midweek',
     });
+    // The editors' work, not his own assignment: switchable «Служебные», no
+    // letter (notifications audit review, 6 December 2026).
+    const [row] = await h.sql<{ kind: string; email_fallback: boolean }>(
+      `SELECT kind, email_fallback FROM notification_outbox
+        WHERE user_id = $1 AND data->>'type' = 'meeting_not_held'`,
+      [markusUser],
+    );
+    expect(row).toEqual({ kind: 'not_held_editors', email_fallback: false });
     // The admin keeps nothing here by duty — the overseer is told instead.
     expect(await outbox(adminUser)).toEqual([]);
     expect((await clear('admin', CONGRESS, 'midweek')).status).toBe(200);

@@ -63,14 +63,16 @@ export function isAlwaysOn(category: string): boolean {
 
 /**
  * Whether a kind goes by letter when no device can take it, unless the
- * sender said otherwise. What is one's own — an assignment, one's group's
- * cleaning, one's report — must reach the person by some road; each sender
- * deciding it for itself left five of them without a letter (notifications
- * R-39, 6 December 2026).
+ * sender said otherwise. What is one's own — an assignment, one's report —
+ * must reach the person by some road; each sender deciding it for itself
+ * left five of them without a letter (notifications R-39, 6 December 2026).
  */
 export function letterByDefault(kind: string): boolean {
-  const category = categoryOfKind(kind);
-  return isAlwaysOn(category) || kind === 'report_reminder';
+  // Assignments, not the whole always-on list: the cleaning pushes go to a
+  // whole group, twice a week for the one after a meeting, and each of them
+  // says by itself whether it is worth a letter (cleaning R-03; review of
+  // 6 December 2026).
+  return categoryOfKind(kind) === 'assignments' || kind === 'report_reminder';
 }
 
 const PERSONAL_CART: ReadonlySet<string> = new Set([
@@ -144,6 +146,9 @@ export function categoryOfKind(kind: string): NotificationCategory | 'other' {
     kind === 'status_change' ||
     kind === 'meeting_gaps' ||
     kind === 'client_error' ||
+    // Assignments standing without a meeting: the editors' work (6 December
+    // 2026), not their own assignment.
+    kind === 'not_held_editors' ||
     // «Не посещать» addresses up for review: keepers and service committee.
     kind === 'territory_no_call_review'
   )
@@ -234,9 +239,10 @@ export interface NotifyInput {
    */
   urgent?: boolean;
   /**
-   * When the person has no device at all, send it as a letter instead. For
-   * what somebody must not miss — their own assignments — and nothing else:
-   * a mailbox filling up with cleaning reminders would be its own complaint.
+   * When no device takes it, send it as a letter instead. Left out, it
+   * follows letterByDefault (one's assignments and one's report); a sender
+   * whose message goes to many — the cleaning reminders to a whole group —
+   * says yes or no itself.
    */
   emailFallback?: boolean;
 }

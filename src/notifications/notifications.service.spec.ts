@@ -11,7 +11,11 @@ jest.mock('expo-server-sdk', () => {
   return { Expo: MockExpo };
 });
 
-import { NotificationsService, fitKey } from './notifications.service';
+import {
+  categoryOfKind,
+  NotificationsService,
+  fitKey,
+} from './notifications.service';
 import { clockStub } from '../common/testing/clock-stub';
 
 const TZ = 'Europe/Berlin';
@@ -230,6 +234,15 @@ describe('NotificationsService.deliverDue', () => {
     expect(push.sendToUsers).toHaveBeenCalledTimes(1);
     expect(rows[0].status).toBe('sent');
     jest.useRealTimers();
+  });
+});
+
+// The editors' «assignments without a meeting» is their work, not their own
+// assignment: switchable with «Служебные» (review of 6 December 2026).
+describe('categoryOfKind', () => {
+  it("puts the editors' not-held alert with the switchable admin kinds", () => {
+    expect(categoryOfKind('not_held_editors')).toBe('admin');
+    expect(categoryOfKind('schedule')).toBe('assignments');
   });
 });
 
@@ -551,7 +564,6 @@ describe('NotificationsService — a letter when there is no device', () => {
     ['report_reminder', 'report_reminder'],
     ['territory_assigned', 'territory_assigned'],
     ['cart_assigned', 'cart_assigned'],
-    ['cleaning_weekly_pick', 'cleaning_weekly_pick'],
   ])("is written for one's own %s without being asked", async (kind, type) => {
     day();
     const { svc, rows, mail } = makeService({ reach: 'no_device' });
@@ -560,6 +572,22 @@ describe('NotificationsService — a letter when there is no device', () => {
 
     expect(mail.sendNotice).toHaveBeenCalledTimes(1);
     expect(rows[0].channel).toBe('email');
+  });
+
+  // Review of 6 December: what goes to a whole group, and the editors' work,
+  // is no letter unless its sender asks — the push two hours before the
+  // cleaning after a meeting would otherwise be two letters a week.
+  it.each([
+    ['cleaning_after_meeting', 'cleaning_after_meeting'],
+    ['cleaning_weekly_monday', 'cleaning_weekly_monday'],
+    ['not_held_editors', 'meeting_not_held'],
+  ])('is not written for %s unless asked', async (kind, type) => {
+    day();
+    const { svc, mail } = makeService({ reach: 'no_device' });
+
+    await svc.notify({ ...base, kind, data: { type }, userIds: ['u1'] });
+
+    expect(mail.sendNotice).not.toHaveBeenCalled();
   });
 
   // The digest decides for itself: the cleaning after a meeting alone is
