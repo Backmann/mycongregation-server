@@ -45,6 +45,11 @@ export function assignedWords(
   dueOn: string | null,
   lang: SupportedLanguage,
   since: { on: string; withYear: boolean } | null = null,
+  /**
+   * The day to return it is already behind (a correction of who holds it,
+   * 7 December 2026): said so, not a day long gone.
+   */
+  overdue = false,
 ): Words {
   const due = dueOn ? dayMonth(dueOn, lang) : null;
   const from = since
@@ -56,7 +61,9 @@ export function assignedWords(
     case 'en': {
       const rest = due
         ? `Return by ${due}. The map is under «Ministry → Territories».`
-        : 'The map is under «Ministry → Territories».';
+        : overdue
+          ? 'The day to return it has passed — talk to the territory servant. The map is under «Ministry → Territories».'
+          : 'The map is under «Ministry → Territories».';
       return {
         title: `Territory ${number} is yours`,
         body: from ? `Yours since ${from}. ${rest}` : rest,
@@ -65,7 +72,9 @@ export function assignedWords(
     case 'de': {
       const rest = due
         ? `Zurück bis ${due}. Die Karte steht unter «Dienst → Gebiete».`
-        : 'Die Karte steht unter «Dienst → Gebiete».';
+        : overdue
+          ? 'Der Rückgabetermin ist vorbei — sprechen Sie mit dem Gebietsdiener. Die Karte steht unter «Dienst → Gebiete».'
+          : 'Die Karte steht unter «Dienst → Gebiete».';
       return {
         title: `Gebiet ${number} ist Ihnen zugeteilt`,
         body: from ? `Bei Ihnen seit ${from}. ${rest}` : rest,
@@ -74,7 +83,9 @@ export function assignedWords(
     default: {
       const rest = due
         ? `Вернуть до ${due}. Карта — в «Служение → Участки».`
-        : 'Карта — в «Служение → Участки».';
+        : overdue
+          ? 'Срок возврата прошёл — договоритесь с ответственным за участки. Карта — в «Служение → Участки».'
+          : 'Карта — в «Служение → Участки».';
       return {
         title: `Вам выдан участок ${number}`,
         body: from ? `У вас с ${from}. ${rest}` : rest,

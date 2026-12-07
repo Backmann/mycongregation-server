@@ -29,6 +29,18 @@ export function namesKeptFrom(today: string): string {
   return serviceYearStart(serviceYearOf(today) - 1);
 }
 
+/**
+ * Whether a line's name is past its time — shown as «—» even before the
+ * nightly rule has come by (review of 7 December 2026). A line in hand never.
+ */
+export function nameOutOfTime(
+  line: { completedOn: string | null; returnedOn: string | null },
+  namesFrom: string,
+): boolean {
+  const end = line.completedOn ?? line.returnedOn;
+  return end !== null && end < namesFrom;
+}
+
 /** Lines that ended before this day are past their time. */
 export function linesKeptFrom(today: string): string {
   return serviceYearStart(serviceYearOf(today) - 5);

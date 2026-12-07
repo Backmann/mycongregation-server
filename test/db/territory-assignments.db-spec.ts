@@ -600,11 +600,11 @@ describe('territory assignments (real database)', () => {
     });
   });
 
-  it('corrections stay inside the kept service years (current and previous)', async () => {
+  it('corrections stay inside the kept service years (five back)', async () => {
     await verify();
-    // 17 November 2026: as long as the S-13 keeps names — from the start of
-    // the previous service year.
-    const start = serviceYearStart(serviceYearOf(today) - 1);
+    // 17 November 2026: as long as the S-13 keeps names; since 7 December
+    // 2026 as long as it keeps lines — five service years back.
+    const start = serviceYearStart(serviceYearOf(today) - 5);
     const before = addDays(start, -20);
     const [old] = await h.sql<{ id: string }>(
       `INSERT INTO territory_assignments
@@ -1664,12 +1664,12 @@ describe('territory assignments (real database)', () => {
     expect(a02.assignments).toEqual([
       expect.objectContaining({ assignedOn: start, completedOn: null }),
     ]);
-    // Only the kept years; nobody outside the section.
+    // Only the kept years (five back); nobody outside the section.
     expect(
       (
         await h
           .as('keeper')
-          .get(`/territories/s13?serviceYear=${serviceYearOf(today) - 2}`)
+          .get(`/territories/s13?serviceYear=${serviceYearOf(today) - 6}`)
       ).status,
     ).toBe(400);
     expect((await h.as('member').get('/territories/s13')).status).toBe(403);
@@ -2203,7 +2203,8 @@ describe('territory assignments (real database)', () => {
 
     it('a line from paper ended years back: undone and corrected right after, not later', async () => {
       await verify();
-      const given = addDays(today, -900);
+      // Before the five years the lines are kept (7 December 2026).
+      const given = addDays(today, -2100);
       const [a] = await h.sql<{ id: string }>(
         `INSERT INTO territory_assignments
            (congregation_id, territory_id, publisher_id, holder_name, assigned_on, due_on, imported)

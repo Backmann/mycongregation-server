@@ -39,7 +39,11 @@ import {
   meetingBackWords,
   meetingDroppedWords,
 } from './territory-words';
-import { ANONYMOUS_HOLDER, namesKeptFrom } from './territory-retention';
+import {
+  ANONYMOUS_HOLDER,
+  linesKeptFrom,
+  namesKeptFrom,
+} from './territory-retention';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { refusal } from '../common/errors/refusal';
 import { assertAssignable } from '../common/inactive';
@@ -272,6 +276,26 @@ export class TerritoryAssignmentsService {
       const oEnd = o.completedOn ?? o.returnedOn ?? FAR;
       return o.assignedOn < to && oEnd > start;
     });
+  }
+
+  /** A line older than the names the S-13 keeps: «—», maybe a group. */
+  private async namelessHolder(
+    tenantId: string,
+    forGroupId: string | null,
+  ): Promise<Holder> {
+    const group = forGroupId
+      ? await this.groups.findOne({
+          where: { id: forGroupId, congregationId: tenantId },
+        })
+      : null;
+    if (forGroupId && !group) throw new NotFoundException('Group not found');
+    return {
+      publisherId: null,
+      holderName: ANONYMOUS_HOLDER,
+      forGroupId: group?.id ?? null,
+      forGroupName: group?.name ?? null,
+      userId: null,
+    };
   }
 
   /**
@@ -556,12 +580,34 @@ export class TerritoryAssignmentsService {
         : []
       ).map((x) => [x.id, x.number]),
     );
+    // Every line whose name the S-13 still keeps: ended within the two years
+    // or still in hand — not only those begun within them (7 December 2026:
+    // a territory given in July and back in October showed «ещё ни разу»).
+    const namesFrom = keptFrom(today);
     const past = await this.assignments.find({
-      where: {
-        congregationId: tenantId,
-        territoryId,
-        assignedOn: MoreThanOrEqual(keptFrom(today)),
-      },
+      where: [
+        {
+          congregationId: tenantId,
+          territoryId,
+          assignedOn: MoreThanOrEqual(namesFrom),
+        },
+        {
+          congregationId: tenantId,
+          territoryId,
+          completedOn: MoreThanOrEqual(namesFrom),
+        },
+        {
+          congregationId: tenantId,
+          territoryId,
+          returnedOn: MoreThanOrEqual(namesFrom),
+        },
+        {
+          congregationId: tenantId,
+          territoryId,
+          completedOn: IsNull(),
+          returnedOn: IsNull(),
+        },
+      ],
       select: { id: true, publisherId: true, assignedOn: true },
     });
     const groups = await this.groups.find({
@@ -654,12 +700,17 @@ export class TerritoryAssignmentsService {
       },
       order: { dueOn: 'ASC' },
     });
+    // Lines whose names the S-13 keeps: ended within the two years or still
+    // in hand, as the person picker counts them (7 December 2026).
+    const namesFrom = keptFrom(today);
+    const named = { congregationId: tenantId, publisherId: Not(IsNull()) };
     const kept = await this.assignments.find({
-      where: {
-        congregationId: tenantId,
-        assignedOn: MoreThanOrEqual(keptFrom(today)),
-        publisherId: Not(IsNull()),
-      },
+      where: [
+        { ...named, assignedOn: MoreThanOrEqual(namesFrom) },
+        { ...named, completedOn: MoreThanOrEqual(namesFrom) },
+        { ...named, returnedOn: MoreThanOrEqual(namesFrom) },
+        { ...named, completedOn: IsNull(), returnedOn: IsNull() },
+      ],
       select: {
         id: true,
         publisherId: true,
@@ -926,7 +977,7 @@ export class TerritoryAssignmentsService {
       throw new BadRequestException(
         refusal(
           'TERRITORY_PAST_YEAR',
-          'Only the current and the previous service year.',
+          'Only the five service years the lines are kept.',
         ),
       );
     }
@@ -1515,7 +1566,10 @@ export class TerritoryAssignmentsService {
     });
     if (!a) throw new NotFoundException('Assignment not found');
     const today = await this.today(user.congregationId);
-    const keptStart = namesKeptFrom(today);
+    // Corrections reach as far as the lines are kept — five service years
+    // (7 December 2026, Lionel: «архив раскроет больше деталей обработки»);
+    // names only as far as the S-13 keeps them (see `nameless`).
+    const keptStart = linesKeptFrom(today);
     const end = a.completedOn ?? a.returnedOn ?? null;
     // An end written a minute ago is corrected whatever its day: «Изменить»
     // right after (a line from paper may end years back).
@@ -1529,7 +1583,7 @@ export class TerritoryAssignmentsService {
     return new BadRequestException(
       refusal(
         'TERRITORY_PAST_YEAR',
-        'Only the current and the previous service year.',
+        'Only the five service years the lines are kept.',
       ),
     );
   }
@@ -1598,13 +1652,22 @@ export class TerritoryAssignmentsService {
     }
     const end = a.completedOn ?? a.returnedOn;
     const open = !end;
+    // A line that ended before the years the S-13 keeps names for has none
+    // (Р-30): «—», no card, nobody named as its writer — what the nightly
+    // rule would make of it anyway. Only the group may change on it.
+    const nameless = !!end && end < namesKeptFrom(today);
     // Who held it: a card, a name by hand, the group.
     let holder: Holder | null = null;
     // The same card again is no change of holder: only the group may move,
     // and the name stays as the S-13 wrote it (review of 17 November 2026).
     const newCard =
       dto.publisherId !== undefined && dto.publisherId !== a.publisherId;
-    if (newCard || dto.holderName !== undefined) {
+    if (nameless) {
+      a.publisherId = null;
+      a.holderName = ANONYMOUS_HOLDER;
+      a.createdByUserId = null;
+    }
+    if (!nameless && (newCard || dto.holderName !== undefined)) {
       const toCard = dto.publisherId !== undefined;
       holder = await this.holderOf(
         tenantId,
@@ -1643,6 +1706,18 @@ export class TerritoryAssignmentsService {
       a.linkHash = null;
       a.linkCreatedAt = null;
       a.paperWantedAt = null;
+    }
+    // A line within the years of names keeps one (review of 7 December
+    // 2026): an old «—» line moved into them must say whose it was — as a
+    // new line from paper must.
+    if (
+      !nameless &&
+      a.publisherId === null &&
+      a.holderName === ANONYMOUS_HOLDER
+    ) {
+      throw new BadRequestException(
+        refusal('PERSON_NOT_ASSIGNABLE', 'Write the name.'),
+      );
     }
     if (open && a.publisherId === null) {
       // A territory in someone's hands is his to mark worked; a name by hand
@@ -1712,12 +1787,21 @@ export class TerritoryAssignmentsService {
     // The territory in someone's hands has a new holder: he is told, as when
     // it is given out. Corrections of the past tell nobody.
     if (open && saved.publisherId !== oldPublisherId && holder?.userId && t) {
+      // A correction of who holds it: since when it is his, and the day to
+      // return it only while it is still ahead — «вернуть до 11 окт.» in
+      // December read as a mistake (7 December 2026).
+      const due = saved.dueOn && saved.dueOn >= today ? saved.dueOn : null;
+      const since = {
+        on: saved.assignedOn,
+        withYear: saved.assignedOn.slice(0, 4) !== today.slice(0, 4),
+      };
       await this.notifications.notify({
         tenantId,
         userIds: [holder.userId],
         kind: 'territory_assigned',
         key: `territory-assigned:${saved.id}:${saved.publisherId}`,
-        text: (lang) => assignedWords(t.number, saved.dueOn, lang),
+        text: (lang) =>
+          assignedWords(t.number, due, lang, since, !!saved.dueOn && !due),
         data: { type: 'territory', territoryId: t.id },
       });
     } else if (
@@ -1778,9 +1862,12 @@ export class TerritoryAssignmentsService {
     });
     if (!t) throw new NotFoundException('Territory not found');
     const today = await this.today(tenantId);
-    const keptStart = namesKeptFrom(today);
+    // Five service years back (7 December 2026); a line that ended before
+    // the two the S-13 keeps names for is written without one (Р-30).
+    const keptStart = linesKeptFrom(today);
     const open = dto.end === 'open';
     const end = open ? null : (dto.endedOn ?? null);
+    const nameless = !!end && end < namesKeptFrom(today);
     if (!open && !end) throw this.dates('no end');
     if (dto.assignedOn > today || (end && end > today)) {
       throw this.dates('future');
@@ -1795,15 +1882,22 @@ export class TerritoryAssignmentsService {
     }
     const dueOn = dto.dueOn ?? addDays(dto.assignedOn, TERM_DAYS);
     if (dueOn <= dto.assignedOn) throw this.dates('due before given out');
-    const holder = await this.holderOf(
-      tenantId,
-      {
-        publisherId: dto.publisherId ?? null,
-        holderName: dto.holderName,
-        forGroupId: dto.forGroupId ?? null,
-      },
-      open,
-    );
+    if (!nameless && !dto.publisherId && !dto.holderName) {
+      throw new BadRequestException(
+        refusal('PERSON_NOT_ASSIGNABLE', 'Write the name.'),
+      );
+    }
+    const holder = nameless
+      ? await this.namelessHolder(tenantId, dto.forGroupId ?? null)
+      : await this.holderOf(
+          tenantId,
+          {
+            publisherId: dto.publisherId ?? null,
+            holderName: dto.holderName,
+            forGroupId: dto.forGroupId ?? null,
+          },
+          open,
+        );
     if (open && holder.publisherId === null) {
       throw new BadRequestException(
         refusal('PERSON_NOT_ASSIGNABLE', 'Someone in the list holds it now.'),
@@ -1848,7 +1942,9 @@ export class TerritoryAssignmentsService {
             // Not «imported»: a new import of the S-13 replaces the lines it
             // brought, and must keep what the keeper entered by hand.
             imported: false,
-            createdByUserId: user.id,
+            // A nameless line names nobody, its writer included (the journal
+            // keeps who entered it, as for every line).
+            createdByUserId: nameless ? null : user.id,
           }),
         );
       });

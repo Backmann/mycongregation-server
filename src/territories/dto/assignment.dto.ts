@@ -179,14 +179,16 @@ export class CampaignDto {
 
 /**
  * A line of the S-13 from before the app (17 November 2026): «начать учёт с
- * бумаги». Nobody is told. From the start of the previous service year.
+ * бумаги». Nobody is told. From five service years back (7 December 2026);
+ * a line that ended before the two years the S-13 keeps names for has no
+ * holder — the server writes «—», and neither field is needed.
  */
 export class PastAssignmentDto {
-  @ValidateIf((o: PastAssignmentDto) => o.holderName === undefined)
+  @IsOptional()
   @IsUUID()
   publisherId?: string;
 
-  @ValidateIf((o: PastAssignmentDto) => o.publisherId === undefined)
+  @IsOptional()
   @IsString()
   @Length(2, 160)
   holderName?: string;
