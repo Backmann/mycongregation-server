@@ -365,6 +365,33 @@ describe('territory history (real database)', () => {
       expect(me?.hadThisOn).toBe(addDays(lastYear, -40));
     });
 
+    it('the group of an old nameless line can be set and taken off; it stays nameless', async () => {
+      const r = await past({
+        assignedOn: addDays(lastYear, -300),
+        end: 'completed',
+        endedOn: addDays(lastYear, -200),
+      });
+      const set = await h
+        .as('keeper')
+        .patch(`/territories/assignments/${r.body.id}`, {
+          forGroupId: groupOne,
+        });
+      expect(set.status).toBe(200);
+      expect(await line(r.body.id)).toMatchObject({
+        holder_name: '—',
+        publisher_id: null,
+        for_group_name: 'Группа 1',
+      });
+      const off = await h
+        .as('keeper')
+        .patch(`/territories/assignments/${r.body.id}`, { forGroupId: null });
+      expect(off.status).toBe(200);
+      expect(await line(r.body.id)).toMatchObject({
+        holder_name: '—',
+        for_group_name: null,
+      });
+    });
+
     it('an old «—» line moved into the years of names must name someone', async () => {
       const r = await past({
         assignedOn: addDays(lastYear, -100),
