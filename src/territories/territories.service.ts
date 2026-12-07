@@ -330,7 +330,10 @@ export class TerritoriesService {
     const today = await this.today(tenantId);
     const current = serviceYearOf(today);
     const year = serviceYear ?? current;
-    if (year !== current && year !== current - 1) {
+    // Every year whose lines are kept — five back (7 December 2026); before
+    // the two years of names the sheet prints «—» in their place.
+    const oldest = serviceYearOf(linesKeptFrom(today));
+    if (year > current || year < oldest) {
       throw new BadRequestException(
         refusal('TERRITORY_PAST_YEAR', 'Only the kept service years.'),
       );

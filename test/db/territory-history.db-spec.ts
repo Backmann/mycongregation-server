@@ -181,15 +181,18 @@ describe('territory history (real database)', () => {
       holder_name: 'Уехавший В.',
       returned_on: addDays(lastYear, 120),
     });
-    // Before the previous service year: the S-13 keeps no names there.
-    const old = await past({
+    // Begun before the previous service year but ended within it: the name
+    // is kept, as for any line ended within the two years (7 December 2026).
+    const across = await past({
       publisherId: card.holder,
       assignedOn: addDays(lastYear, -5),
       end: 'completed',
       endedOn: addDays(lastYear, 5),
     });
-    expect(old.status).toBe(400);
-    expect(old.body.code).toBe('TERRITORY_PAST_YEAR');
+    expect(across.status).toBe(201);
+    expect(await line(across.body.id)).toMatchObject({
+      publisher_id: card.holder,
+    });
     // Over the first line.
     const over = await past({
       publisherId: card.next,
@@ -217,6 +220,177 @@ describe('territory history (real database)', () => {
         })
       ).status,
     ).toBe(403);
+  });
+
+  describe('five service years of lines, two of names (7 December 2026)', () => {
+    const linesFrom = serviceYearStart(serviceYearOf(today) - 5);
+    const creator = async (id: string) =>
+      (
+        await h.sql<{ by: string | null }>(
+          `SELECT created_by_user_id AS by FROM territory_assignments WHERE id = $1`,
+          [id],
+        )
+      )[0].by;
+
+    it('a line older than the names is written as «—», whoever was named', async () => {
+      const r = await past({
+        publisherId: card.holder,
+        assignedOn: addDays(lastYear, -300),
+        end: 'completed',
+        endedOn: addDays(lastYear, -200),
+        method: 'letters',
+      });
+      expect(r.status).toBe(201);
+      expect(await line(r.body.id)).toMatchObject({
+        publisher_id: null,
+        holder_name: '—',
+        completed_on: addDays(lastYear, -200),
+      });
+      expect(await creator(r.body.id)).toBeNull();
+      // Nobody needs naming for it; the journal keeps that it was entered.
+      const bare = await past({
+        assignedOn: addDays(lastYear, -150),
+        end: 'returned',
+        endedOn: addDays(lastYear, -120),
+        forGroupId: groupOne,
+      });
+      expect(bare.status).toBe(201);
+      expect(await line(bare.body.id)).toMatchObject({
+        holder_name: '—',
+        for_group_name: 'Группа 1',
+      });
+      const journal = await h.sql(
+        `SELECT 1 FROM audit_logs WHERE entity_id = $1 AND action = 'CREATE'`,
+        [bare.body.id],
+      );
+      expect(journal).toHaveLength(1);
+      expect(await outbox('territory_assigned')).toEqual([]);
+    });
+
+    it('within the names a holder is still needed', async () => {
+      const r = await past({
+        assignedOn: addDays(lastYear, 10),
+        end: 'completed',
+        endedOn: addDays(lastYear, 20),
+      });
+      expect(r.status).toBe(400);
+      expect(r.body.code).toBe('PERSON_NOT_ASSIGNABLE');
+    });
+
+    it('not before five service years', async () => {
+      const r = await past({
+        assignedOn: addDays(linesFrom, -10),
+        end: 'completed',
+        endedOn: addDays(linesFrom, 20),
+      });
+      expect(r.status).toBe(400);
+      expect(r.body.code).toBe('TERRITORY_PAST_YEAR');
+      const first = await past({
+        assignedOn: linesFrom,
+        end: 'completed',
+        endedOn: addDays(linesFrom, 20),
+      });
+      expect(first.status).toBe(201);
+    });
+
+    it('an old line is corrected — days and method — and stays without a name', async () => {
+      const r = await past({
+        assignedOn: addDays(lastYear, -300),
+        end: 'completed',
+        endedOn: addDays(lastYear, -200),
+      });
+      const fix = await h
+        .as('keeper')
+        .patch(`/territories/assignments/${r.body.id}`, {
+          completedOn: addDays(lastYear, -190),
+          method: 'letters',
+          publisherId: card.holder,
+        });
+      expect(fix.status).toBe(200);
+      expect(await line(r.body.id)).toMatchObject({
+        publisher_id: null,
+        holder_name: '—',
+        completed_on: addDays(lastYear, -190),
+      });
+    });
+
+    it('a named line moved to an end before the names loses its name at once', async () => {
+      const r = await past({
+        publisherId: card.holder,
+        assignedOn: addDays(lastYear, -30),
+        end: 'completed',
+        endedOn: addDays(lastYear, 10),
+      });
+      expect(await line(r.body.id)).toMatchObject({
+        publisher_id: card.holder,
+      });
+      const fix = await h
+        .as('keeper')
+        .patch(`/territories/assignments/${r.body.id}`, {
+          completedOn: addDays(lastYear, -2),
+        });
+      expect(fix.status).toBe(200);
+      expect(await line(r.body.id)).toMatchObject({
+        publisher_id: null,
+        holder_name: '—',
+      });
+      expect(await creator(r.body.id)).toBeNull();
+    });
+
+    it('the S-13 prints every kept year, not before', async () => {
+      const oldest = serviceYearOf(today) - 5;
+      const ok = await h
+        .as('keeper')
+        .get(`/territories/s13?serviceYear=${oldest}`);
+      expect(ok.status).toBe(200);
+      const no = await h
+        .as('keeper')
+        .get(`/territories/s13?serviceYear=${oldest - 1}`);
+      expect(no.status).toBe(400);
+    });
+
+    it('«this territory» counts a line begun before the names and ended within them', async () => {
+      await past({
+        publisherId: card.holder,
+        assignedOn: addDays(lastYear, -40),
+        end: 'completed',
+        endedOn: addDays(lastYear, 30),
+      });
+      const c = await h
+        .as('keeper')
+        .get(`/territories/${territoryId}/candidates`);
+      const me = (
+        c.body.people as { publisherId: string; hadThisOn: string | null }[]
+      ).find((p) => p.publisherId === card.holder);
+      expect(me?.hadThisOn).toBe(addDays(lastYear, -40));
+    });
+
+    it('a holder written as a code, corrected to a card: told since when, not a day long gone', async () => {
+      const [row] = await h.sql<{ id: string }>(
+        `INSERT INTO territory_assignments
+           (congregation_id, territory_id, holder_name, assigned_on, due_on, imported)
+         VALUES ($1, $2, 'М 207', $3, $4, true) RETURNING id`,
+        [
+          congregationId,
+          territoryId,
+          addDays(today, -170),
+          addDays(today, -50),
+        ],
+      );
+      const fix = await h
+        .as('keeper')
+        .patch(`/territories/assignments/${row.id}`, {
+          publisherId: card.holder,
+        });
+      expect(fix.status).toBe(200);
+      const [told] = await h.sql<{ body: string; user_id: string }>(
+        `SELECT body, user_id FROM notification_outbox WHERE kind = 'territory_assigned'`,
+      );
+      expect(told.user_id).toBe(await userOf('holder'));
+      expect(told.body).toMatch(/^У вас с /);
+      expect(told.body).toContain('Срок возврата прошёл');
+      expect(told.body).not.toContain('Вернуть до');
+    });
   });
 
   it('a correction changes who held it; the holder of a territory in hand is told, the past tells nobody', async () => {
