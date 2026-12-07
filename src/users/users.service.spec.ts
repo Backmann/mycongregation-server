@@ -104,7 +104,12 @@ describe('UsersService — admin management (Phase 1 RBAC)', () => {
           provide: getRepositoryToken(RefreshSession),
           // Setting a password now ends the account's open sessions — one
           // implementation for both the self-service and the elder's path.
-          useValue: { update: jest.fn().mockResolvedValue({ affected: 0 }) },
+          // `query` lists the other sign-ins a new password of one's own
+          // ends (6 December 2026); none here.
+          useValue: {
+            update: jest.fn().mockResolvedValue({ affected: 0 }),
+            query: jest.fn().mockResolvedValue([]),
+          },
         },
         {
           // Read for one line of the invitation letter: whose congregation it

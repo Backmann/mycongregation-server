@@ -1601,7 +1601,13 @@ export class UsersService {
     userId: string,
     currentPassword: string,
     newPassword: string,
-  ): Promise<void> {
+    /**
+     * The sign-in the change is made from: it stays. Every other one ends
+     * (6 December 2026) — «Новый вход» tells a person to change the password
+     * if it was not him, and until now that left the stranger signed in.
+     */
+    keepFamilyId?: string,
+  ): Promise<{ endedElsewhere: number }> {
     // passwordHash is excluded from the entity by default — re-add it.
     const user = await this.usersRepo
       .createQueryBuilder('user')
@@ -1647,6 +1653,32 @@ export class UsersService {
       before: { passwordHash: '<redacted>' },
       after: { passwordHash: '<redacted>' },
     });
+    return { endedElsewhere: await this.endOtherSignIns(userId, keepFamilyId) };
+  }
+
+  /**
+   * Every live sign-in of a person but one, ended — from the sessions table,
+   * not the list of places (cut at twelve). With no sign-in to keep, all of
+   * them: a request that names none has no device to spare.
+   */
+  async endOtherSignIns(
+    userId: string,
+    keepFamilyId?: string,
+  ): Promise<number> {
+    const others: { family: string }[] = await this.sessionsRepo.query(
+      `SELECT DISTINCT family_id AS family FROM refresh_sessions
+        WHERE user_id = $1 AND ($2::uuid IS NULL OR family_id <> $2::uuid)
+          AND revoked_at IS NULL AND expires_at > now()`,
+      [userId, keepFamilyId ?? null],
+    );
+    let ended = 0;
+    for (const o of others) {
+      ended += await endSessions(this.sessionsRepo, {
+        userId,
+        familyId: o.family,
+      });
+    }
+    return ended;
   }
 
   /**
