@@ -365,6 +365,81 @@ describe('territory history (real database)', () => {
       expect(me?.hadThisOn).toBe(addDays(lastYear, -40));
     });
 
+    it('an old «—» line moved into the years of names must name someone', async () => {
+      const r = await past({
+        assignedOn: addDays(lastYear, -100),
+        end: 'completed',
+        endedOn: addDays(lastYear, -50),
+      });
+      const into = await h
+        .as('keeper')
+        .patch(`/territories/assignments/${r.body.id}`, {
+          completedOn: addDays(lastYear, 20),
+        });
+      expect(into.status).toBe(400);
+      expect(into.body.code).toBe('PERSON_NOT_ASSIGNABLE');
+      const named = await h
+        .as('keeper')
+        .patch(`/territories/assignments/${r.body.id}`, {
+          completedOn: addDays(lastYear, 20),
+          publisherId: card.holder,
+        });
+      expect(named.status).toBe(200);
+      expect(await line(r.body.id)).toMatchObject({
+        publisher_id: card.holder,
+      });
+    });
+
+    it('a name past its time is not shown before the nightly rule comes by', async () => {
+      // As a line left over from before the night: named, ended years back.
+      await h.sql(
+        `INSERT INTO territory_assignments
+           (congregation_id, territory_id, publisher_id, holder_name, assigned_on, completed_on, method)
+         VALUES ($1, $2, $3, 'Старое Имя', $4, $5, 'door_to_door')`,
+        [
+          congregationId,
+          territoryId,
+          card.holder,
+          addDays(lastYear, -300),
+          addDays(lastYear, -250),
+        ],
+      );
+      const d = await h.as('keeper').get(`/territories/${territoryId}`);
+      expect(
+        (
+          d.body.assignments as {
+            holderName: string;
+            publisherId: string | null;
+          }[]
+        ).map((a) => [a.holderName, a.publisherId]),
+      ).toEqual([['—', null]]);
+      const year = serviceYearOf(addDays(lastYear, -250));
+      const s13 = await h
+        .as('keeper')
+        .get(`/territories/s13?serviceYear=${year}`);
+      expect(s13.status).toBe(200);
+      const names = (
+        s13.body.territories as { assignments: { holderName: string }[] }[]
+      ).flatMap((t) => t.assignments.map((a) => a.holderName));
+      expect(names).toContain('—');
+      expect(names).not.toContain('Старое Имя');
+    });
+
+    it('the desk counts a line begun before the names and ended within them', async () => {
+      await past({
+        publisherId: card.holder,
+        assignedOn: addDays(lastYear, -40),
+        end: 'completed',
+        endedOn: addDays(lastYear, 30),
+      });
+      const d = await h.as('keeper').get('/territories/desk');
+      expect(
+        (d.body.history as { publisherId: string; territoryId: string }[]).some(
+          (x) => x.publisherId === card.holder && x.territoryId === territoryId,
+        ),
+      ).toBe(true);
+    });
+
     it('a holder written as a code, corrected to a card: told since when, not a day long gone', async () => {
       const [row] = await h.sql<{ id: string }>(
         `INSERT INTO territory_assignments

@@ -23,7 +23,12 @@ import { Congregation } from '../entities/congregation.entity';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { refusal } from '../common/errors/refusal';
-import { linesKeptFrom, namesKeptFrom } from './territory-retention';
+import {
+  ANONYMOUS_HOLDER,
+  linesKeptFrom,
+  nameOutOfTime,
+  namesKeptFrom,
+} from './territory-retention';
 import { NO_CALL_REVIEW_DAYS } from './territory-no-calls.service';
 import { todayIn } from '../common/congregation-clock';
 import { TerritoryAccessService } from './territory-access.service';
@@ -339,6 +344,7 @@ export class TerritoriesService {
       );
     }
     const from = serviceYearStart(year);
+    const namesFrom = namesKeptFrom(today);
     const to = addDays(serviceYearStart(year + 1), -1);
     // Business territories have a sheet of their own (12 November 2026).
     // A territory put away during the year (joined into another by a
@@ -437,7 +443,11 @@ export class TerritoriesService {
               : null,
           lastCompletedBefore: before ?? null,
           assignments: inYear.map((x) => ({
-            holderName: x.holderName,
+            // Before the two years of names the sheet prints «—» even if the
+            // nightly rule has not yet come by (review of 7 December 2026).
+            holderName: nameOutOfTime(x, namesFrom)
+              ? ANONYMOUS_HOLDER
+              : x.holderName,
             forGroupName: x.forGroupName,
             assignedOn: x.assignedOn,
             // A day after the year's end belongs to the next sheet.
@@ -663,10 +673,18 @@ export class TerritoriesService {
     if (!t) throw new NotFoundException('Territory not found');
     // Lines of one day (a territory handed on twice the same day) newest
     // first, as they were made (17 November 2026).
-    const history = await this.assignments.find({
+    const stored = await this.assignments.find({
       where: { territoryId: t.id },
       order: { assignedOn: 'DESC', createdAt: 'DESC' },
     });
+    // A line past the years of names shows «—» even before the nightly rule
+    // has come by (review of 7 December 2026).
+    const namesFrom = namesKeptFrom(await this.today(user.congregationId));
+    const history = stored.map((a) =>
+      nameOutOfTime(a, namesFrom)
+        ? { ...a, holderName: ANONYMOUS_HOLDER, publisherId: null }
+        : a,
+    );
     const noCalls = await this.noCalls.find({
       where: { territoryId: t.id },
       order: { notedOn: 'DESC' },

@@ -278,12 +278,6 @@ export class TerritoryAssignmentsService {
     });
   }
 
-  /**
-   * Who a line is written for (17 November 2026). A card of this
-   * congregation, or «нет в списке» — a name by hand, tied to no card. A
-   * line still in someone's hands needs a card one may give a task to now;
-   * an ended one only a card that is still there.
-   */
   /** A line older than the names the S-13 keeps: «—», maybe a group. */
   private async namelessHolder(
     tenantId: string,
@@ -304,6 +298,12 @@ export class TerritoryAssignmentsService {
     };
   }
 
+  /**
+   * Who a line is written for (17 November 2026). A card of this
+   * congregation, or «нет в списке» — a name by hand, tied to no card. A
+   * line still in someone's hands needs a card one may give a task to now;
+   * an ended one only a card that is still there.
+   */
   private async holderOf(
     tenantId: string,
     want: {
@@ -700,12 +700,17 @@ export class TerritoryAssignmentsService {
       },
       order: { dueOn: 'ASC' },
     });
+    // Lines whose names the S-13 keeps: ended within the two years or still
+    // in hand, as the person picker counts them (7 December 2026).
+    const namesFrom = keptFrom(today);
+    const named = { congregationId: tenantId, publisherId: Not(IsNull()) };
     const kept = await this.assignments.find({
-      where: {
-        congregationId: tenantId,
-        assignedOn: MoreThanOrEqual(keptFrom(today)),
-        publisherId: Not(IsNull()),
-      },
+      where: [
+        { ...named, assignedOn: MoreThanOrEqual(namesFrom) },
+        { ...named, completedOn: MoreThanOrEqual(namesFrom) },
+        { ...named, returnedOn: MoreThanOrEqual(namesFrom) },
+        { ...named, completedOn: IsNull(), returnedOn: IsNull() },
+      ],
       select: {
         id: true,
         publisherId: true,
@@ -972,7 +977,7 @@ export class TerritoryAssignmentsService {
       throw new BadRequestException(
         refusal(
           'TERRITORY_PAST_YEAR',
-          'Only the current and the previous service year.',
+          'Only the five service years the lines are kept.',
         ),
       );
     }
@@ -1578,7 +1583,7 @@ export class TerritoryAssignmentsService {
     return new BadRequestException(
       refusal(
         'TERRITORY_PAST_YEAR',
-        'Only the current and the previous service year.',
+        'Only the five service years the lines are kept.',
       ),
     );
   }
@@ -1701,6 +1706,18 @@ export class TerritoryAssignmentsService {
       a.linkHash = null;
       a.linkCreatedAt = null;
       a.paperWantedAt = null;
+    }
+    // A line within the years of names keeps one (review of 7 December
+    // 2026): an old «—» line moved into them must say whose it was — as a
+    // new line from paper must.
+    if (
+      !nameless &&
+      a.publisherId === null &&
+      a.holderName === ANONYMOUS_HOLDER
+    ) {
+      throw new BadRequestException(
+        refusal('PERSON_NOT_ASSIGNABLE', 'Write the name.'),
+      );
     }
     if (open && a.publisherId === null) {
       // A territory in someone's hands is his to mark worked; a name by hand
