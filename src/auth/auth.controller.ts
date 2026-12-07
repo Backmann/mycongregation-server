@@ -382,10 +382,12 @@ export class AuthController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: ChangePasswordDto,
   ): Promise<void> {
+    // This device stays signed in; every other one ends (6 December 2026).
     await this.usersService.changePasswordSelfService(
       user.id,
       dto.currentPassword,
       dto.newPassword,
+      user.sessionFamilyId,
     );
   }
 }

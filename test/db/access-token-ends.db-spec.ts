@@ -108,6 +108,38 @@ describe('an ended sign-in stops its access token at once (real database)', () =
     expect((await me(t.accessToken)).status).toBe(200);
     expect((await me(bare)).status).toBe(401);
   });
+  it("a new password of one's own ends every other sign-in, keeps this one", async () => {
+    const there = await signIn();
+    const here = await signIn();
+    const r = await api()
+      .patch('/api/auth/me/password')
+      .set('Authorization', `Bearer ${here.accessToken}`)
+      .send({ currentPassword: PASSWORD, newPassword: 'Own-New-Pass-55k!' });
+    expect(r.status).toBe(204);
+    expect((await me(there.accessToken)).status).toBe(401);
+    expect(
+      (
+        await api()
+          .post('/api/auth/refresh')
+          .send({ refreshToken: there.refreshToken })
+      ).status,
+    ).toBe(401);
+    expect((await me(here.accessToken)).status).toBe(200);
+    expect(
+      (
+        await api()
+          .post('/api/auth/refresh')
+          .send({ refreshToken: here.refreshToken })
+      ).status,
+    ).toBe(200);
+    // Back to the old one for the tests after this.
+    const back = await api()
+      .patch('/api/auth/me/password')
+      .set('Authorization', `Bearer ${here.accessToken}`)
+      .send({ currentPassword: 'Own-New-Pass-55k!', newPassword: PASSWORD });
+    expect(back.status).toBe(204);
+  });
+
   it('a new password set by an administrator', async () => {
     const t = await signIn();
     const r = await h
