@@ -232,6 +232,8 @@ export class AnnouncementSuggestionsService {
         coMidweekDow: e.coMidweekDow,
         address: e.address,
         elsewhere: e.elsewhere,
+        published: !!e.memorialPublishedAt,
+        invited: e.invited ?? null,
       })),
       fieldService: fs.map((m) => ({
         date: addDaysISO(m.weekStartDate, m.dayOfWeek - 1),

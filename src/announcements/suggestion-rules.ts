@@ -1,7 +1,11 @@
 import { createHash } from 'crypto';
 import type { SupportedLanguage } from '../common/i18n/supported-languages';
 import type { MeetingKind, WeekRules } from '../common/week-rules';
-import { addDaysISO, visitMidweekDowOf } from '../common/week-rules';
+import {
+  addDaysISO,
+  SPECIAL_MEETING_TYPE,
+  visitMidweekDowOf,
+} from '../common/week-rules';
 import { mondayOf } from '../common/week';
 import {
   SUGGESTION_WORDS,
@@ -42,6 +46,7 @@ export type SuggestionTopic =
   | 'general_cleaning'
   | 'co_visit'
   | 'memorial'
+  | 'special_meeting'
   | 'convention'
   | 'field_service'
   | 'accounts_month'
@@ -101,6 +106,10 @@ export interface SuggestionEvent {
   address?: string | null;
   /** Not in the hall; with no address yet the place is still to be told. */
   elsewhere?: boolean | null;
+  /** A special meeting (R-12): its programme is out — before, the elders'. */
+  published?: boolean;
+  /** A special meeting (R-12): the congregations invited. */
+  invited?: string[] | null;
 }
 
 export interface SuggestionFieldServiceMeeting {
@@ -466,6 +475,63 @@ export function suggestionsFrom(input: SuggestionInput): Suggestion[] {
             ...(at.gap ? (['time'] as const) : []),
             ...(placeLater ? (['place'] as const) : []),
           ],
+          facts,
+          eventId: e.id,
+          anchorWeek: mondayOf(e.date),
+        });
+      }
+    }
+
+    // A visit's special meeting (special-events R-12), once its programme
+    // is out: weeks ahead, and the week before.
+    if (e.type === SPECIAL_MEETING_TYPE && e.published) {
+      const at = when(lang, w, e.date, e.time);
+      const place = e.elsewhere ? e.address?.trim() || null : null;
+      const invited = e.invited?.length ? e.invited.join(', ') : null;
+      const facts = factsOf(
+        e.date,
+        clock(e.time),
+        ...(place ? [place] : []),
+        ...(invited ? [`@invited:${invited}`] : []),
+      );
+      const values = { when: inner(lang, at.text), place, invited };
+      const next = lastWeekBefore(weeks, mondayOf(e.date));
+      const ahead = weeksBefore(
+        weeks,
+        e.date,
+        weeksOf(templates, 'special_meeting.ahead'),
+      );
+      if (ahead) {
+        out.push({
+          key: `special_meeting:ahead:${e.id}`,
+          topic: 'special_meeting',
+          stage: 'ahead',
+          targetWeek: ahead.week,
+          meetings: ahead.meetings,
+          defaultKinds: midweekFirst(ahead),
+          text: w.specialAhead(values),
+          template: 'special_meeting.ahead',
+          values,
+          enabled: !next || ahead.week < next.week,
+          gaps: [],
+          facts,
+          eventId: e.id,
+          anchorWeek: mondayOf(e.date),
+        });
+      }
+      if (next) {
+        out.push({
+          key: `special_meeting:next:${e.id}`,
+          topic: 'special_meeting',
+          stage: 'next',
+          targetWeek: next.week,
+          meetings: next.meetings,
+          defaultKinds: kinds(next),
+          text: w.specialNext(values),
+          template: 'special_meeting.next',
+          values,
+          enabled: true,
+          gaps: at.gap ? ['time'] : [],
           facts,
           eventId: e.id,
           anchorWeek: mondayOf(e.date),

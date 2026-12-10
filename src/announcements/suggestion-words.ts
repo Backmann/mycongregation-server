@@ -57,6 +57,20 @@ export interface SuggestionWords {
     place?: string | null;
     later?: Later;
   }) => string;
+  /**
+   * A visit's special meeting (special-events R-12): {when}, {place} as the
+   * Memorial's; {invited} — the congregations invited, «Немецкое собрание».
+   */
+  specialAhead: (p: {
+    when: string;
+    place?: string | null;
+    invited?: string | null;
+  }) => string;
+  specialNext: (p: {
+    when: string;
+    place?: string | null;
+    invited?: string | null;
+  }) => string;
   /** {name} — «Районный конгресс»; {dates} — «24 января» or «30 июля – 1 августа». */
   conventionAhead: (p: { name: string; dates: string }) => string;
   conventionNext: (p: { name: string; dates: string }) => string;
@@ -120,6 +134,10 @@ export const SUGGESTION_WORDS: Record<SupportedLanguage, SuggestionWords> = {
       `Вечеря воспоминания — ${when}${place ? `, ${place}` : ''}.${later ? ` ${LATER_RU(later)}` : ''} Пригласим на неё всех, кого знаем.`,
     memorialNext: ({ when, place, later }) =>
       `На следующей неделе — Вечеря воспоминания: ${when}${place ? `, ${place}` : ''}.${later ? ` ${LATER_RU(later)}` : ''}`,
+    specialAhead: ({ when, place, invited }) =>
+      `Специальная встреча собрания с речью представителя филиала — ${when}${place ? `, ${place}` : ''}.${invited ? ` На встречу приглашены: ${invited}.` : ''} Запланируйте, пожалуйста, это время.`,
+    specialNext: ({ when, place, invited }) =>
+      `На следующей неделе — специальная встреча собрания с речью представителя филиала: ${when}${place ? `, ${place}` : ''}.${invited ? ` На встречу приглашены: ${invited}.` : ''}`,
     conventionAhead: ({ name, dates }) =>
       `${name} — ${dates}. Запланируйте, пожалуйста, это время заранее.`,
     conventionNext: ({ name, dates }) =>
@@ -158,6 +176,10 @@ export const SUGGESTION_WORDS: Record<SupportedLanguage, SuggestionWords> = {
       `The Memorial: ${when}${place ? `, ${place}` : ''}.${later ? ` ${LATER_EN(later)}` : ''} Let us invite everyone we know.`,
     memorialNext: ({ when, place, later }) =>
       `Next week: the Memorial, ${when}${place ? `, ${place}` : ''}.${later ? ` ${LATER_EN(later)}` : ''}`,
+    specialAhead: ({ when, place, invited }) =>
+      `A special meeting of the congregation with a talk by a representative of the branch: ${when}${place ? `, ${place}` : ''}.${invited ? ` Also invited: ${invited}.` : ''} Please plan this time.`,
+    specialNext: ({ when, place, invited }) =>
+      `Next week: a special meeting of the congregation with a talk by a representative of the branch, ${when}${place ? `, ${place}` : ''}.${invited ? ` Also invited: ${invited}.` : ''}`,
     conventionAhead: ({ name, dates }) =>
       `${name}: ${dates}. Please plan this time in advance.`,
     conventionNext: ({ name, dates }) =>
@@ -198,6 +220,10 @@ export const SUGGESTION_WORDS: Record<SupportedLanguage, SuggestionWords> = {
       `Das Gedächtnismahl: ${when}${place ? `, ${place}` : ''}.${later ? ` ${LATER_DE(later)}` : ''} Laden wir alle ein, die wir kennen.`,
     memorialNext: ({ when, place, later }) =>
       `Nächste Woche: das Gedächtnismahl, ${when}${place ? `, ${place}` : ''}.${later ? ` ${LATER_DE(later)}` : ''}`,
+    specialAhead: ({ when, place, invited }) =>
+      `Sonderzusammenkunft der Versammlung mit einem Vortrag eines Vertreters des Zweigbüros: ${when}${place ? `, ${place}` : ''}.${invited ? ` Ebenfalls eingeladen: ${invited}.` : ''} Bitte planen Sie diese Zeit ein.`,
+    specialNext: ({ when, place, invited }) =>
+      `Nächste Woche: Sonderzusammenkunft der Versammlung mit einem Vortrag eines Vertreters des Zweigbüros, ${when}${place ? `, ${place}` : ''}.${invited ? ` Ebenfalls eingeladen: ${invited}.` : ''}`,
     conventionAhead: ({ name, dates }) =>
       `${name}: ${dates}. Bitte planen Sie diese Zeit schon jetzt ein.`,
     conventionNext: ({ name, dates }) =>

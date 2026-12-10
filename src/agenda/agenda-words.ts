@@ -64,6 +64,7 @@ export const AGENDA_WORDS: Record<SupportedLanguage, AgendaWords> = {
       general_cleaning: 'Генеральная уборка',
       circuit_overseer_visit: 'Посещение районного старейшины',
       branch_representative_visit: 'Посещение представителя филиала',
+      special_meeting: 'Специальная встреча собрания',
       memorial: 'Вечеря воспоминания',
       kingdom_ministry_school_elders: 'Школа Священного Служения для старейшин',
       kingdom_ministry_school_servants:
@@ -101,6 +102,7 @@ export const AGENDA_WORDS: Record<SupportedLanguage, AgendaWords> = {
       general_cleaning: 'General cleaning',
       circuit_overseer_visit: 'Circuit overseer visit',
       branch_representative_visit: 'Branch representative visit',
+      special_meeting: 'Special meeting of the congregation',
       memorial: 'Memorial',
       kingdom_ministry_school_elders: 'Kingdom Ministry School for elders',
       kingdom_ministry_school_servants:
@@ -140,6 +142,7 @@ export const AGENDA_WORDS: Record<SupportedLanguage, AgendaWords> = {
       general_cleaning: 'Grundreinigung',
       circuit_overseer_visit: 'Besuch des Kreisaufsehers',
       branch_representative_visit: 'Besuch des Zweigvertreters',
+      special_meeting: 'Sonderzusammenkunft der Versammlung',
       memorial: 'Gedächtnismahl',
       kingdom_ministry_school_elders: 'Königreichsdienstschule für Älteste',
       kingdom_ministry_school_servants:
@@ -156,6 +159,8 @@ export const BIG_EVENT_TYPES = [
   'circuit_assembly',
   'circuit_overseer_visit',
   'branch_representative_visit',
+  // A visit's special meeting (R-12) — once its programme is out.
+  'special_meeting',
   'memorial',
   // The whole congregation cleans the hall (25 November 2026).
   'general_cleaning',

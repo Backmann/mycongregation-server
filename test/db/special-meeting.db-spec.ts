@@ -28,6 +28,7 @@ describe('a special meeting of a branch visit', () => {
   const P2 = add(monday(today), -14);
   let visitId: string;
   let meetingId: string;
+  let coordCard: string;
 
   const visit = async (from: string, to: string) => {
     const r = await h.as('admin').post('/special-events', {
@@ -54,7 +55,7 @@ describe('a special meeting of a branch visit', () => {
       confirmPast: true,
     });
     expect([200, 201]).toContain(settings.status);
-    const coordCard = await h.addPublisher({
+    coordCard = await h.addPublisher({
       firstName: 'Координатор',
       lastName: 'Совета',
       appointment: 'elder',
@@ -188,9 +189,53 @@ describe('a special meeting of a branch visit', () => {
       );
     expect(await ids()).not.toContain(meetingId);
     expect(await ids()).toContain(visitId);
+    const onHome = async () =>
+      (
+        (await h.as('pub').get(`/me/agenda?from=${FRI}&to=${SUN}`)).body
+          .items as { id: string }[]
+      ).some((i) => i.id === `event:${meetingId}`);
+    expect(await onHome()).toBe(false);
     const pub = await h.as('coord').post(`/memorial/${meetingId}/publish`);
     expect([200, 201]).toContain(pub.status);
     expect(await ids()).toContain(meetingId);
+  });
+
+  it('on Home: my line at its own day and hour; the meeting for everyone', async () => {
+    const [line] = await h.sql<{ id: string }>(
+      `SELECT id FROM memorial_items WHERE special_event_id = $1 AND part_key = 'chairman'`,
+      [meetingId],
+    );
+    const set = await h
+      .as('coord')
+      .patch(`/memorial/lines/${line.id}`, { publisherId: coordCard });
+    expect(set.status).toBe(200);
+    const mine = await h.as('coord').get(`/me/agenda?from=${FRI}&to=${SUN}`);
+    expect(mine.status).toBe(200);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const items = mine.body.items as any[];
+    const part = items.find((i) => i.id === `memorial_part:${line.id}`);
+    expect(part).toMatchObject({
+      date: SAT,
+      start: '16:00',
+      meeting: 'special',
+      meetingKey: `special:${meetingId}`,
+    });
+    // The programme's minutes: 4+1+45+3+4+1 = 58.
+    expect(part.end).toBe('16:58');
+    const all = await h.as('pub').get(`/me/agenda?from=${FRI}&to=${SUN}`);
+    expect(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (all.body.items as any[]).some(
+        (i) => i.id === `event:${meetingId}` && i.meeting === 'special',
+      ),
+    ).toBe(true);
+    const list = await h.as('coord').get('/me/assignments');
+    expect(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (list.body.items as any[]).find(
+        (i) => i.agendaId === `memorial_part:${line.id}`,
+      ),
+    ).toMatchObject({ eventType: 'special', date: SAT, time: '16:00' });
   });
 
   it('its duties are generated in its week only, at the weekend places', async () => {

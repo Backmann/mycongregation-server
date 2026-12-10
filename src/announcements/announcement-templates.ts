@@ -18,6 +18,8 @@ export const TEMPLATE_KEYS = [
   'co_visit.next',
   'memorial.ahead',
   'memorial.next',
+  'special_meeting.ahead',
+  'special_meeting.next',
   'convention.ahead',
   'convention.next',
   'field_service',
@@ -36,6 +38,8 @@ export const TEMPLATE_TOKENS: Record<TemplateKey, readonly string[]> = {
   'co_visit.next': ['from', 'to', 'midweek'],
   'memorial.ahead': ['when', 'place'],
   'memorial.next': ['when', 'place'],
+  'special_meeting.ahead': ['when', 'place', 'invited'],
+  'special_meeting.next': ['when', 'place', 'invited'],
   'convention.ahead': ['name', 'dates'],
   'convention.next': ['name', 'dates'],
   // Its words are the changed meetings themselves, line by line.
@@ -52,6 +56,7 @@ export const TEMPLATE_TOKENS: Record<TemplateKey, readonly string[]> = {
 export const TEMPLATE_WEEKS: Partial<Record<TemplateKey, number>> = {
   'co_visit.ahead': 4,
   'memorial.ahead': 5,
+  'special_meeting.ahead': 3,
   'convention.ahead': 10,
 };
 /** One week ahead is the week before — the «next» suggestion; two is the least that differs. */
@@ -188,6 +193,18 @@ export function defaultWords(
       return w.memorialAhead({ when: '{when}', place: '{place}' });
     case 'memorial.next':
       return w.memorialNext({ when: '{when}', place: '{place}' });
+    case 'special_meeting.ahead':
+      return w.specialAhead({
+        when: '{when}',
+        place: '{place}',
+        invited: '{invited}',
+      });
+    case 'special_meeting.next':
+      return w.specialNext({
+        when: '{when}',
+        place: '{place}',
+        invited: '{invited}',
+      });
     case 'convention.ahead':
       return w.conventionAhead({ name: '{name}', dates: '{dates}' });
     case 'convention.next':

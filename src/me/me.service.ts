@@ -27,7 +27,8 @@ import {
 } from '../pioneer-meetings/pioneer-meeting-rules';
 import { CongregationClock } from '../common/congregation-clock.service';
 import { mondayOf } from '../common/week';
-import { memorialTakesKind } from '../common/week-rules';
+import { memorialTakesKind, SPECIAL_MEETING_TYPE } from '../common/week-rules';
+import { EventType } from '../common/enums/event-type.enum';
 
 export type MyAssignmentKind =
   | 'meeting'
@@ -427,18 +428,30 @@ export class MeService {
     // The Memorial is a third kind, and the drawer has only two tabs — so its
     // marks go on the kind it TOOK. Without this a brother could open the week
     // (the list now offers it) and find no sign that anything there was his.
+    // A visit's special meeting (R-12) the same way: on the kind it takes,
+    // or, an extra one, on the kind its day falls on.
     const memorialWeeks = new Map<string, SpecialEvent>();
     const memorialEvents = await this.specialEventsRepo.find({
-      where: { congregationId: tenantId, type: 'memorial' },
+      where: {
+        congregationId: tenantId,
+        type: In(['memorial', SPECIAL_MEETING_TYPE]),
+      },
     });
     for (const event of memorialEvents) {
-      memorialWeeks.set(mondayOf(event.date), event);
+      memorialWeeks.set(`${event.type}:${mondayOf(event.date)}`, event);
     }
-    const memorialMark = (week: string, what: 'parts' | 'duties'): void => {
-      const event = memorialWeeks.get(week);
+    const memorialMark = (
+      week: string,
+      what: 'parts' | 'duties',
+      type: string = 'memorial',
+    ): void => {
+      const event = memorialWeeks.get(`${type}:${week}`);
       if (!event) return;
       const m = mark(week);
-      const kind = memorialTakesKind(event.date);
+      const kind =
+        event.replacesKind === 'midweek' || event.replacesKind === 'weekend'
+          ? event.replacesKind
+          : memorialTakesKind(event.date);
       if (what === 'duties') {
         if (kind === 'midweek') m.midweekDuties = true;
         else m.weekendDuties = true;
@@ -450,8 +463,12 @@ export class MeService {
 
     for (const r of duties) {
       const week = fmtISO(new Date(r.week));
-      if (r.eventType === 'memorial') {
-        memorialMark(week, 'duties');
+      if (r.eventType === 'memorial' || r.eventType === EventType.SPECIAL) {
+        memorialMark(
+          week,
+          'duties',
+          r.eventType === 'memorial' ? 'memorial' : SPECIAL_MEETING_TYPE,
+        );
         continue;
       }
       const m = mark(week);
@@ -476,7 +493,7 @@ export class MeService {
       for (const line of lines) {
         const event = eventById.get(line.specialEventId);
         if (!event) continue;
-        memorialMark(mondayOf(event.date), 'parts');
+        memorialMark(mondayOf(event.date), 'parts', event.type ?? 'memorial');
       }
     }
 
@@ -602,16 +619,19 @@ export class MeService {
     // a day of its own, at an hour of its own, sometimes in a rented room.
     // The event knows all three, so it is asked once here and used twice
     // below — for its places, and for its programme.
+    // A visit's special meeting (R-12) is the same: its own day and hour.
     const memorials = await this.specialEventsRepo.find({
       where: {
         congregationId: tenantId,
-        type: 'memorial',
+        type: In(['memorial', SPECIAL_MEETING_TYPE]),
         date: Between(weekFloor, horizon),
       },
     });
     const memorialByWeek = new Map<string, SpecialEvent>();
     for (const event of memorials) {
-      memorialByWeek.set(mondayOf(event.date), event);
+      const kind =
+        event.type === SPECIAL_MEETING_TYPE ? EventType.SPECIAL : 'memorial';
+      memorialByWeek.set(`${kind}:${mondayOf(event.date)}`, event);
     }
 
     // ---- Meeting duties ----
@@ -630,8 +650,8 @@ export class MeService {
       // so a brother on the parking saw «the week of 30 March» where everyone
       // else saw a day and an hour.
       const event =
-        d.eventType === 'memorial'
-          ? memorialByWeek.get(d.weekStartDate)
+        d.eventType === 'memorial' || d.eventType === EventType.SPECIAL
+          ? memorialByWeek.get(`${d.eventType}:${d.weekStartDate}`)
           : undefined;
       items.push({
         agendaId: `duty:${d.id}`,
@@ -674,7 +694,10 @@ export class MeService {
           sortDate: event.date,
           weekStartDate: mondayOf(event.date),
           date: event.date,
-          eventType: 'memorial',
+          eventType:
+            event.type === SPECIAL_MEETING_TYPE
+              ? EventType.SPECIAL
+              : 'memorial',
           time: event.time ?? undefined,
           location: event.address ?? undefined,
           label: line.label,
