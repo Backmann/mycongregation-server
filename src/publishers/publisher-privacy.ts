@@ -13,6 +13,9 @@ import { isActivePermanentPioneer } from '../common/pioneer-status';
  * personal data.
  */
 export const PRIVATE_PUBLISHER_FIELDS = [
+  // «Вход не нужен» and why (R-25): an administrator's note about a person.
+  'loginNotNeededReason',
+  'loginNotNeededUntil',
   'mobilePhone',
   'email',
   'address',
@@ -201,6 +204,9 @@ export const ELDERS_ONLY_PUBLISHER_FIELDS = [
   'statusManuallyOverridden',
   'statusOverriddenById',
   'statusOverriddenAt',
+  // «Вход не нужен» — a «child» or «does not want» is not a member's to read.
+  'loginNotNeededReason',
+  'loginNotNeededUntil',
 ] as const;
 
 export function readsEldersOnly(role: string | undefined | null): boolean {

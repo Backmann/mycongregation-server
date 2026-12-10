@@ -735,6 +735,9 @@ export class UsersService {
     }
     if (next) {
       next.userId = userId;
+      // A card with a sign-in needs no «Вход не нужен» (R-25).
+      next.loginNotNeededReason = null;
+      next.loginNotNeededUntil = null;
       await this.publishersRepo.save(next);
       // The role follows the card it now answers for, as it does when the
       // card's appointment is edited; linking skipped it, so an elder's
@@ -826,6 +829,9 @@ export class UsersService {
       // afterwards is what left orphans: two steps, and the second forgotten.
       if (card && !card.userId) {
         card.userId = user.id;
+        // A card with a sign-in needs no «Вход не нужен» (R-25).
+        card.loginNotNeededReason = null;
+        card.loginNotNeededUntil = null;
         await this.publishersRepo.save(card);
       }
     } catch (err) {
@@ -841,6 +847,8 @@ export class UsersService {
         await this.usersRepo.save(user);
         if (card && !card.userId) {
           card.userId = user.id;
+          card.loginNotNeededReason = null;
+          card.loginNotNeededUntil = null;
           await this.publishersRepo.save(card);
         }
       } else {

@@ -41,6 +41,16 @@ export class SignInCodeAdminController {
     return this.signInCodes.placesOf(admin, id);
   }
 
+  /** «Выйти там» — one device of his; the others stay (R-25). */
+  @Post(':id/sessions/:familyId/end')
+  endOne(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('familyId', ParseUUIDPipe) familyId: string,
+  ) {
+    return this.signInCodes.endOneFor(admin, id, familyId);
+  }
+
   /** «Выйти на всех устройствах» — the password stays. */
   @Post(':id/sessions/end')
   endAll(

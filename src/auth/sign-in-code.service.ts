@@ -429,6 +429,73 @@ export class SignInCodeService {
     return { ended };
   }
 
+  /**
+   * «Выйти там» by an administrator: one of a person's devices — the lost
+   * phone of somebody who still uses the computer at home (users screen,
+   * release 2, R-25). The other devices stay; the person is told on them.
+   */
+  async endOneFor(admin: AuthenticatedUser, userId: string, familyId: string) {
+    await this.liveSignIn(admin);
+    const account = await this.dataSource.getRepository(User).findOne({
+      where: { id: userId, congregationId: admin.congregationId },
+    });
+    if (!account) throw new NotFoundException('User not found');
+    if (account.id === admin.id) {
+      throw new ForbiddenException(
+        refusal(
+          'SESSIONS_OWN',
+          'Your own sign-ins are ended from «Где вы вошли».',
+        ),
+      );
+    }
+    if (account.isOwner) {
+      throw new ForbiddenException(
+        refusal('OWNER_PROTECTED', 'The owner account is protected'),
+      );
+    }
+    const ended = await endSessions(
+      this.dataSource.getRepository(RefreshSession),
+      { userId: account.id, familyId },
+    );
+    if (!ended) throw new NotFoundException('Sign-in not found');
+    await this.auditLog?.logFact({
+      tenantId: admin.congregationId,
+      entityType: 'user',
+      entityId: account.id,
+      action: 'UPDATE',
+      actorUserId: admin.id,
+      detail: { signedOutThere: 1 },
+    });
+    const words = (lang: SupportedLanguage) => ({
+      title: {
+        ru: 'Вход на устройстве завершён',
+        de: 'Anmeldung auf einem Gerät beendet',
+        en: 'A sign-in was ended',
+      }[lang],
+      body: {
+        ru: 'Администратор собрания завершил ваш вход на одном из устройств. Здесь вы по-прежнему вошли. Если вы об этом не просили, сообщите ему.',
+        de: 'Der Administrator der Versammlung hat Ihre Anmeldung auf einem Ihrer Geräte beendet. Hier sind Sie weiterhin angemeldet. Wenn Sie das nicht wollten, sagen Sie es ihm.',
+        en: 'The congregation administrator ended your sign-in on one of your devices. You are still signed in here. If you did not ask for this, tell him.',
+      }[lang],
+    });
+    // Said on the devices that remain; the sign-in is ended and journalled
+    // already, a failed notice is not a failure of that.
+    try {
+      await this.notifications?.notify({
+        tenantId: admin.congregationId,
+        userIds: [account.id],
+        kind: 'sign_in',
+        urgent: true,
+        key: `signed-out-there:${account.id}:${familyId}`,
+        text: words,
+        data: { type: 'sign_in_new' },
+      });
+    } catch {
+      // see above
+    }
+    return { ended };
+  }
+
   // ------------------------------------------------------------ inside ---
 
   /** «17:32» on the congregation's own clock. */
