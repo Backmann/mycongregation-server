@@ -503,3 +503,45 @@ describe('the accounts (R-04)', () => {
     expect(got).toEqual([]);
   });
 });
+
+describe('a special meeting of a visit (special-events R-12)', () => {
+  const sm = ev({
+    type: 'special_meeting',
+    date: '2027-03-13', // a Saturday
+    time: '16:00',
+    published: true,
+    invitedCongregations: ['немецкое собрание'],
+  });
+
+  it('a draft programme does not hold back its announcement (R-13)', () => {
+    const got = run([{ ...sm, published: false }], {}, '2027-02-01', 8);
+    expect(got.filter((s) => s.topic === 'special_meeting')).toHaveLength(2);
+  });
+
+  it('weeks ahead and the week before, with the invited named', () => {
+    const got = run([sm], {}, '2027-02-01', 8).filter(
+      (s) => s.topic === 'special_meeting',
+    );
+    expect(got.map((s) => [s.stage, s.targetWeek])).toEqual([
+      ['ahead', '2027-02-15'],
+      ['next', '2027-03-01'],
+    ]);
+    expect(got[1].text).toBe(
+      'На следующей неделе — специальная встреча собрания с речью представителя филиала: суббота, 13 марта, 16:00. На встречу приглашены: немецкое собрание.',
+    );
+    expect(got[1].template).toBe('special_meeting.next');
+  });
+
+  it('the invited join the fingerprint: changed, the words are stale', () => {
+    const [a] = run([sm], {}, '2027-02-01', 8).filter(
+      (s) => s.topic === 'special_meeting',
+    );
+    const [b] = run(
+      [{ ...sm, invitedCongregations: null }],
+      {},
+      '2027-02-01',
+      8,
+    ).filter((s) => s.topic === 'special_meeting');
+    expect(a.facts).not.toBe(b.facts);
+  });
+});

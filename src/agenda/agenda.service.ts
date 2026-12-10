@@ -41,7 +41,13 @@ import {
 import { CongregationClock } from '../common/congregation-clock.service';
 import { localDateParts, minutesOfDayIn } from '../common/congregation-clock';
 import { mondayOf } from '../common/week';
-import { addDaysISO, MeetingKind, WeekRules } from '../common/week-rules';
+import {
+  addDaysISO,
+  MeetingKind,
+  SPECIAL_MEETING_TYPE,
+  WeekRules,
+} from '../common/week-rules';
+import { programmeMinutes } from '../memorial/memorial-template';
 import { WeekRulesService } from '../common/week-rules.service';
 import { isActivePermanentPioneer } from '../common/pioneer-status';
 import { invitedOn } from '../pioneer-meetings/pioneer-meeting-rules';
@@ -406,12 +412,28 @@ export class AgendaService {
     }
 
     // ── The Memorial: its own lines and duties, once its programme is out ─
+    // A visit's special meeting (R-12) the same way, keyed apart.
     const memorials = (
       await this.ds.getRepository(SpecialEvent).find({
-        where: { congregationId, type: 'memorial' },
+        where: {
+          congregationId,
+          type: In(['memorial', SPECIAL_MEETING_TYPE]),
+        },
       })
     ).filter((e) => !!e.memorialPublishedAt);
-    const memorialByWeek = new Map(memorials.map((e) => [mondayOf(e.date), e]));
+    const sheetKind = (e: SpecialEvent): 'memorial' | 'special' =>
+      e.type === SPECIAL_MEETING_TYPE ? 'special' : 'memorial';
+    const memorialByWeek = new Map(
+      memorials.map((e) => [`${sheetKind(e)}:${mondayOf(e.date)}`, e]),
+    );
+    // A special meeting ends when its programme does: its lines' minutes.
+    const specialMinutes = await this.specialMinutesOf(
+      congregationId,
+      memorials.filter((e) => e.type === SPECIAL_MEETING_TYPE),
+    );
+    const endOf = (e: SpecialEvent, start: string | null): string | null =>
+      hhmm(e.timeEnd) ??
+      (start ? plusMinutes(start, specialMinutes.get(e.id) ?? 60) : null);
     if (memorials.length > 0) {
       const lines = await this.ds.getRepository(MemorialItem).find({
         where: {
@@ -432,10 +454,14 @@ export class AgendaService {
             kind: 'part',
             date: day(e.date),
             start,
-            end: hhmm(e.timeEnd) ?? (start ? plusMinutes(start, 60) : null),
-            title: line.label?.trim() || words.memorial,
-            meetingKey: `memorial:${e.id}`,
-            meeting: 'memorial',
+            end: endOf(e, start),
+            title:
+              line.label?.trim() ||
+              (sheetKind(e) === 'special'
+                ? words.events[SPECIAL_MEETING_TYPE]
+                : words.memorial),
+            meetingKey: `${sheetKind(e)}:${e.id}`,
+            meeting: sheetKind(e),
             place: e.address?.trim() || null,
             mapUrl: e.mapUrl ?? null,
           }),
@@ -490,8 +516,8 @@ export class AgendaService {
         },
         lang,
       );
-      if (kind === 'memorial') {
-        const e = memorialByWeek.get(week);
+      if (kind === 'memorial' || kind === 'special') {
+        const e = memorialByWeek.get(`${kind}:${week}`);
         if (!e) continue; // not out yet
         const start = hhmm(e.time);
         push(
@@ -500,10 +526,10 @@ export class AgendaService {
             kind: 'duty',
             date: day(e.date),
             start,
-            end: hhmm(e.timeEnd) ?? (start ? plusMinutes(start, 60) : null),
+            end: endOf(e, start),
             title,
-            meetingKey: `memorial:${e.id}`,
-            meeting: 'memorial',
+            meetingKey: `${kind}:${e.id}`,
+            meeting: kind,
             place: e.address?.trim() || null,
             mapUrl: e.mapUrl ?? null,
           }),
@@ -992,7 +1018,14 @@ export class AgendaService {
     const events = await this.ds.getRepository(SpecialEvent).find({
       where: { congregationId, type: In([...BIG_EVENT_TYPES]) },
     });
+    const bigSpecials = events.filter((e) => e.type === SPECIAL_MEETING_TYPE);
+    const bigSpecialMinutes = await this.specialMinutesOf(
+      congregationId,
+      bigSpecials,
+    );
     for (const e of events) {
+      // A special meeting is everyone's from the moment it is entered (R-13);
+      // only its lines wait for publication (above).
       // The circuit overseer staying with the person: the same visit, once —
       // as theirs, so it stays in their calendar even with big events
       // switched off (8 November 2026).
@@ -1014,7 +1047,12 @@ export class AgendaService {
           date,
           endDate: many ? endDate : null,
           start,
-          end: many ? null : (hhmm(e.timeEnd) ?? null),
+          end: many
+            ? null
+            : (hhmm(e.timeEnd) ??
+              (e.type === SPECIAL_MEETING_TYPE && start
+                ? plusMinutes(start, bigSpecialMinutes.get(e.id) ?? 60)
+                : null)),
           title: host
             ? `${words.events.circuit_overseer_visit} — ${words.coAccommodation}`
             : (words.events[String(e.type)] ?? e.title),
@@ -1022,8 +1060,18 @@ export class AgendaService {
             e.title?.trim() && e.title.trim() !== words.events[String(e.type)]
               ? e.title.trim()
               : null,
-          meetingKey: e.type === 'memorial' ? `memorial:${e.id}` : null,
-          meeting: e.type === 'memorial' ? 'memorial' : null,
+          meetingKey:
+            e.type === 'memorial'
+              ? `memorial:${e.id}`
+              : e.type === SPECIAL_MEETING_TYPE
+                ? `special:${e.id}`
+                : null,
+          meeting:
+            e.type === 'memorial'
+              ? 'memorial'
+              : e.type === SPECIAL_MEETING_TYPE
+                ? 'special'
+                : null,
           place: e.address?.trim() || null,
           mapUrl: e.mapUrl ?? null,
           eventType: String(e.type),
@@ -1043,6 +1091,28 @@ export class AgendaService {
   }
 
   /** The visit's lines that are the person's — the same rule as the visit's own «mine» list. */
+  /** How long each special meeting's programme runs, by its lines (R-12). */
+  private async specialMinutesOf(
+    congregationId: string,
+    meetings: SpecialEvent[],
+  ): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    if (meetings.length === 0) return out;
+    const lines = await this.ds.getRepository(MemorialItem).find({
+      where: {
+        congregationId,
+        specialEventId: In(meetings.map((e) => e.id)),
+      },
+    });
+    for (const m of meetings) {
+      const total = programmeMinutes(
+        lines.filter((l) => l.specialEventId === m.id),
+      );
+      if (total > 0) out.set(m.id, total);
+    }
+    return out;
+  }
+
   private async coVisit(
     congregationId: string,
     me: Publisher,

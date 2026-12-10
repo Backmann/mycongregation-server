@@ -22,6 +22,13 @@ export enum EventType {
    * the speaker and the theme.
    */
   MEMORIAL = 'memorial',
+  /**
+   * A special meeting of the congregation — held when a branch
+   * representative visits (special-events R-12, 10 December 2026). Like the
+   * Memorial it is a meeting of its own kind: its duties, its attendance and
+   * its programme hang on it, and it is counted apart from the S-3.
+   */
+  SPECIAL = 'special',
   CLEANING = 'cleaning',
   AV_DUTY = 'av_duty',
   PUBLIC_WITNESSING = 'public_witnessing',
@@ -41,4 +48,5 @@ export const DUTY_MEETINGS = [
   EventType.MIDWEEK,
   EventType.WEEKEND,
   EventType.MEMORIAL,
+  EventType.SPECIAL,
 ] as const;

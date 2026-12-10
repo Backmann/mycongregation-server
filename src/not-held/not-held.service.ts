@@ -40,7 +40,12 @@ import {
 } from '../common/i18n/supported-languages';
 import { CongregationClock } from '../common/congregation-clock.service';
 import { mondayOf } from '../common/week';
-import { addDaysISO, MeetingKind, WeekRules } from '../common/week-rules';
+import {
+  addDaysISO,
+  MeetingKind,
+  SPECIAL_MEETING_TYPE,
+  WeekRules,
+} from '../common/week-rules';
 import { WeekRulesService } from '../common/week-rules.service';
 import { labelOf } from '../assignment-reminders/digest';
 import { AssignmentsService } from '../assignments/assignments.service';
@@ -255,6 +260,9 @@ export class NotHeldService {
     if (rules.congress) return 'congress';
     if (rules.memorialTakes === kind) return 'memorial';
     if (rules.replacedBy(kind)) return 'replaced';
+    // A special meeting standing in for it (R-12): an event of the week in
+    // its place, as a flagged one is.
+    if (rules.specialTakes === kind) return 'replaced';
     return null;
   }
 
@@ -349,7 +357,8 @@ export class NotHeldService {
             )
           : c.reason === 'memorial'
             ? evs.find((e) => e.type === 'memorial')
-            : evs.find((e) => e.replacesMeeting);
+            : (evs.find((e) => e.replacesMeeting) ??
+              evs.find((e) => e.type === SPECIAL_MEETING_TYPE));
       out.push({
         weekStartDate: c.week,
         eventType: c.kind,

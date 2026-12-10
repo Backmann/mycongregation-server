@@ -1,3 +1,4 @@
+import { SPECIAL_MEETING_TYPE } from '../common/week-rules';
 import { createHash } from 'crypto';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -184,7 +185,7 @@ export class EventNotificationsService {
       const byLang = await this.audienceByLanguage(e);
       // Those with a part at the Memorial are told at 19:00 with their part.
       const told =
-        e.type === 'memorial'
+        e.type === 'memorial' || e.type === SPECIAL_MEETING_TYPE
           ? new Set(await this.memorial.assigneeUserIds(e))
           : new Set<string>();
       for (const [lang, all] of byLang) {

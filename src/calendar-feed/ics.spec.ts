@@ -235,6 +235,41 @@ describe('events from an agenda', () => {
   });
 });
 
+describe('a special meeting of a visit (R-12)', () => {
+  it('is named in the title of my part, and shown once', () => {
+    const key = 'special:s1';
+    const evs = eventsOf(
+      [
+        item({
+          id: 'memorial_part:y',
+          title: 'Председатель',
+          date: '2026-12-12',
+          start: '16:00',
+          end: '17:00',
+          meetingKey: key,
+          meeting: 'special',
+        }),
+        item({
+          id: 'event:s1',
+          kind: 'event',
+          scope: 'event',
+          title: 'Специальная встреча собрания',
+          date: '2026-12-12',
+          start: '16:00',
+          end: '17:00',
+          meetingKey: key,
+          meeting: 'special',
+        }),
+      ],
+      ALL,
+      CTX,
+    );
+    expect(evs.map((e) => e.summary)).toEqual([
+      'Председатель — специальная встреча',
+    ]);
+  });
+});
+
 describe('the whole calendar', () => {
   const ics = unfold(
     buildIcs(

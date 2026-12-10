@@ -117,3 +117,100 @@ export const MEMORIAL_SONG_PARTS: MemorialPart[] = [
  */
 export const MEMORIAL_DEFAULT_THEME =
   'Цените всё, что Бог и Христос сделали для вас!';
+
+/**
+ * A special meeting of a visit (special-events R-12, 10 December 2026): the
+ * first sheet. Most often a 45-minute talk, but «it varies» (Lionel) — every
+ * line can be renamed, removed or added, and every length changed; the hours
+ * follow from the lengths. The interpreter's line is there only when the talk
+ * is interpreted.
+ */
+export const SPECIAL_PART = {
+  CHAIRMAN: 'chairman',
+  SONG_OPENING: 'song_opening',
+  PRAYER_OPENING: 'prayer_opening',
+  TALK: 'talk',
+  INTERPRETER: 'interpreter',
+  ANNOUNCEMENTS: 'announcements',
+  SONG_CLOSING: 'song_closing',
+  PRAYER_CLOSING: 'prayer_closing',
+} as const;
+
+export const SPECIAL_SONG_PARTS: string[] = [
+  SPECIAL_PART.SONG_OPENING,
+  SPECIAL_PART.SONG_CLOSING,
+];
+
+export interface SpecialTemplateLine {
+  partKey: string;
+  label: { ru: string; en: string; de: string };
+  minutes: number | null;
+}
+
+export const SPECIAL_TEMPLATE: SpecialTemplateLine[] = [
+  {
+    partKey: SPECIAL_PART.CHAIRMAN,
+    label: { ru: 'Председатель', en: 'Chairman', de: 'Vorsitzender' },
+    minutes: null,
+  },
+  {
+    partKey: SPECIAL_PART.SONG_OPENING,
+    label: { ru: 'Песня', en: 'Song', de: 'Lied' },
+    minutes: 4,
+  },
+  {
+    partKey: SPECIAL_PART.PRAYER_OPENING,
+    label: {
+      ru: 'Вступительная молитва',
+      en: 'Opening prayer',
+      de: 'Eröffnungsgebet',
+    },
+    minutes: 1,
+  },
+  {
+    partKey: SPECIAL_PART.TALK,
+    label: { ru: 'Доклад', en: 'Talk', de: 'Vortrag' },
+    minutes: 45,
+  },
+  {
+    partKey: SPECIAL_PART.INTERPRETER,
+    label: { ru: 'Переводчик', en: 'Interpreter', de: 'Dolmetscher' },
+    minutes: null,
+  },
+  {
+    partKey: SPECIAL_PART.ANNOUNCEMENTS,
+    label: { ru: 'Объявления', en: 'Announcements', de: 'Bekanntmachungen' },
+    minutes: 3,
+  },
+  {
+    partKey: SPECIAL_PART.SONG_CLOSING,
+    label: { ru: 'Песня', en: 'Song', de: 'Lied' },
+    minutes: 4,
+  },
+  {
+    partKey: SPECIAL_PART.PRAYER_CLOSING,
+    label: {
+      ru: 'Заключительная молитва',
+      en: 'Concluding prayer',
+      de: 'Schlussgebet',
+    },
+    minutes: 1,
+  },
+];
+
+/**
+ * The minutes a special meeting's programme takes — the lines that are timed
+ * and not running alongside another (the interpreter stands beside the
+ * speaker; the chairman leads the whole). The app shows the end from it.
+ */
+export function programmeMinutes(
+  lines: { partKey: string | null; durationMinutes: number | null }[],
+): number {
+  return lines
+    .filter(
+      (l) =>
+        l.partKey !== SPECIAL_PART.INTERPRETER &&
+        l.partKey !== SPECIAL_PART.CHAIRMAN,
+    )
+    .reduce((sum, l) => sum + (l.durationMinutes ?? 0), 0);
+}

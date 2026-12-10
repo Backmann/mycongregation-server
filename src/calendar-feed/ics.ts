@@ -40,6 +40,8 @@ interface Words {
   midweek: string;
   weekend: string;
   memorial: string;
+  /** A visit's special meeting (R-12). */
+  special: string;
   andMore: (n: number) => string;
   away: string;
   awayHint: string;
@@ -57,6 +59,7 @@ const WORDS: Record<SupportedLanguage, Words> = {
     midweek: 'встреча буднего дня',
     weekend: 'встреча выходного дня',
     memorial: 'Вечеря воспоминания',
+    special: 'специальная встреча',
     andMore: (n) => ` и ещё ${n}`,
     away: 'вы в отъезде',
     awayHint:
@@ -74,6 +77,7 @@ const WORDS: Record<SupportedLanguage, Words> = {
     midweek: 'midweek meeting',
     weekend: 'weekend meeting',
     memorial: 'Memorial',
+    special: 'special meeting',
     andMore: (n) => ` and ${n} more`,
     away: 'you are away',
     awayHint:
@@ -91,6 +95,7 @@ const WORDS: Record<SupportedLanguage, Words> = {
     midweek: 'Zusammenkunft unter der Woche',
     weekend: 'Zusammenkunft am Wochenende',
     memorial: 'Gedächtnismahl',
+    special: 'Sonderzusammenkunft',
     andMore: (n) => ` und ${n} weitere`,
     away: 'Sie sind abwesend',
     awayHint:
@@ -219,6 +224,7 @@ function meetingName(w: Words, meeting: AgendaItem['meeting']): string | null {
   if (meeting === 'midweek') return w.midweek;
   if (meeting === 'weekend') return w.weekend;
   if (meeting === 'memorial') return w.memorial;
+  if (meeting === 'special') return w.special;
   return null;
 }
 

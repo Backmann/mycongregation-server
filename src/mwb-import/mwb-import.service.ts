@@ -299,7 +299,9 @@ export class MwbImportService {
       congregationId,
       weekStartDate,
     );
-    if (!held.some((m) => m.eventType === weekEventType)) {
+    // A visit's special meeting standing in for it is counted as that
+    // meeting, but holds a programme of its own (R-12).
+    if (!held.some((m) => m.eventType === weekEventType && !m.standIn)) {
       // Counted in the total as well as in the week. Only the week used to
       // get the number, so the screen said «Пропущено: 0» right above the
       // sentence saying thirteen parts had been left out (5 October).

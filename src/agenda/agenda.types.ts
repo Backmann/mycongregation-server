@@ -81,8 +81,8 @@ export interface AgendaItem {
    * show the meeting once with «your part» inside.
    */
   meetingKey: string | null;
-  /** Which meeting: midweek, weekend or the Memorial. */
-  meeting: 'midweek' | 'weekend' | 'memorial' | null;
+  /** Which meeting: midweek, weekend, the Memorial or a visit's special meeting (R-12). */
+  meeting: 'midweek' | 'weekend' | 'memorial' | 'special' | null;
   /** Assistant to the student, rather than the student. */
   asAssistant: boolean;
   /** The others in it with the person, «First Last». Empty when nobody, or when names are not wanted. */

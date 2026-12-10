@@ -1,4 +1,12 @@
-import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { MEMORIAL_SECTION } from '../memorial-template';
 
 export class AddMemorialLineDto {
@@ -21,4 +29,11 @@ export class AddMemorialLineDto {
   @IsString()
   @MaxLength(2000)
   note?: string | null;
+
+  /** Minutes the line takes (R-12): 0–240, null — not timed. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(240)
+  durationMinutes?: number | null;
 }

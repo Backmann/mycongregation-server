@@ -2,6 +2,7 @@ import {
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -17,7 +18,10 @@ export class CreateAssignmentDto {
   @IsDateString()
   weekStartDate!: string;
 
+  // A visit's special meeting (R-12) keeps its programme on its own sheet,
+  // never in assignments: refused here, not by the database.
   @IsEnum(EventType)
+  @IsIn(Object.values(EventType).filter((t) => t !== EventType.SPECIAL))
   eventType!: EventType;
 
   @IsString()

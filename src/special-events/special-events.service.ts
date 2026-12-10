@@ -31,6 +31,8 @@ import { NARROW_KEEPERS } from './narrow-keepers';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { EventNotificationsService } from './event-notifications.service';
 import { MemorialService } from '../memorial/memorial.service';
+import { SpecialMeetingService } from '../memorial/special-meeting.service';
+import { SPECIAL_MEETING_TYPE } from '../common/week-rules';
 import { TalkExchangeService } from '../talk-exchange/talk-exchange.service';
 import { signatureOf } from './event-messages';
 import { settleMeeting } from './meeting-mode';
@@ -114,7 +116,23 @@ export class SpecialEventsService {
     /** The Kingdom Ministry School marks its brothers away (19 November). */
     @Optional()
     private readonly schoolAbsences?: SchoolAbsencesService,
+    /** A visit's special meeting follows the visit (R-12). */
+    @Optional()
+    private readonly specialMeetings?: SpecialMeetingService,
   ) {}
+
+  /**
+   * A special meeting is kept through its own endpoints (R-12): saved here it
+   * would be announced to everyone and judged by an event's rules.
+   */
+  private static notSpecialMeeting(event: SpecialEvent): void {
+    if (event.type === SPECIAL_MEETING_TYPE) {
+      throw new BadRequestException({
+        code: 'SPECIAL_MEETING_OWN',
+        message: 'A special meeting is changed with the visit it belongs to',
+      });
+    }
+  }
 
   /**
    * The events this person may see: an event for the invited only to the
@@ -438,6 +456,9 @@ export class SpecialEventsService {
     const rows = await qb.getMany();
     if (!user) return rows;
     const sees = await this.seesFor(user);
+    // A special meeting is seen by all from the moment it is entered — its
+    // day, hour and place, as the Memorial's (special-events R-13, Lionel
+    // 10 December 2026); only its programme waits for publication.
     return (await this.visibleTo(user, rows)).map((e) => this.present(e, sees));
   }
 
@@ -676,6 +697,13 @@ export class SpecialEventsService {
     user?: AuthenticatedUser,
   ): Promise<SpecialEvent> {
     oneOther(dto);
+    // A special meeting is made with its visit, through its own door (R-12).
+    if (dto.type === SPECIAL_MEETING_TYPE) {
+      throw new BadRequestException({
+        code: 'SPECIAL_MEETING_OWN',
+        message: 'A special meeting is changed with the visit it belongs to',
+      });
+    }
     if (user) {
       await this.assertKeeps(user, undefined, dto.type ?? null);
       this.assertSetsReducedHours(user, false, dto.auxReducedHours === true);
@@ -767,6 +795,7 @@ export class SpecialEventsService {
     if (event.deletedAt) {
       throw new NotFoundException('Special event not found');
     }
+    SpecialEventsService.notSpecialMeeting(event);
     // A row stored as the word before this: read as what it means, so its
     // own form sent back unchanged is not a change of kind (a past event
     // would refuse it, EVENT_PAST_LOCKED).
@@ -835,6 +864,16 @@ export class SpecialEventsService {
     }
     this.assertDates(nextDate, nextEnd);
     assertEventShape({ ...event, ...dto }, event);
+    // Its special meeting must stay inside the visit's days (R-12): moved
+    // first, or removed — never left behind.
+    if (datesChanged) {
+      await this.specialMeetings?.assertVisitDays(
+        tenantId,
+        event.id,
+        nextDate,
+        nextEnd ?? nextDate,
+      );
+    }
     const nextTime = dto.time !== undefined ? dto.time : event.time;
     const memorialTouched =
       nextType === 'memorial' &&
@@ -1052,6 +1091,7 @@ export class SpecialEventsService {
     user: AuthenticatedUser,
   ): Promise<void> {
     const event = await this.findOne(tenantId, id);
+    SpecialEventsService.notSpecialMeeting(event);
     await this.assertKeeps(user, event.type ?? null, event.type ?? null);
     // Already removed: nothing to do. Before, a second DELETE wrote the
     // journal again and could send «cancelled» to everyone a second time.
@@ -1084,6 +1124,8 @@ export class SpecialEventsService {
       detail: { title: event.title, date: event.date },
     });
     await this.specialEventsRepo.softDelete({ id, congregationId: tenantId });
+    // Its special meeting goes with it, and comes back with it (R-12).
+    await this.specialMeetings?.followVisit(tenantId, id, true);
     if (!over) await this.eventNotifications.announce(event, 'cancelled');
     await this.schoolsFollow(tenantId);
     await this.absencesFollow(id);
@@ -1096,6 +1138,31 @@ export class SpecialEventsService {
     opts?: RestoreOptions,
   ): Promise<SpecialEvent> {
     const found = await this.findOne(tenantId, id);
+    if (found.type === SPECIAL_MEETING_TYPE && this.specialMeetings) {
+      // The journal's «Вернуть» on a special meeting (R-12): its own
+      // restore, its own checks — never the event's announcement. Brought
+      // back only by those who write it (review of R-12: this door also
+      // lets in the keepers of narrow kinds of event).
+      if (
+        user &&
+        user.role !== UserRole.ADMIN &&
+        !(await this.holds(user, [
+          ResponsibilityType.BODY_COORDINATOR,
+          ResponsibilityType.BODY_COORDINATOR_ASSISTANT,
+        ]))
+      ) {
+        throw new ForbiddenException(
+          refusal(
+            'NEEDS_RESPONSIBILITY',
+            'Only those who write the meeting bring it back.',
+          ),
+        );
+      }
+      await this.specialMeetings.assertRestorable(tenantId, id);
+      stopIfDryRun(opts);
+      await this.specialMeetings.restore(tenantId, id, user?.id);
+      return this.present(await this.findOne(tenantId, id), KEEPER_SEES);
+    }
     if (user) {
       await this.assertKeeps(user, found.type ?? null, found.type ?? null);
     }
@@ -1104,6 +1171,13 @@ export class SpecialEventsService {
     }
     stopIfDryRun(opts);
     await this.specialEventsRepo.restore({ id, congregationId: tenantId });
+    if (found.deletedAt)
+      await this.specialMeetings?.followVisit(
+        tenantId,
+        id,
+        false,
+        found.deletedAt,
+      );
     const event = await this.findOne(tenantId, id);
     const applied = await this.coVisitTemplate.apply(event);
     if (await this.journalFollows(applied)) {

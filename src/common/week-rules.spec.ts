@@ -461,3 +461,48 @@ describe('a meeting moved for one week (4 November 2026)', () => {
     );
   });
 });
+
+describe('a special meeting of a branch visit (special-events R-12)', () => {
+  const special = (replacesKind: 'midweek' | 'weekend' | null) => ({
+    type: 'special_meeting',
+    date: '2026-04-11', // the Saturday
+    time: '16:00',
+    replacesKind,
+  });
+
+  it('extra: both meetings stay, the special one is named apart', () => {
+    const r = rules([special(null)]);
+    expect(r.meetings).toEqual([
+      { date: '2026-04-09', kind: 'midweek' },
+      { date: '2026-04-12', kind: 'weekend' },
+    ]);
+    expect(r.special?.date).toBe('2026-04-11');
+    expect(r.specialTakes).toBeNull();
+  });
+
+  it('in place of the weekend meeting: the Sunday is not held', () => {
+    const r = rules([special('weekend')]);
+    expect(r.meetings).toEqual([{ date: '2026-04-09', kind: 'midweek' }]);
+    expect(r.specialTakes).toBe('weekend');
+    // The same answer as the app's: it is what replaces the Sunday.
+    expect(r.replacedBy('weekend')?.type).toBe('special_meeting');
+    expect(r.replacedBy('midweek')).toBeNull();
+  });
+
+  it('is not an event that changes the week by itself', () => {
+    const r = rules([special(null)]);
+    expect(r.meetingsHeld).toBe(true);
+  });
+
+  it('none in a convention week', () => {
+    const r = rules([
+      special(null),
+      {
+        type: 'regional_convention',
+        date: '2026-04-10',
+        endDate: '2026-04-12',
+      },
+    ]);
+    expect([r.special, r.specialTakes, r.meetings]).toEqual([null, null, []]);
+  });
+});

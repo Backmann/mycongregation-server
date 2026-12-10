@@ -55,6 +55,10 @@ export function programmeDayOf(rules: WeekRules, eventType: string): string {
   if (eventType === 'memorial') {
     return rules.memorial?.date ?? sunday;
   }
+  // A visit's special meeting (R-12): its own day.
+  if (eventType === 'special') {
+    return rules.special?.date ?? sunday;
+  }
   return sunday;
 }
 

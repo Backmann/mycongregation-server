@@ -99,6 +99,14 @@ async function codeOf(p: Promise<unknown>): Promise<string | undefined> {
 }
 
 describe('the rule', () => {
+  it("a visit's special meeting is judged by its own day (R-12)", () => {
+    const r = rulesFor(WEEK, [
+      { type: 'special_meeting', date: '2026-10-03', time: '16:00' },
+    ]);
+    expect(programmeDayOf(r, 'special')).toBe('2026-10-03');
+    expect(programmeDayOf(rulesFor(WEEK), 'special')).toBe('2026-10-04');
+  });
+
   it('a meeting freezes the day after its seventh day', () => {
     const r = rulesFor(WEEK);
     expect(programmeDayOf(r, 'midweek')).toBe('2026-09-30');
