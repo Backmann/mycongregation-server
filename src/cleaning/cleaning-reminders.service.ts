@@ -338,7 +338,11 @@ export class CleaningRemindersService {
         cong.id,
         weekStart,
       );
-      const today = gatherings.find((m) => m.date === p.date);
+      // A special meeting held elsewhere leaves nothing here to clean
+      // (R-12): it says so itself.
+      const today = gatherings.find(
+        (m) => m.date === p.date && m.cleaning !== false,
+      );
       const meetingToday = today
         ? {
             name: today.kind,

@@ -199,6 +199,11 @@ export const PUSH_STRINGS: Record<
     memorialTomorrow: MemorialTemplate;
     memorialAssigned: MemorialTemplate;
     memorialRemoved: MemorialTemplate;
+    // A special meeting of a visit (R-12): the same four moments.
+    specialPublished: MemorialTemplate;
+    specialTomorrow: MemorialTemplate;
+    specialAssigned: MemorialTemplate;
+    specialRemoved: MemorialTemplate;
   }
 > = {
   en: {
@@ -245,6 +250,22 @@ export const PUSH_STRINGS: Record<
     },
     memorialRemoved: {
       title: 'The Memorial: taken off',
+      body: ({ day, parts }) => `${day} — no longer yours: ${parts}`,
+    },
+    specialPublished: {
+      title: 'Special meeting: programme published',
+      body: ({ day, parts }) => `${day} — you have: ${parts}`,
+    },
+    specialTomorrow: {
+      title: 'The special meeting is tomorrow',
+      body: ({ day, parts }) => `${day} — you have: ${parts}`,
+    },
+    specialAssigned: {
+      title: 'Special meeting: a part for you',
+      body: ({ day, parts }) => `${day} — you have: ${parts}`,
+    },
+    specialRemoved: {
+      title: 'Special meeting: taken off',
       body: ({ day, parts }) => `${day} — no longer yours: ${parts}`,
     },
   },
@@ -294,6 +315,22 @@ export const PUSH_STRINGS: Record<
       title: 'Вечеря: с вас снято',
       body: ({ day, parts }) => `${day} — уже не у вас: ${parts}`,
     },
+    specialPublished: {
+      title: 'Специальная встреча: программа опубликована',
+      body: ({ day, parts }) => `${day} — у вас: ${parts}`,
+    },
+    specialTomorrow: {
+      title: 'Завтра специальная встреча',
+      body: ({ day, parts }) => `${day} — у вас: ${parts}`,
+    },
+    specialAssigned: {
+      title: 'Специальная встреча: вам поручено',
+      body: ({ day, parts }) => `${day} — у вас: ${parts}`,
+    },
+    specialRemoved: {
+      title: 'Специальная встреча: с вас снято',
+      body: ({ day, parts }) => `${day} — уже не у вас: ${parts}`,
+    },
   },
   de: {
     statusChange: {
@@ -338,6 +375,22 @@ export const PUSH_STRINGS: Record<
     },
     memorialRemoved: {
       title: 'Gedächtnismahl: Aufgabe abgenommen',
+      body: ({ day, parts }) => `${day} — nicht mehr bei Ihnen: ${parts}`,
+    },
+    specialPublished: {
+      title: 'Sonderzusammenkunft: Programm veröffentlicht',
+      body: ({ day, parts }) => `${day} — Sie haben: ${parts}`,
+    },
+    specialTomorrow: {
+      title: 'Morgen ist die Sonderzusammenkunft',
+      body: ({ day, parts }) => `${day} — Sie haben: ${parts}`,
+    },
+    specialAssigned: {
+      title: 'Sonderzusammenkunft: eine Aufgabe für Sie',
+      body: ({ day, parts }) => `${day} — Sie haben: ${parts}`,
+    },
+    specialRemoved: {
+      title: 'Sonderzusammenkunft: Aufgabe abgenommen',
       body: ({ day, parts }) => `${day} — nicht mehr bei Ihnen: ${parts}`,
     },
   },

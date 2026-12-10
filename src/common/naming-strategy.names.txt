@@ -629,6 +629,7 @@ column meeting_settings.weekend_time
 column memorial_items.congregation_id
 column memorial_items.created_at
 column memorial_items.deleted_at
+column memorial_items.duration_minutes
 column memorial_items.id
 column memorial_items.label
 column memorial_items.note
@@ -942,6 +943,7 @@ column songs.title
 column songs.updated_at
 column special_events.address
 column special_events.aux_reduced_hours
+column special_events.cleaning_after
 column special_events.cleaning_done_at
 column special_events.cleaning_done_by_user_id
 column special_events.cleaning_shortage
@@ -963,6 +965,7 @@ column special_events.deleted_at
 column special_events.elsewhere
 column special_events.end_date
 column special_events.id
+column special_events.invited
 column special_events.map_url
 column special_events.meeting_address
 column special_events.meeting_mode
@@ -972,11 +975,14 @@ column special_events.memorial_published_at
 column special_events.memorial_theme
 column special_events.memorial_theme_url
 column special_events.note
+column special_events.parent_event_id
 column special_events.program_url
+column special_events.replaces_kind
 column special_events.replaces_meeting
 column special_events.time
 column special_events.time_end
 column special_events.title
+column special_events.translate_to
 column special_events.type
 column special_events.updated_at
 column talk_exchange.circuit_visit_id

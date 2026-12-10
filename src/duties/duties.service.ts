@@ -162,7 +162,8 @@ export class DutiesService {
     if (
       eventType !== 'midweek' &&
       eventType !== 'weekend' &&
-      eventType !== 'memorial'
+      eventType !== 'memorial' &&
+      eventType !== 'special'
     ) {
       return;
     }
@@ -178,7 +179,11 @@ export class DutiesService {
         ? rules.memorial
           ? { date: rules.memorial.date }
           : undefined
-        : rules.meetings.find((m) => m.kind === eventType);
+        : eventType === 'special'
+          ? rules.special
+            ? { date: rules.special.date }
+            : undefined
+          : rules.meetings.find((m) => m.kind === eventType);
     // No such meeting that week — a convention, or the Memorial took it. There
     // is nothing to freeze, and editing STAYS ALLOWED on purpose: duties made
     // before the event was entered must remain removable, or a mistake would
@@ -318,6 +323,20 @@ export class DutiesService {
       }
     }
 
+    // A special meeting (R-12) is asked about as the Memorial is: it IS the
+    // event, held exactly on the week that holds it.
+    if (dto.eventType === EventType.SPECIAL) {
+      const rules = await this.rulesOfWeek(congregationId, dto.weekStartDate);
+      if (!rules.special) {
+        throw new ConflictException(
+          refusal(
+            'DUTIES_NO_SPECIAL_MEETING',
+            'There is no special meeting that week, so it has no duties.',
+          ),
+        );
+      }
+    }
+
     const kind: MeetingKind | null =
       dto.eventType === EventType.MIDWEEK
         ? 'midweek'
@@ -330,7 +349,7 @@ export class DutiesService {
         ? 'congress'
         : rules.memorialTakes === kind
           ? 'memorial'
-          : rules.replacedBy(kind)
+          : rules.replacedBy(kind) || rules.specialTakes === kind
             ? 'event'
             : null;
       if (takenBy) {
@@ -413,6 +432,8 @@ export class DutiesService {
     // none, the code's list with the settings' microphones, which is exactly
     // what every sheet got before. Sheets made earlier got the timekeeper
     // from migrations 1903 (midweek) and 1906 (weekend).
+    // A special meeting takes the places of an ordinary meeting (R-12: «как
+    // на обычной встрече») — the weekend's, the fuller set.
     const placeKind: PlaceKind =
       dto.eventType === EventType.MIDWEEK ? 'midweek' : 'weekend';
     const places = effectivePlaces(
@@ -639,12 +660,20 @@ export class DutiesService {
       after: { publisherId: saved.publisherId ?? null },
       fields: ['publisherId'],
     });
-    if (saved.eventType === EventType.MEMORIAL) {
-      await this.memorial?.tellChange(congregationId, saved.weekStartDate, {
-        added: saved.publisherId ?? null,
-        removed: previousPublisherId,
-        label: saved.customLabel || saved.dutyType,
-      });
+    if (
+      saved.eventType === EventType.MEMORIAL ||
+      saved.eventType === EventType.SPECIAL
+    ) {
+      await this.memorial?.tellChange(
+        congregationId,
+        saved.weekStartDate,
+        {
+          added: saved.publisherId ?? null,
+          removed: previousPublisherId,
+          label: saved.customLabel || saved.dutyType,
+        },
+        saved.eventType,
+      );
     }
     const warnings = duty.publisherId
       ? await this.conflicts(congregationId, saved, duty.publisherId)
@@ -985,14 +1014,23 @@ export class DutiesService {
     rows: DutySnapshot[],
     duty: { weekStartDate: string; eventType: EventType },
   ): Promise<void> {
-    if (duty.eventType !== EventType.MEMORIAL) return;
+    if (
+      duty.eventType !== EventType.MEMORIAL &&
+      duty.eventType !== EventType.SPECIAL
+    )
+      return;
     for (const r of rows) {
       if (!r.publisherId) continue;
-      await this.memorial?.tellChange(congregationId, duty.weekStartDate, {
-        added: null,
-        removed: r.publisherId,
-        label: r.customLabel || r.dutyType,
-      });
+      await this.memorial?.tellChange(
+        congregationId,
+        duty.weekStartDate,
+        {
+          added: null,
+          removed: r.publisherId,
+          label: r.customLabel || r.dutyType,
+        },
+        duty.eventType,
+      );
     }
   }
 
@@ -1201,12 +1239,20 @@ export class DutiesService {
       for (const w of await this.conflicts(congregationId, d, d.publisherId)) {
         warnings.add(w);
       }
-      if (d.eventType === EventType.MEMORIAL) {
-        await this.memorial?.tellChange(congregationId, d.weekStartDate, {
-          added: d.publisherId,
-          removed: null,
-          label: d.customLabel || d.dutyType,
-        });
+      if (
+        d.eventType === EventType.MEMORIAL ||
+        d.eventType === EventType.SPECIAL
+      ) {
+        await this.memorial?.tellChange(
+          congregationId,
+          d.weekStartDate,
+          {
+            added: d.publisherId,
+            removed: null,
+            label: d.customLabel || d.dutyType,
+          },
+          d.eventType,
+        );
       }
     }
     return { duties: restored, warnings: [...warnings] };
@@ -1455,7 +1501,11 @@ export class DutiesService {
         where: {
           congregationId,
           weekStartDate: Between(weeks[0], lastWeek),
-          eventType: In([EventType.MIDWEEK, EventType.WEEKEND]),
+          eventType: In([
+            EventType.MIDWEEK,
+            EventType.WEEKEND,
+            EventType.SPECIAL,
+          ]),
         },
         order: { sortOrder: 'ASC', slotIndex: 'ASC' },
       }),
@@ -1538,7 +1588,7 @@ export class DutiesService {
         const notHeld =
           r.memorialTakes === kind
             ? ('memorial' as const)
-            : r.replacedBy(kind)
+            : r.replacedBy(kind) || r.specialTakes === kind
               ? ('event' as const)
               : null;
         if (notHeld) {
@@ -1605,6 +1655,60 @@ export class DutiesService {
           rows,
           partPublisherIds: [...people],
           programme: countProgramme(partRows.get(key(week, eventType)) ?? []),
+        });
+      }
+
+      // A special meeting of a visit (R-12): its places stand in the same
+      // table, as an ordinary meeting's do — with the weekend's set until its
+      // sheet is made. Its programme is its own sheet, not counted here.
+      const sp = r.special;
+      if (sp && sp.date >= first && sp.date < after) {
+        const existing = dutyRows.get(key(week, EventType.SPECIAL)) ?? [];
+        const kindPlaces = effectivePlaces(
+          stored.weekend,
+          r.version?.microphoneSlots ?? null,
+        );
+        const rows: MonthRow[] =
+          existing.length > 0
+            ? existing.map((d) => ({
+                id: d.id,
+                dutyType: d.dutyType,
+                customLabel: d.customLabel,
+                slotIndex: d.slotIndex,
+                sortOrder: d.sortOrder,
+                notes: d.notes,
+                publisherId: d.publisherId,
+                capability: capabilityOfPlace(
+                  d.dutyType,
+                  d.customLabel,
+                  kindPlaces,
+                ),
+                inTemplate: kindPlaces.some((p) => placeKey(p) === placeKey(d)),
+              }))
+            : rowsOfPlaces(kindPlaces).map((d) => ({
+                id: null,
+                ...d,
+                publisherId: null,
+                capability: capabilityOfPlace(
+                  d.dutyType,
+                  d.customLabel,
+                  kindPlaces,
+                ),
+                inTemplate: true,
+              }));
+        for (const d of rows) if (d.publisherId) bump(d.publisherId, 'duties');
+        meetings.push({
+          weekStartDate: week,
+          eventType: EventType.SPECIAL,
+          date: sp.date,
+          time: sp.time ? sp.time.slice(0, 5) : null,
+          held: true,
+          notHeld: null,
+          locked: sp.date < today,
+          hasSheet: existing.length > 0,
+          rows,
+          partPublisherIds: [],
+          programme: null,
         });
       }
     }

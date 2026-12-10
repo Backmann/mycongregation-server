@@ -115,6 +115,13 @@ export class MemorialItem {
   songNumber!: number | null;
 
   /**
+   * How long the line takes, in minutes (special-events R-12): the hours of
+   * a special meeting's programme follow from it. Null — not timed.
+   */
+  @Column({ type: 'int', name: 'duration_minutes', nullable: true })
+  durationMinutes!: number | null;
+
+  /**
    * What the assignee has to know before the evening: «символы на стол в
    * маленьком зале», «светоотражающие жилетки», «видеоприглашение на экранах».
    * These are on the sheet a congregation actually sends round, so they are

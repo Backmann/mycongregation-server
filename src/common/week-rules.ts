@@ -91,7 +91,18 @@ export interface WeekEvent {
   meetingTime?: string | null;
   /** … and held here, when one is given. */
   meetingAddress?: string | null;
+  /** A special meeting: the meeting of the week it stands in for, if any. */
+  replacesKind?: string | null;
+  /** A special meeting: its hour (HH:mm) — `time` of the event. */
+  time?: string | null;
+  id?: string;
 }
+
+/**
+ * The kind of event a special meeting is (special-events R-12) — ONE place
+ * for the word; the app keeps the same in lib/week-rules.ts.
+ */
+export const SPECIAL_MEETING_TYPE = 'special_meeting';
 
 /**
  * A meeting moved for one week to another day or hour of that week — a row of
@@ -250,6 +261,13 @@ export interface WeekRules {
   /** Which meeting the Memorial takes, or null when there is no Memorial. */
   memorialTakes: MeetingKind | null;
   /**
+   * The special meeting falling inside this week (R-12), or null. Not in
+   * `meetings`: like the Memorial it is a gathering of its own.
+   */
+  special: WeekEvent | null;
+  /** The meeting of the week the special meeting stands in for, if any. */
+  specialTakes: MeetingKind | null;
+  /**
    * The one-week move of this meeting, if there is one and it counts. A visit
    * week's midweek meeting is set by the visit, so a move of it is ignored
    * (and the app refuses to make one).
@@ -302,6 +320,21 @@ export function weekRules(input: {
 
   const meetingsHeld = !congress;
 
+  // A special meeting inside the week (R-12) — none in a convention week:
+  // there is no week of meetings for it to belong to.
+  const special = congress
+    ? null
+    : (events.find(
+        (e) =>
+          e.type === SPECIAL_MEETING_TYPE &&
+          e.date >= weekStart &&
+          e.date <= weekEnd,
+      ) ?? null);
+  const specialTakes: MeetingKind | null =
+    special?.replacesKind === 'midweek' || special?.replacesKind === 'weekend'
+      ? special.replacesKind
+      : null;
+
   const memorialTakes: MeetingKind | null = memorial
     ? memorialTakesKind(memorial.date)
     : null;
@@ -342,6 +375,7 @@ export function weekRules(input: {
       !!e.replacesMeeting &&
       !isCongressEvent(e) &&
       e.type !== 'memorial' &&
+      e.type !== SPECIAL_MEETING_TYPE &&
       e.type !== 'circuit_overseer_visit',
   );
 
@@ -372,6 +406,7 @@ export function weekRules(input: {
   if (meetingsHeld && version) {
     for (const kind of ['midweek', 'weekend'] as const) {
       if (memorialTakes === kind) continue;
+      if (specialTakes === kind) continue;
       if (replacedBy(kind)) continue;
       const date = dateOf(kind);
       if (date) meetings.push({ date, kind });
@@ -395,6 +430,8 @@ export function weekRules(input: {
     memorial,
     meetingsHeld,
     memorialTakes,
+    special,
+    specialTakes,
     moveOf,
     dowOf,
     dateOf,

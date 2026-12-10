@@ -27,12 +27,19 @@ import {
   MEMORIAL_DEFAULT_THEME,
   MEMORIAL_SECTION,
   MEMORIAL_TEMPLATE,
+  SPECIAL_PART,
+  SPECIAL_TEMPLATE,
 } from './memorial-template';
+import { SPECIAL_MEETING_TYPE } from '../common/week-rules';
+import { Congregation } from '../entities/congregation.entity';
+import type { SupportedLanguage } from '../common/i18n/supported-languages';
 import { refusal } from '../common/errors/refusal';
 
 export interface MemorialSheet {
   event: {
     id: string;
+    /** 'memorial' or 'special_meeting' (R-12) — one machinery for both. */
+    type: string;
     date: string;
     time: string | null;
     address: string | null;
@@ -41,6 +48,13 @@ export interface MemorialSheet {
     theme: string | null;
     themeUrl: string | null;
     publishedAt: string | null;
+    // A special meeting only (R-12); null / empty for the Memorial.
+    parentEventId: string | null;
+    replacesKind: string | null;
+    translateTo: string | null;
+    invited: string[];
+    cleaningAfter: boolean;
+    note: string | null;
   };
   items: MemorialItem[];
   /** False once the evening has passed: read it, do not rewrite it. */
@@ -79,10 +93,46 @@ export class MemorialService {
     specialEventId: string,
   ): Promise<SpecialEvent> {
     const event = await this.eventsRepo.findOne({
-      where: { id: specialEventId, congregationId, type: 'memorial' },
+      where: {
+        id: specialEventId,
+        congregationId,
+        type: In(['memorial', SPECIAL_MEETING_TYPE]),
+      },
     });
     if (!event) throw new NotFoundException('Memorial not found');
     return event;
+  }
+
+  /** The kind of meeting the sheet's duties are kept under. */
+  private static dutyKindOf(event: SpecialEvent): EventType {
+    return event.type === SPECIAL_MEETING_TYPE
+      ? EventType.SPECIAL
+      : EventType.MEMORIAL;
+  }
+
+  private static eventView(
+    event: SpecialEvent,
+    withTheme: boolean,
+  ): MemorialSheet['event'] {
+    return {
+      id: event.id,
+      type: event.type ?? 'memorial',
+      date: event.date,
+      time: event.time ?? null,
+      address: event.address ?? null,
+      elsewhere: event.elsewhere ?? false,
+      theme: withTheme ? event.memorialTheme : null,
+      themeUrl: withTheme ? event.memorialThemeUrl : null,
+      publishedAt: withTheme
+        ? (event.memorialPublishedAt?.toISOString() ?? null)
+        : null,
+      parentEventId: event.parentEventId ?? null,
+      replacesKind: event.replacesKind ?? null,
+      translateTo: event.translateTo ?? null,
+      invited: event.invited ?? [],
+      cleaningAfter: event.cleaningAfter ?? true,
+      note: event.type === SPECIAL_MEETING_TYPE ? (event.note ?? null) : null,
+    };
   }
 
   /**
@@ -138,16 +188,7 @@ export class MemorialService {
     const over = event.endDate ?? event.date;
     if (!event.memorialPublishedAt && !planner) {
       return {
-        event: {
-          id: event.id,
-          date: event.date,
-          time: event.time ?? null,
-          address: event.address ?? null,
-          elsewhere: event.elsewhere ?? false,
-          theme: null,
-          themeUrl: null,
-          publishedAt: null,
-        },
+        event: MemorialService.eventView(event, false),
         items: [],
         editable: false,
         preparing: true,
@@ -158,16 +199,7 @@ export class MemorialService {
       order: { section: 'ASC', sortOrder: 'ASC' },
     });
     return {
-      event: {
-        id: event.id,
-        date: event.date,
-        time: event.time ?? null,
-        address: event.address ?? null,
-        elsewhere: event.elsewhere ?? false,
-        theme: event.memorialTheme,
-        themeUrl: event.memorialThemeUrl,
-        publishedAt: event.memorialPublishedAt?.toISOString() ?? null,
-      },
+      event: MemorialService.eventView(event, true),
       items,
       editable: over >= (await this.clock.todayFor(congregationId)),
       preparing: false,
@@ -194,6 +226,31 @@ export class MemorialService {
       where: { congregationId, specialEventId },
     });
     if (existing > 0) return this.sheet(congregationId, specialEventId);
+
+    // A special meeting starts from its own sheet (R-12): there is no «last
+    // year's» to carry, each visit's talk is its own.
+    if (event.type === SPECIAL_MEETING_TYPE) {
+      const lang = await this.languageOf(congregationId);
+      const rows = SPECIAL_TEMPLATE.filter(
+        (l) => l.partKey !== SPECIAL_PART.INTERPRETER || !!event.translateTo,
+      ).map((l, i) => ({
+        section: MEMORIAL_SECTION.PROGRAMME,
+        partKey: l.partKey,
+        label: l.label[lang],
+        sortOrder: i,
+        durationMinutes: l.minutes,
+        congregationId,
+        specialEventId,
+      }));
+      await this.repo.save(rows.map((r) => this.repo.create(r)));
+      await this.auditLog.logCreate({
+        tenantId: congregationId,
+        entityType: 'memorial_item',
+        entityId: specialEventId,
+        after: { from: 'special_template', lines: rows.length },
+      });
+      return this.sheet(congregationId, specialEventId);
+    }
 
     const previous = await this.findPreviousMemorial(congregationId, event);
     const rows = previous
@@ -224,6 +281,15 @@ export class MemorialService {
     });
 
     return this.sheet(congregationId, specialEventId);
+  }
+
+  /** The congregation's own language, for the first sheet's words. */
+  private async languageOf(congregationId: string): Promise<SupportedLanguage> {
+    const c = await this.repo.manager.findOne(Congregation, {
+      where: { id: congregationId },
+      select: { id: true, language: true },
+    });
+    return coerceLanguage(c?.language);
   }
 
   /** The most recent Memorial before this one that actually has a programme. */
@@ -291,6 +357,7 @@ export class MemorialService {
       label: string;
       partKey?: string | null;
       note?: string | null;
+      durationMinutes?: number | null;
     },
     actorUserId?: string,
   ): Promise<MemorialItem> {
@@ -308,6 +375,7 @@ export class MemorialService {
       partKey: input.partKey ?? null,
       label: input.label,
       note: input.note ?? null,
+      durationMinutes: input.durationMinutes ?? null,
       sortOrder: (last?.sortOrder ?? -1) + 1,
     });
     const saved = await this.repo.save(entity);
@@ -330,6 +398,7 @@ export class MemorialService {
       personText?: string | null;
       songNumber?: number | null;
       note?: string | null;
+      durationMinutes?: number | null;
     },
     actorUserId?: string,
   ): Promise<MemorialItem> {
@@ -350,6 +419,8 @@ export class MemorialService {
     if (input.personText !== undefined) item.personText = input.personText;
     if (input.songNumber !== undefined) item.songNumber = input.songNumber;
     if (input.note !== undefined) item.note = input.note;
+    if (input.durationMinutes !== undefined)
+      item.durationMinutes = input.durationMinutes;
 
     const saved = await this.repo.save(item);
     await this.auditLog.logUpdate({
@@ -359,14 +430,26 @@ export class MemorialService {
       actorUserId,
       before,
       after: saved,
-      fields: ['label', 'publisherId', 'personText', 'songNumber', 'note'],
+      fields: [
+        'label',
+        'publisherId',
+        'personText',
+        'songNumber',
+        'note',
+        'durationMinutes',
+      ],
     });
     if ((before.publisherId ?? null) !== (saved.publisherId ?? null)) {
-      await this.tellChange(congregationId, mondayOf(event.date), {
-        added: saved.publisherId ?? null,
-        removed: before.publisherId ?? null,
-        label: saved.label,
-      });
+      await this.tellChange(
+        congregationId,
+        mondayOf(event.date),
+        {
+          added: saved.publisherId ?? null,
+          removed: before.publisherId ?? null,
+          label: saved.label,
+        },
+        MemorialService.dutyKindOf(event),
+      );
     }
     return saved;
   }
@@ -502,7 +585,7 @@ export class MemorialService {
       });
       // Fire-and-forget, as with the schedule: a push that fails must not
       // undo a publication that succeeded.
-      void this.tell(congregationId, event, 'memorialPublished');
+      void this.tell(congregationId, event, 'published');
     }
     return this.sheet(congregationId, specialEventId);
   }
@@ -558,7 +641,7 @@ export class MemorialService {
       where: {
         congregationId,
         weekStartDate: mondayOf(event.date),
-        eventType: EventType.MEMORIAL,
+        eventType: MemorialService.dutyKindOf(event),
       },
       order: { sortOrder: 'ASC' },
     });
@@ -580,8 +663,16 @@ export class MemorialService {
   private async tell(
     congregationId: string,
     event: SpecialEvent,
-    kind: 'memorialPublished' | 'memorialTomorrow',
+    moment: 'published' | 'tomorrow',
   ): Promise<void> {
+    const special = event.type === SPECIAL_MEETING_TYPE;
+    const kind = special
+      ? moment === 'published'
+        ? 'specialPublished'
+        : 'specialTomorrow'
+      : moment === 'published'
+        ? 'memorialPublished'
+        : 'memorialTomorrow';
     try {
       const byPublisher = await this.sheetAssignees(congregationId, event);
       if (byPublisher.size === 0) return;
@@ -620,10 +711,7 @@ export class MemorialService {
           kind: 'memorial',
           key: `memorial:${event.id}:${kind}:${publisher.userId}`,
           data: {
-            type:
-              kind === 'memorialPublished'
-                ? 'memorial_published'
-                : 'memorial_tomorrow',
+            type: `${special ? 'special' : 'memorial'}_${moment}`,
             weekStartDate: mondayOf(event.date),
             specialEventId: event.id,
           },
@@ -693,11 +781,16 @@ export class MemorialService {
       removed: string | null;
       label: string;
     },
+    meeting: EventType = EventType.MEMORIAL,
   ): Promise<void> {
     try {
       if (change.added === change.removed) return;
+      const special = meeting === EventType.SPECIAL;
       const events = await this.eventsRepo.find({
-        where: { congregationId, type: 'memorial' },
+        where: {
+          congregationId,
+          type: special ? SPECIAL_MEETING_TYPE : 'memorial',
+        },
       });
       const event = events.find((e) => mondayOf(e.date) === weekStartDate);
       if (!event?.memorialPublishedAt) return;
@@ -712,8 +805,8 @@ export class MemorialService {
       const userOf = new Map(cards.map((c) => [c.id, c.userId]));
       const stamp = Math.floor(Date.now() / 10_000).toString(36);
       for (const [publisherId, kind] of [
-        [change.added, 'memorialAssigned'],
-        [change.removed, 'memorialRemoved'],
+        [change.added, special ? 'specialAssigned' : 'memorialAssigned'],
+        [change.removed, special ? 'specialRemoved' : 'memorialRemoved'],
       ] as const) {
         const userId = publisherId ? userOf.get(publisherId) : null;
         if (!userId) continue;
@@ -732,9 +825,9 @@ export class MemorialService {
             parts: change.label,
           }),
           kind: 'memorial',
-          key: `memorial:${event.id}:${kind === 'memorialAssigned' ? 'add' : 'off'}:${stamp}:${userId}`,
+          key: `memorial:${event.id}:${kind.endsWith('Assigned') ? 'add' : 'off'}:${stamp}:${userId}`,
           data: {
-            type: 'memorial_published',
+            type: special ? 'special_published' : 'memorial_published',
             weekStartDate: mondayOf(event.date),
             specialEventId: event.id,
           },
@@ -765,7 +858,10 @@ export class MemorialService {
     const from = todayIn(new Date(now.getTime() - 86400000), 'UTC');
     const to = todayIn(new Date(now.getTime() + 2 * 86400000), 'UTC');
     const upcoming = await this.eventsRepo.find({
-      where: { type: 'memorial', date: Between(from, to) },
+      where: {
+        type: In(['memorial', SPECIAL_MEETING_TYPE]),
+        date: Between(from, to),
+      },
     });
 
     let sent = 0;
@@ -774,7 +870,7 @@ export class MemorialService {
       const tomorrow = todayIn(new Date(now.getTime() + 86400000), timezone);
       if (event.date !== tomorrow) continue;
       if (minutesOfDayIn(now, timezone) < EVENING_BEFORE_HOUR * 60) continue;
-      await this.tell(event.congregationId, event, 'memorialTomorrow');
+      await this.tell(event.congregationId, event, 'tomorrow');
       sent += 1;
     }
     if (sent > 0) this.logger.log(`memorial reminders: ${sent}`);

@@ -76,10 +76,11 @@ describe('WeekRulesService', () => {
     const map = await service.forWeeks('c1', weeks);
 
     expect([...map.keys()]).toEqual(weeks);
-    // Five weeks, still one settings query and five event queries (the
-    // fifth, since 4 November, is the events that change a meeting's hour).
+    // Five weeks, still one settings query and six event queries (the
+    // fifth, since 4 November, is the events that change a meeting's hour;
+    // the sixth, since 10 December, the special meetings — R-12).
     expect(calls.settings).toBe(1);
-    expect(calls.events).toBe(5);
+    expect(calls.events).toBe(6);
   });
 
   it('keys the range by the week starts it was given', async () => {

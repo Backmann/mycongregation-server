@@ -339,9 +339,13 @@ export const PLAN: Record<string, TablePlan> = {
       co_accommodation_publisher_id time_end memorial_published_at
       co_published_at co_noticed_at co_wife_comes
       meeting_mode meeting_time aux_reduced_hours elsewhere
-      cleaning_done_at cleaning_done_by_user_id`),
+      cleaning_done_at cleaning_done_by_user_id
+      parent_event_id replaces_kind translate_to cleaning_after`),
     // What ran out after a general cleaning, typed by a person (R-12).
     remove('cleaning_shortage'),
+    // The congregations invited to a special meeting (special-events R-12):
+    // names of real congregations, typed by a person.
+    remove('invited'),
     {
       title: 'eventTitle',
       time: 'time',
@@ -365,7 +369,7 @@ export const PLAN: Record<string, TablePlan> = {
   ),
   memorial_items: table(
     copy(`id congregation_id special_event_id section part_key sort_order
-      publisher_id song_number created_at updated_at deleted_at`),
+      publisher_id song_number duration_minutes created_at updated_at deleted_at`),
     { label: 'scrub', person_text: 'label:Участник' },
     remove('note'),
   ),

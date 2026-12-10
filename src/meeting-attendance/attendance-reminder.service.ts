@@ -60,6 +60,7 @@ export function attendanceDueText(
       weekend: 'Выходная встреча сегодня ещё не внесена.',
       memorial: 'Вечеря воспоминания сегодня ещё не внесена.',
       memorialYesterday: 'Вчерашняя Вечеря воспоминания ещё не внесена.',
+      special: 'Специальная встреча сегодня ещё не внесена.',
     },
     de: {
       title: 'Anwesenheit der Zusammenkunft',
@@ -70,6 +71,7 @@ export function attendanceDueText(
       memorial: 'Das Gedächtnismahl ist heute noch nicht eingetragen.',
       memorialYesterday:
         'Das Gedächtnismahl von gestern ist noch nicht eingetragen.',
+      special: 'Die Sonderzusammenkunft ist heute noch nicht eingetragen.',
     },
     en: {
       title: 'Meeting attendance',
@@ -77,6 +79,7 @@ export function attendanceDueText(
       weekend: 'Today’s weekend meeting has not been recorded yet.',
       memorial: 'Today’s Memorial has not been recorded yet.',
       memorialYesterday: 'Yesterday’s Memorial has not been recorded yet.',
+      special: 'Today’s special meeting has not been recorded yet.',
     },
   }[lang] ?? {
     title: 'Посещаемость встречи',
@@ -84,15 +87,18 @@ export function attendanceDueText(
     weekend: 'Выходная встреча сегодня ещё не внесена.',
     memorial: 'Вечеря воспоминания сегодня ещё не внесена.',
     memorialYesterday: 'Вчерашняя Вечеря воспоминания ещё не внесена.',
+    special: 'Специальная встреча сегодня ещё не внесена.',
   };
   const body =
-    kind === EventType.MEMORIAL
-      ? yesterday
-        ? T.memorialYesterday
-        : T.memorial
-      : kind === EventType.MIDWEEK
-        ? T.midweek
-        : T.weekend;
+    kind === EventType.SPECIAL
+      ? T.special
+      : kind === EventType.MEMORIAL
+        ? yesterday
+          ? T.memorialYesterday
+          : T.memorial
+        : kind === EventType.MIDWEEK
+          ? T.midweek
+          : T.weekend;
   return { title: T.title, body };
 }
 

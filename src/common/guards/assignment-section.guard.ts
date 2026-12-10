@@ -46,6 +46,12 @@ export const EVENT_TYPE_RESPONSIBILITY: Record<
     ResponsibilityType.BODY_COORDINATOR,
     ResponsibilityType.BODY_COORDINATOR_ASSISTANT,
   ],
+  // A special meeting is the body coordinator's, as the Memorial is
+  // (Lionel, 10 December 2026).
+  [EventType.SPECIAL]: [
+    ResponsibilityType.BODY_COORDINATOR,
+    ResponsibilityType.BODY_COORDINATOR_ASSISTANT,
+  ],
   [EventType.CLEANING]: [ResponsibilityType.CLEANING_COORDINATOR],
   [EventType.AV_DUTY]: [
     ResponsibilityType.DUTIES_COORDINATOR,

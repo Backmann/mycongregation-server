@@ -3,6 +3,8 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { MemorialService } from './memorial.service';
 import { MemorialController } from './memorial.controller';
+import { SpecialMeetingService } from './special-meeting.service';
+import { SpecialMeetingController } from './special-meeting.controller';
 import { MemorialItem } from '../entities/memorial-item.entity';
 import { SpecialEvent } from '../entities/special-event.entity';
 import { Duty } from '../entities/duty.entity';
@@ -26,11 +28,12 @@ import { CongregationClockModule } from '../common/congregation-clock.module';
     CongregationClockModule,
     NotificationsModule,
   ],
-  controllers: [MemorialController],
+  controllers: [MemorialController, SpecialMeetingController],
   providers: [
     MemorialService,
+    SpecialMeetingService,
     { provide: MEMORIAL_CHANGES, useExisting: MemorialService },
   ],
-  exports: [MemorialService, MEMORIAL_CHANGES],
+  exports: [MemorialService, SpecialMeetingService, MEMORIAL_CHANGES],
 })
 export class MemorialModule {}

@@ -1,3 +1,4 @@
+import { SPECIAL_MEETING_TYPE } from '../common/week-rules';
 import { SupportedLanguage } from '../common/i18n/supported-languages';
 import { inviteesOf } from './invitations';
 import {
@@ -246,6 +247,14 @@ function effectOf(
   }
   if (e.type === 'memorial') {
     return memorialTakesKind(e.date) === 'weekend'
+      ? s.memorialInsteadWeekend
+      : s.memorialInsteadMidweek;
+  }
+  // A special meeting standing in for one of the week's (R-12) — the same
+  // words: they name no event.
+  const kind = (e as { replacesKind?: string | null }).replacesKind;
+  if (e.type === SPECIAL_MEETING_TYPE && kind) {
+    return kind === 'weekend'
       ? s.memorialInsteadWeekend
       : s.memorialInsteadMidweek;
   }

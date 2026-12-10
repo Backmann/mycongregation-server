@@ -4,7 +4,12 @@ import { Repository } from 'typeorm';
 import { MeetingSettings } from '../entities/meeting-settings.entity';
 import { SpecialEvent } from '../entities/special-event.entity';
 import { MeetingMove } from '../entities/meeting-move.entity';
-import { weekRules, WeekEvent, WeekRules } from './week-rules';
+import {
+  SPECIAL_MEETING_TYPE,
+  weekRules,
+  WeekEvent,
+  WeekRules,
+} from './week-rules';
 
 /**
  * THE WEEK'S RULES, FETCHED ONCE.
@@ -51,6 +56,11 @@ export interface WeekRulesContext {
    * contexts specs build by hand; the loader always fills it.
    */
   moves?: MeetingMove[];
+  /**
+   * Special meetings (special-events R-12). Optional for the contexts specs
+   * build by hand; the loader always fills it.
+   */
+  specials?: SpecialEvent[];
 }
 
 /**
@@ -73,28 +83,34 @@ export async function loadWeekRulesContext(
     where: { congregationId },
     order: { effectiveFrom: 'ASC' },
   });
-  const [visits, cancelling, memorials, flagged, changed] = await Promise.all([
-    eventsRepo.find({
-      where: { congregationId, type: 'circuit_overseer_visit' },
-    }),
-    // Events that REPLACE the congregation's own meetings. A circuit visit is
-    // deliberately not among them: it moves a meeting, it does not cancel one.
-    eventsRepo.find({
-      where: [
-        { congregationId, type: 'regional_convention' },
-        { congregationId, type: 'circuit_assembly' },
-      ],
-    }),
-    // The Memorial replaces ONE of that week's meetings, chosen by the kind
-    // of day it falls on — not by "the meeting on the same day".
-    eventsRepo.find({ where: { congregationId, type: 'memorial' } }),
-    // Anything marked by hand as «в этот день обычной встречи нет». Fetched by
-    // the FLAG rather than by a type, because that is the whole point of it:
-    // it exists for events that have no rule of their own.
-    eventsRepo.find({ where: { congregationId, replacesMeeting: true } }),
-    // A meeting kept «with changes» may begin at another hour.
-    eventsRepo.find({ where: { congregationId, meetingMode: 'changed' } }),
-  ]);
+  const [visits, cancelling, memorials, flagged, changed, specials] =
+    await Promise.all([
+      eventsRepo.find({
+        where: { congregationId, type: 'circuit_overseer_visit' },
+      }),
+      // Events that REPLACE the congregation's own meetings. A circuit visit is
+      // deliberately not among them: it moves a meeting, it does not cancel one.
+      eventsRepo.find({
+        where: [
+          { congregationId, type: 'regional_convention' },
+          { congregationId, type: 'circuit_assembly' },
+        ],
+      }),
+      // The Memorial replaces ONE of that week's meetings, chosen by the kind
+      // of day it falls on — not by "the meeting on the same day".
+      eventsRepo.find({ where: { congregationId, type: 'memorial' } }),
+      // Anything marked by hand as «в этот день обычной встречи нет». Fetched by
+      // the FLAG rather than by a type, because that is the whole point of it:
+      // it exists for events that have no rule of their own.
+      eventsRepo.find({ where: { congregationId, replacesMeeting: true } }),
+      // A meeting kept «with changes» may begin at another hour.
+      eventsRepo.find({ where: { congregationId, meetingMode: 'changed' } }),
+      // A special meeting of a visit (R-12): a gathering of its own, which
+      // may stand in for one of the week's meetings.
+      eventsRepo.find({
+        where: { congregationId, type: SPECIAL_MEETING_TYPE },
+      }),
+    ]);
   const moves = await movesOf(settingsRepo, congregationId);
 
   // Sorted here rather than trusted from the query, so that a future change
@@ -115,6 +131,7 @@ export async function loadWeekRulesContext(
     flagged,
     changed,
     moves,
+    specials,
   };
 }
 
@@ -181,6 +198,7 @@ export function rulesFromContext(
     // Only for the hour (timeOf). Their own type and flag go with them, so
     // the visit, congress and flag rules read them exactly as before.
     ...changedEvents(ctx),
+    ...(ctx.specials ?? []).map((e) => ({ ...e, type: SPECIAL_MEETING_TYPE })),
   ];
   return weekRules({
     weekStart,

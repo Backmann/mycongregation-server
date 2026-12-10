@@ -139,6 +139,36 @@ export class SpecialEvent {
   @Column({ type: 'varchar', length: 10, default: 'usual' })
   meetingMode!: MeetingMode;
 
+  // ---- A special meeting only (special-events R-12, 10 December 2026) ----
+
+  /** The visit this special meeting belongs to. */
+  @Column({ type: 'uuid', name: 'parent_event_id', nullable: true })
+  parentEventId!: string | null;
+
+  /**
+   * 'midweek' / 'weekend': it stands in for that meeting of its week; null:
+   * an extra meeting, the week's own meetings as usual.
+   */
+  @Column({
+    type: 'varchar',
+    length: 10,
+    name: 'replaces_kind',
+    nullable: true,
+  })
+  replacesKind!: 'midweek' | 'weekend' | null;
+
+  /** The language the talk is interpreted into, as written; null — none. */
+  @Column({ type: 'varchar', length: 40, name: 'translate_to', nullable: true })
+  translateTo!: string | null;
+
+  /** The congregations invited, as written. */
+  @Column({ type: 'jsonb', nullable: true })
+  invited!: string[] | null;
+
+  /** The week's after-meeting group cleans after it. */
+  @Column({ type: 'boolean', name: 'cleaning_after', default: true })
+  cleaningAfter!: boolean;
+
   /** «С изменениями»: что меняется, словами. */
   @Column({ type: 'text', nullable: true })
   meetingNote!: string | null;

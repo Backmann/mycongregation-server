@@ -89,6 +89,12 @@ export interface AttendanceMonth {
   memorial: AttendanceRow[];
   memorialTotal: number;
   /**
+   * Extra special meetings of the month (R-12): their figures, apart from
+   * the S-3 — never in its averages.
+   */
+  special: AttendanceRow[];
+  specialTotal: number;
+  /**
    * Meetings of the month that took place and still have no figure — the
    * month's average is then built on fewer meetings than it had, and every
    * sheet that reads it says so (31 October 2026).
@@ -701,27 +707,33 @@ export class MeetingAttendanceService {
   ): Promise<
     {
       date: string;
-      kind: 'midweek' | 'weekend' | 'memorial';
+      kind: 'midweek' | 'weekend' | 'memorial' | 'special';
       time: string | null;
+      /** False: nobody cleans after it (a special meeting held elsewhere). */
+      cleaning: boolean;
     }[]
   > {
     const ctx = await this.weekContext(tenantId);
     if (!ctx) return [];
     const out: {
       date: string;
-      kind: 'midweek' | 'weekend' | 'memorial';
+      kind: 'midweek' | 'weekend' | 'memorial' | 'special';
       time: string | null;
+      cleaning: boolean;
     }[] = this.meetingsOfWeek(weekStart, ctx).map((m) => ({
       date: m.date,
       kind:
         m.eventType === EventType.MEMORIAL
           ? 'memorial'
-          : m.eventType === EventType.MIDWEEK
-            ? 'midweek'
-            : 'weekend',
+          : m.eventType === EventType.SPECIAL
+            ? 'special'
+            : m.eventType === EventType.MIDWEEK
+              ? 'midweek'
+              : 'weekend',
       // Null on purpose: the hour of an ordinary meeting comes from the
       // settings version in force, which the caller already has.
       time: null,
+      cleaning: true,
     }));
 
     // The Memorial arrives with the meetings now — `meetingsOfWeek` asks about
@@ -741,9 +753,24 @@ export class MeetingAttendanceService {
     // hour (27 September — a branch representative's visit); whoever reminds
     // people must use it. Asked of the one implementation, which falls back
     // to the settings — the caller no longer needs to.
+    // A special meeting (R-12) — extra or standing in for one of the week's —
+    // brings its own hour, and says whether the group cleans after it.
+    const special = (ctx.specials ?? []).find(
+      (e) => e.date >= weekStart && e.date <= weekEnd,
+    );
     const version = versionForWeek(ctx.versions, weekStart);
     for (const g of out) {
       if (g.kind === 'memorial') continue;
+      if (
+        special &&
+        g.date === special.date &&
+        isSpecialGathering(g, special)
+      ) {
+        g.time = special.time ? special.time.slice(0, 5) : null;
+        g.cleaning = special.cleaningAfter !== false;
+        continue;
+      }
+      if (g.kind === 'special') continue;
       g.time = meetingTimeOn(
         g.date,
         g.kind,
@@ -781,6 +808,17 @@ export class MeetingAttendanceService {
       const memorial = ctx.memorials.find((e) => e.date === date);
       if (memorial) return memorial.time ?? null;
     }
+    // A special meeting's own hour (R-12) — counted as itself, or as the
+    // meeting of the week it stands in for, on its own day.
+    const special = (ctx.specials ?? []).find((e) => e.date === date);
+    if (
+      special &&
+      (kind === EventType.SPECIAL ||
+        (special.replacesKind ?? null) === String(kind))
+    ) {
+      return special.time ? special.time.slice(0, 5) : null;
+    }
+    if (kind === EventType.SPECIAL) return null;
     // One answer for every reader: common/week-rules.ts (4 November 2026).
     return meetingTimeOn(
       date,
@@ -823,6 +861,23 @@ export class MeetingAttendanceService {
     );
     if (memorial) {
       out.push({ date: memorial.date, eventType: EventType.MEMORIAL });
+    }
+
+    // A special meeting of a visit (R-12, Lionel 10 December 2026). An EXTRA
+    // one is counted under its own kind, apart from the S-3 — the week's
+    // meetings are held and counted as usual. One standing in for a meeting
+    // IS that meeting of the week: counted under its kind, on its own day, so
+    // the week of the S-3 has no hole where the congregation did meet.
+    if (rules.special) {
+      out.push({
+        date: rules.special.date,
+        eventType:
+          rules.specialTakes === 'midweek'
+            ? EventType.MIDWEEK
+            : rules.specialTakes === 'weekend'
+              ? EventType.WEEKEND
+              : EventType.SPECIAL,
+      });
     }
     return out.sort((a, b) => a.date.localeCompare(b.date));
   }
@@ -1054,6 +1109,7 @@ export class MeetingAttendanceService {
       const mw = summarise(midweek);
       const we = summarise(weekend);
       const me = summarise(memorial);
+      const special = inMonth.filter((r) => r.eventType === EventType.SPECIAL);
       months.push({
         month: `${key}-01`,
         midweek,
@@ -1067,6 +1123,8 @@ export class MeetingAttendanceService {
         // and a number that always equals the total only invites doubt about
         // which of the two to read.
         memorialTotal: me.total,
+        special,
+        specialTotal: summarise(special).total,
         midweekMissing: midweek.filter((r) => !r.recorded).length,
         weekendMissing: weekend.filter((r) => !r.recorded).length,
         midweekOnlineAverage: mw.online,
@@ -1247,4 +1305,12 @@ function summarise(rows: AttendanceRow[]): {
         )
       : null,
   };
+}
+
+/** Whether a gathering of the week is the special meeting itself (R-12). */
+function isSpecialGathering(
+  g: { kind: string },
+  special: { replacesKind?: string | null },
+): boolean {
+  return g.kind === 'special' || g.kind === (special.replacesKind ?? '');
 }

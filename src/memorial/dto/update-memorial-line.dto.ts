@@ -36,4 +36,11 @@ export class UpdateMemorialLineDto {
   @IsString()
   @MaxLength(2000)
   note?: string | null;
+
+  /** Minutes the line takes (R-12): 0–240, null — not timed. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(240)
+  durationMinutes?: number | null;
 }

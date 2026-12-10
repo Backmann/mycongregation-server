@@ -652,8 +652,8 @@ describe('MeetingAttendanceService — the Memorial is counted, once', () => {
     ]);
     const out = await svc.gatheringsForWeek('cong-1', '2026-04-06');
     expect(out).toEqual([
-      { date: '2026-04-09', kind: 'midweek', time: null },
-      { date: '2026-04-12', kind: 'weekend', time: '10:00' },
+      { date: '2026-04-09', kind: 'midweek', time: null, cleaning: true },
+      { date: '2026-04-12', kind: 'weekend', time: '10:00', cleaning: true },
     ]);
   });
 });
