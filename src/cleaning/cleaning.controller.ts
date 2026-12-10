@@ -95,8 +95,8 @@ export class CleaningController {
   }
 
   /**
-   * «Убрано», or taken back (cleaning R-06). Permission in the service:
-   * anybody of the assigned group, its leaders, the coordinator, an admin.
+   * «Убрано», or taken back (cleaning R-14). Permission in the service:
+   * the group's overseer or his assistant, the coordinator, an admin.
    */
   @Patch('thorough-done')
   markThoroughDone(

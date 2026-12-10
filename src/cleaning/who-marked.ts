@@ -1,7 +1,6 @@
 import { EntityManager, In } from 'typeorm';
 import { Publisher } from '../entities/publisher.entity';
 import { ServiceGroup } from '../entities/service-group.entity';
-import { User } from '../entities/user.entity';
 
 /**
  * Who said «Убрано» (cleaning R-14, 10 December 2026): a name, and whether
@@ -9,7 +8,10 @@ import { User } from '../entities/user.entity';
  * a word with the group, reads «отметил координатор» on the screens.
  */
 export interface DoneBy {
-  /** The name on his card, else his sign-in name; null when unknown. */
+  /**
+   * The name on his card; null without one — never the sign-in name, which
+   * is half of what signs in, and every member reads these rows (review).
+   */
   name: string | null;
   /** The overseer of the cleaning group or his assistant. */
   leader: boolean;
@@ -33,14 +35,10 @@ export async function whoMarked(
       marked.map((r) => r.serviceGroupId).filter((x): x is string => !!x),
     ),
   ];
-  const [cards, users, groups] = await Promise.all([
+  const [cards, groups] = await Promise.all([
     manager.getRepository(Publisher).find({
       where: { congregationId, userId: In(userIds) },
       select: { id: true, userId: true, displayName: true },
-    }),
-    manager.getRepository(User).find({
-      where: { congregationId, id: In(userIds) },
-      select: { id: true, loginName: true },
     }),
     groupIds.length
       ? manager.getRepository(ServiceGroup).find({
@@ -55,10 +53,9 @@ export async function whoMarked(
   ]);
   for (const r of marked) {
     const card = cards.find((c) => c.userId === r.doneByUserId);
-    const login = users.find((u) => u.id === r.doneByUserId);
     const g = groups.find((x) => x.id === r.serviceGroupId);
     out.set(r.id, {
-      name: card?.displayName ?? login?.loginName ?? null,
+      name: card?.displayName ?? null,
       leader:
         !!card &&
         !!g &&

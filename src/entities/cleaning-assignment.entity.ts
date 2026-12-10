@@ -64,8 +64,9 @@ export class CleaningAssignment {
   thoroughPlannedAt!: Date | null;
 
   /**
-   * «Убрано» (cleaning R-06, 5 December 2026): when somebody of the group
-   * said the weekly cleaning is done, who, and what ran out. THOROUGH only.
+   * «Убрано» (cleaning R-06, 5 December 2026; who may say it: R-14): when
+   * the weekly cleaning was said done, who said it, and what ran out.
+   * THOROUGH only.
    */
   @Column({ type: 'timestamptz', nullable: true })
   doneAt!: Date | null;
