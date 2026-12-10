@@ -380,6 +380,9 @@ export function weekRules(input: {
   );
 
   const replacedBy = (kind: MeetingKind): WeekEvent | null => {
+    // The special meeting stands in for the meeting it names, wherever in
+    // the week it falls (R-12) — the app's replacedBy says the same.
+    if (specialTakes === kind) return special;
     const date = dateOf(kind);
     if (!date) return null;
     return (

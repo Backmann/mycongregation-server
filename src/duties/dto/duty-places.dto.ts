@@ -65,7 +65,8 @@ export class AssignDutyPlaceDto {
   @IsDateString()
   weekStartDate!: string;
 
-  @IsIn([EventType.MIDWEEK, EventType.WEEKEND])
+  // A visit's special meeting (R-12) is filled in the month table too.
+  @IsIn([EventType.MIDWEEK, EventType.WEEKEND, EventType.SPECIAL])
   eventType!: EventType;
 
   @IsEnum(DutyType)

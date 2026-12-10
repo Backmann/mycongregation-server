@@ -666,6 +666,9 @@ export class MemorialService {
     moment: 'published' | 'tomorrow',
   ): Promise<void> {
     const special = event.type === SPECIAL_MEETING_TYPE;
+    // A special meeting still a draft tells nobody anything (R-12): its
+    // people learn of it when it is published.
+    if (special && !event.memorialPublishedAt) return;
     const kind = special
       ? moment === 'published'
         ? 'specialPublished'

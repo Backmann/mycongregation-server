@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, IsNull, Not, Repository } from 'typeorm';
+import { Between, In, IsNull, Not, Repository } from 'typeorm';
 import { SpecialEvent } from '../entities/special-event.entity';
 import { MemorialItem } from '../entities/memorial-item.entity';
 import { Duty } from '../entities/duty.entity';
@@ -15,7 +15,11 @@ import { AuditLogService } from '../audit-log/audit-log.service';
 import { CongregationClock } from '../common/congregation-clock.service';
 import { EventType } from '../common/enums/event-type.enum';
 import { mondayOf } from '../common/week';
-import { SPECIAL_MEETING_TYPE, type MeetingKind } from '../common/week-rules';
+import {
+  addDaysISO,
+  SPECIAL_MEETING_TYPE,
+  type MeetingKind,
+} from '../common/week-rules';
 import {
   loadWeekRulesContext,
   rulesFromContext,
@@ -624,8 +628,27 @@ export class SpecialMeetingService {
       )
       .map((r) => r.id);
     if (ids.length === 0) return;
-    if (removed) await this.events.softDelete({ id: In(ids), congregationId });
-    else await this.events.restore({ id: In(ids), congregationId });
+    if (removed) {
+      await this.events.softDelete({ id: In(ids), congregationId });
+      return;
+    }
+    // Coming back, a meeting whose week has meanwhile got another one stays
+    // removed: one special meeting to a week (review of R-12).
+    const back: string[] = [];
+    for (const r of rows.filter((x) => ids.includes(x.id))) {
+      const week = mondayOf(r.date);
+      const others = await this.events.find({
+        where: {
+          congregationId,
+          type: SPECIAL_MEETING_TYPE,
+          date: Between(week, addDaysISO(week, 6)),
+        },
+      });
+      if (!others.some((o) => o.id !== r.id)) back.push(r.id);
+    }
+    if (back.length) {
+      await this.events.restore({ id: In(back), congregationId });
+    }
   }
 }
 

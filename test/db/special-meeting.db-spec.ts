@@ -315,6 +315,55 @@ describe('a special meeting of a branch visit', () => {
     expect(await outbox()).toBe(before);
   });
 
+  it('review of R-12: the doors around it', async () => {
+    // A draft is not read by id by a publisher either.
+    const v2 = await visit(add(W, 18), add(W, 20));
+    const m2 = await h.as('coord').post('/special-meetings', {
+      visitId: v2,
+      date: add(W, 19),
+      time: '16:00',
+    });
+    expect(m2.status).toBe(201);
+    const id2 = m2.body.event.id as string;
+    expect((await h.as('pub').get(`/special-events/${id2}`)).status).toBe(404);
+    expect((await h.as('coord').get(`/special-events/${id2}`)).status).toBe(
+      200,
+    );
+    // Not made through the generic door.
+    const direct = await h.as('admin').post('/special-events', {
+      type: 'special_meeting',
+      title: 'X',
+      date: add(W, 19),
+    });
+    expect(direct.body.code).toBe('SPECIAL_MEETING_OWN');
+    // The month table may fill its places before its sheet exists.
+    const place = await h.as('coord').post('/duties/assign-place', {
+      weekStartDate: add(W, 14),
+      eventType: 'special',
+      dutyType: 'attendant',
+      ordinal: 0,
+      publisherId: null,
+    });
+    expect([200, 201]).toContain(place.status);
+    // The visit comes back without its meeting when the week has another.
+    await h.as('admin').delete(`/special-events/${v2}`);
+    const v3 = await visit(add(W, 18), add(W, 20));
+    const m3 = await h.as('coord').post('/special-meetings', {
+      visitId: v3,
+      date: add(W, 18),
+      time: '18:00',
+    });
+    expect(m3.status).toBe(201);
+    await h.as('admin').post(`/special-events/${v2}/restore`);
+    const [{ n }] = await h.sql<{ n: number }>(
+      `SELECT count(*)::int AS n FROM special_events
+        WHERE type = 'special_meeting' AND deleted_at IS NULL
+          AND date BETWEEN $1 AND $2`,
+      [add(W, 14), add(W, 20)],
+    );
+    expect(n).toBe(1);
+  });
+
   it('its attendance stays out of the S-3 when it replaces nothing', async () => {
     const v = await visit(add(P1, 4), add(P1, 6));
     // Entered after the fact: the administrator only.

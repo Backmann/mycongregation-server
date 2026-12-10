@@ -679,7 +679,7 @@ export class MeetingAttendanceService {
   async pendingForWeek(
     tenantId: string,
     weekStart: string,
-  ): Promise<{ date: string; eventType: EventType }[]> {
+  ): Promise<{ date: string; eventType: EventType; standIn?: boolean }[]> {
     const ctx = await this.weekContext(tenantId);
     if (!ctx) return [];
     return this.meetingsOfWeek(weekStart, ctx);
@@ -832,7 +832,7 @@ export class MeetingAttendanceService {
   private meetingsOfWeek(
     weekStart: string,
     ctx: WeekContext,
-  ): { date: string; eventType: EventType }[] {
+  ): { date: string; eventType: EventType; standIn?: boolean }[] {
     // The rule itself lives in common/week-rules.ts, named and tested, because
     // it was being answered here AND in the app with two different answers.
     // This method now only translates that answer into the EventType the
@@ -877,6 +877,9 @@ export class MeetingAttendanceService {
             : rules.specialTakes === 'weekend'
               ? EventType.WEEKEND
               : EventType.SPECIAL,
+        // Counted as that meeting, but its programme is not that meeting's:
+        // the workbook import must not fill it (review of R-12).
+        ...(rules.specialTakes ? { standIn: true } : {}),
       });
     }
     return out.sort((a, b) => a.date.localeCompare(b.date));

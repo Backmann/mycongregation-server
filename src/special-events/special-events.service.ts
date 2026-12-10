@@ -562,6 +562,15 @@ export class SpecialEventsService {
     // Not invited: as if there were no such event.
     const [shown] = await this.visibleTo(user, [event]);
     if (!shown) throw new NotFoundException('Special event not found');
+    // A special meeting still a draft is the elders' (R-12), as in the list.
+    if (
+      shown.type === SPECIAL_MEETING_TYPE &&
+      !shown.memorialPublishedAt &&
+      user.role !== UserRole.ADMIN &&
+      user.role !== UserRole.ELDER
+    ) {
+      throw new NotFoundException('Special event not found');
+    }
     return this.present(shown, await this.seesFor(user));
   }
 
@@ -704,6 +713,13 @@ export class SpecialEventsService {
     user?: AuthenticatedUser,
   ): Promise<SpecialEvent> {
     oneOther(dto);
+    // A special meeting is made with its visit, through its own door (R-12).
+    if (dto.type === SPECIAL_MEETING_TYPE) {
+      throw new BadRequestException({
+        code: 'SPECIAL_MEETING_OWN',
+        message: 'A special meeting is changed with the visit it belongs to',
+      });
+    }
     if (user) {
       await this.assertKeeps(user, undefined, dto.type ?? null);
       this.assertSetsReducedHours(user, false, dto.auxReducedHours === true);
@@ -1140,7 +1156,24 @@ export class SpecialEventsService {
     const found = await this.findOne(tenantId, id);
     if (found.type === SPECIAL_MEETING_TYPE && this.specialMeetings) {
       // The journal's «Вернуть» on a special meeting (R-12): its own
-      // restore, its own checks — never the event's announcement.
+      // restore, its own checks — never the event's announcement. Brought
+      // back only by those who write it (review of R-12: this door also
+      // lets in the keepers of narrow kinds of event).
+      if (
+        user &&
+        user.role !== UserRole.ADMIN &&
+        !(await this.holds(user, [
+          ResponsibilityType.BODY_COORDINATOR,
+          ResponsibilityType.BODY_COORDINATOR_ASSISTANT,
+        ]))
+      ) {
+        throw new ForbiddenException(
+          refusal(
+            'NEEDS_RESPONSIBILITY',
+            'Only those who write the meeting bring it back.',
+          ),
+        );
+      }
       await this.specialMeetings.assertRestorable(tenantId, id);
       stopIfDryRun(opts);
       await this.specialMeetings.restore(tenantId, id, user?.id);

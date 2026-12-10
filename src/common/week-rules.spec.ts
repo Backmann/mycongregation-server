@@ -484,6 +484,9 @@ describe('a special meeting of a branch visit (special-events R-12)', () => {
     const r = rules([special('weekend')]);
     expect(r.meetings).toEqual([{ date: '2026-04-09', kind: 'midweek' }]);
     expect(r.specialTakes).toBe('weekend');
+    // The same answer as the app's: it is what replaces the Sunday.
+    expect(r.replacedBy('weekend')?.type).toBe('special_meeting');
+    expect(r.replacedBy('midweek')).toBeNull();
   });
 
   it('is not an event that changes the week by itself', () => {
