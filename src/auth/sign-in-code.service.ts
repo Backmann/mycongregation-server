@@ -473,13 +473,14 @@ export class SignInCodeService {
         en: 'A sign-in was ended',
       }[lang],
       body: {
-        ru: 'Администратор собрания завершил ваш вход на одном из устройств. Здесь вы по-прежнему вошли. Если вы об этом не просили, сообщите ему.',
-        de: 'Der Administrator der Versammlung hat Ihre Anmeldung auf einem Ihrer Geräte beendet. Hier sind Sie weiterhin angemeldet. Wenn Sie das nicht wollten, sagen Sie es ihm.',
-        en: 'The congregation administrator ended your sign-in on one of your devices. You are still signed in here. If you did not ask for this, tell him.',
+        ru: 'Администратор собрания завершил ваш вход на одном из устройств. Если вы об этом не просили, сообщите ему.',
+        de: 'Der Administrator der Versammlung hat Ihre Anmeldung auf einem Ihrer Geräte beendet. Wenn Sie das nicht wollten, sagen Sie es ihm.',
+        en: 'The congregation administrator ended your sign-in on one of your devices. If you did not ask for this, tell him.',
       }[lang],
     });
-    // Said on the devices that remain; the sign-in is ended and journalled
-    // already, a failed notice is not a failure of that.
+    // A push reaches a person's devices, not one chain: the ended phone may
+    // get it too, so it says nothing about «here». The sign-in is ended and
+    // journalled already; a failed notice is not a failure of that.
     try {
       await this.notifications?.notify({
         tenantId: admin.congregationId,

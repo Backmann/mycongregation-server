@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { JwtService } from '@nestjs/jwt';
 import { Harness, PASSWORD, startHarness } from './harness';
+import { addMonths } from '../../src/users/without-login.service';
 
 /**
  * Users screen, release 2 (R-25, 10 December 2026): cards with no sign-in,
@@ -99,6 +100,75 @@ describe('cards with no sign-in and «Вход не нужен» (real database)
     ).toBeNull();
   });
 
+  it('a part as the assistant counts; a draft, a cancelled or a deleted one does not', async () => {
+    await h.sql(
+      `INSERT INTO assignments (congregation_id, week_start_date, event_type, part_key, assistant_publisher_id, status)
+       VALUES ($1, $2, 'midweek', 'starting_conversation', $3, 'published')`,
+      [tenant, monday(3), inna],
+    );
+    await h.sql(
+      `INSERT INTO assignments (congregation_id, week_start_date, event_type, part_key, publisher_id, status, deleted_at)
+       VALUES ($1, $2, 'midweek', 'bible_reading', $3, 'draft', NULL),
+              ($1, $2, 'midweek', 'talk', $3, 'cancelled', NULL),
+              ($1, $2, 'midweek', 'gems', $3, 'published', now())`,
+      [tenant, monday(1), boris],
+    );
+    const r = await list();
+    expect(r.rows.find((x) => x.publisherId === inna)?.nextPartWeek).toBe(
+      monday(3),
+    );
+    expect(
+      r.rows.find((x) => x.publisherId === boris)?.nextPartWeek,
+    ).toBeNull();
+  });
+
+  it('another congregation’s card is not there and cannot be marked', async () => {
+    const [other] = await h.sql<{ id: string }>(
+      `INSERT INTO congregations (name, country, language, timezone) SELECT 'Другое собрание', country, language, timezone FROM congregations LIMIT 1 RETURNING id`,
+    );
+    const [foreign] = await h.sql<{ id: string }>(
+      `INSERT INTO publishers (congregation_id, first_name, last_name, display_name, gender)
+       VALUES ($1, 'Чужой', 'Брат', 'Брат Чужой', 'brother') RETURNING id`,
+      [other.id],
+    );
+    expect(await ids()).not.toContain(foreign.id);
+    expect(
+      (
+        await h
+          .as('admin')
+          .put(`/users/without-login/${foreign.id}/not-needed`, {
+            reason: 'child',
+          })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await h
+          .as('admin')
+          .delete(`/users/without-login/${foreign.id}/not-needed`)
+      ).status,
+    ).toBe(404);
+    const [card] = await h.sql<{ reason: string | null }>(
+      `SELECT login_not_needed_reason AS reason FROM publishers WHERE id = $1`,
+      [foreign.id],
+    );
+    expect(card.reason).toBeNull();
+  });
+
+  it('a group that was deleted is not named', async () => {
+    const [g] = await h.sql<{ id: string }>(
+      `INSERT INTO service_groups (congregation_id, name, deleted_at) VALUES ($1, 'Удалённая', now()) RETURNING id`,
+      [tenant],
+    );
+    const lost = await h.addPublisher({ firstName: 'Без', lastName: 'Группы' });
+    await h.sql(`UPDATE publishers SET service_group_id = $1 WHERE id = $2`, [
+      g.id,
+      lost,
+    ]);
+    const r = await list();
+    expect(r.rows.find((x) => x.publisherId === lost)?.groupName).toBeNull();
+  });
+
   it('only an administrator sees it', async () => {
     expect((await h.as('wl.elder').get('/users/without-login')).status).toBe(
       403,
@@ -124,9 +194,13 @@ describe('cards with no sign-in and «Вход не нужен» (real database)
     const row = after.rows.find((x) => x.publisherId === inna)!;
     expect(row.notNeeded?.reason).toBe('child');
     expect(row.notNeeded?.expired).toBe(false);
-    // A year from today, by the congregation's own calendar.
-    const year = Number(row.notNeeded!.until.slice(0, 4));
-    expect(year).toBeGreaterThanOrEqual(new Date().getUTCFullYear() + 1 - 0);
+    // Twelve months from today, by the congregation's own calendar.
+    const [{ today }] = await h.sql<{ today: string }>(
+      `SELECT to_char((now() AT TIME ZONE c.timezone)::date, 'YYYY-MM-DD') AS today
+         FROM congregations c WHERE c.id = $1`,
+      [tenant],
+    );
+    expect(row.notNeeded!.until).toBe(addMonths(today, 12));
     // The marked ones go last.
     expect(after.rows[after.rows.length - 1].publisherId).toBe(inna);
     const j = await h
@@ -179,6 +253,24 @@ describe('cards with no sign-in and «Вход не нужен» (real database)
     expect(
       (await list()).rows.find((x) => x.publisherId === inna)?.notNeeded,
     ).toBeNull();
+  });
+
+  it('a sign-in linked to the card later takes the mark off too', async () => {
+    const zero = await h.addPublisher({ firstName: 'Ноль', lastName: 'Связь' });
+    await h
+      .as('admin')
+      .put(`/users/without-login/${zero}/not-needed`, { reason: 'declined' })
+      .expect(200);
+    const orphan = await h.addUser({ login: 'wl.orphan', role: 'publisher' });
+    const r = await h
+      .as('admin')
+      .patch(`/users/${orphan}/publisher`, { publisherId: zero });
+    expect(r.status).toBeLessThan(300);
+    const [card] = await h.sql<{ reason: string | null }>(
+      `SELECT login_not_needed_reason AS reason FROM publishers WHERE id = $1`,
+      [zero],
+    );
+    expect(card.reason).toBeNull();
   });
 
   it('access given later takes the mark off with it', async () => {
@@ -244,6 +336,38 @@ describe('an administrator ends one device of somebody else (real database)', ()
           e.detail?.signedOutThere === 1,
       ),
     ).toBe(true);
+  });
+
+  it('somebody else’s sign-in is not found — and his codes stay alive', async () => {
+    await h.addUser({ login: 'one.other', role: 'publisher' });
+    const other = await api()
+      .post('/api/auth/login')
+      .send({ login: 'one.other', password: PASSWORD });
+    const made = await api()
+      .post('/api/auth/sign-in-codes')
+      .set('Authorization', `Bearer ${other.body.accessToken}`);
+    expect(made.status).toBe(201);
+    const r = await h
+      .as('admin')
+      .post(`/users/${user}/sessions/${fidOf(other.body)}/end`);
+    expect(r.status).toBe(404);
+    const st = await api()
+      .get(`/api/auth/sign-in-codes/${made.body.id}`)
+      .set('Authorization', `Bearer ${other.body.accessToken}`);
+    expect(st.body.state).toBe('waiting');
+    expect((await me(other.body.accessToken)).status).toBe(200);
+  });
+
+  it('not one’s own — that is «Где вы вошли»', async () => {
+    const [admin] = await h.sql<{ id: string }>(
+      `SELECT id FROM users WHERE login_name = 'dbtest-admin'`,
+    );
+    const r = await h
+      .as('admin')
+      .post(
+        `/users/${admin.id}/sessions/00000000-0000-4000-8000-000000000000/end`,
+      );
+    expect(r.status).toBe(403);
   });
 
   it('a sign-in that is not his is not found', async () => {

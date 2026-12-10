@@ -82,6 +82,9 @@ const KEPT_PROPS = [
   'displayName',
   'contactsConfirmedAt',
   'contactsConfirmedByUserId',
+  // «Вход не нужен» (R-25): an undone merge gives the mark back.
+  'loginNotNeededReason',
+  'loginNotNeededUntil',
 ] as const;
 const DATE_PROPS = new Set<string>(['contactsConfirmedAt']);
 
@@ -1338,10 +1341,12 @@ export class CardMergeService {
     kept!.userId = null;
     await m.getRepository(Publisher).save(kept!);
     if (finalUser) {
-      await m.query(`UPDATE publishers SET user_id = $1 WHERE id = $2`, [
-        finalUser,
-        B,
-      ]);
+      // A card with a sign-in needs no «Вход не нужен» (R-25).
+      await m.query(
+        `UPDATE publishers SET user_id = $1, login_not_needed_reason = NULL,
+           login_not_needed_until = NULL WHERE id = $2`,
+        [finalUser, B],
+      );
     }
 
     const keptPropsAfter = propsOf(

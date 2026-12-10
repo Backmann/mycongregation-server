@@ -60,6 +60,12 @@ async function endCodesOf(
     .where('used_at IS NULL AND cancelled_at IS NULL');
   if (where.familyId) {
     qb.andWhere('issued_session_id = :familyId', { familyId: where.familyId });
+    // A chain id alone is not enough: «Выйти там» names the person too, and
+    // a chain of somebody else's — another person, another congregation —
+    // must not have his codes called off (review of 10 December 2026).
+    if (where.userId) {
+      qb.andWhere('user_id = :userId', { userId: where.userId });
+    }
   } else if (where.id) {
     qb.andWhere(
       'issued_session_id IN (SELECT family_id FROM refresh_sessions WHERE id = :id)',

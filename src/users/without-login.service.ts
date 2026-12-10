@@ -103,7 +103,8 @@ export class WithoutLoginService {
                   AND (a.publisher_id = p.id OR a.assistant_publisher_id = p.id)
               ) AS next_week
          FROM publishers p
-         LEFT JOIN service_groups g ON g.id = p.service_group_id
+         LEFT JOIN service_groups g
+                ON g.id = p.service_group_id AND g.deleted_at IS NULL
          LEFT JOIN users u ON u.id = p.user_id AND u.deleted_at IS NULL
         WHERE p.congregation_id = $1
           AND p.deleted_at IS NULL
