@@ -25,6 +25,8 @@ const UNDONE_OTHERWISE: Record<string, string> = {
   'publishers DELETE :id/status-override':
     'back to the status the reports give; set again in one step',
   'publishers DELETE :id/pioneer-no-quota': 'the period is written again',
+  'users DELETE without-login/:publisherId/not-needed':
+    '«Вход не нужен» marked again in one step (R-25)',
 };
 
 /** No undo, and why. */

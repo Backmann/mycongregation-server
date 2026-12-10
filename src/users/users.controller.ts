@@ -4,10 +4,12 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Delete,
   Param,
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -18,6 +20,8 @@ import { ChangeLoginNameDto } from './dto/change-login-name.dto';
 import { LinkPublisherDto } from './dto/link-publisher.dto';
 import { UpdateUserRoleDto } from './dto/update-user-role.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
+import { NotNeededDto } from './dto/not-needed.dto';
+import { WithoutLoginService } from './without-login.service';
 import { Roles } from '../common/decorators/roles.decorator';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { UserRole } from '../common/enums/user-role.enum';
@@ -42,7 +46,10 @@ import type { AuthenticatedUser } from '../auth/decorators/current-user.decorato
 @UseGuards(RolesGuard)
 @Roles(UserRole.ADMIN)
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly withoutLogin: WithoutLoginService,
+  ) {}
 
   @Get()
   list(
@@ -50,6 +57,29 @@ export class UsersController {
     @CurrentUser() current: AuthenticatedUser,
   ) {
     return this.usersService.findAllInCongregation(congregationId, current.id);
+  }
+
+  /** Cards with no sign-in, and «Вход не нужен» (users screen, R-25). */
+  @Get('without-login')
+  listWithoutLogin(@TenantId() congregationId: string) {
+    return this.withoutLogin.report(congregationId);
+  }
+
+  @Put('without-login/:publisherId/not-needed')
+  markNotNeeded(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Param('publisherId', ParseUUIDPipe) publisherId: string,
+    @Body() dto: NotNeededDto,
+  ) {
+    return this.withoutLogin.mark(admin, publisherId, dto.reason);
+  }
+
+  @Delete('without-login/:publisherId/not-needed')
+  clearNotNeeded(
+    @CurrentUser() admin: AuthenticatedUser,
+    @Param('publisherId', ParseUUIDPipe) publisherId: string,
+  ) {
+    return this.withoutLogin.clear(admin, publisherId);
   }
 
   @Post()

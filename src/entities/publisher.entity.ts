@@ -223,6 +223,18 @@ export class Publisher {
   @Column({ type: 'timestamptz', nullable: true })
   restoredAt!: Date | null;
 
+  // ---- «Вход не нужен» (users screen, R-25) ----
+  /**
+   * Why this card needs no sign-in: `no_device`, `child` or `declined` —
+   * a word from a list, never free text. Null when not marked.
+   */
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  loginNotNeededReason!: 'no_device' | 'child' | 'declined' | null;
+
+  /** Until this day (the congregation's own) the mark stands; then «look again». */
+  @Column({ type: 'date', nullable: true })
+  loginNotNeededUntil!: string | null;
+
   // ---- Standard ----
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;

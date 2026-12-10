@@ -796,6 +796,8 @@ column publishers.is_deaf
 column publishers.is_imprisoned
 column publishers.last_edited_by_id
 column publishers.last_name
+column publishers.login_not_needed_reason
+column publishers.login_not_needed_until
 column publishers.member_since
 column publishers.middle_name
 column publishers.ministry_start_date

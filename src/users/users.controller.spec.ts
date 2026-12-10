@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { Reflector } from '@nestjs/core';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
+import { WithoutLoginService } from './without-login.service';
 import { UserRole } from '../common/enums/user-role.enum';
 import { RolesGuard } from '../common/guards/roles.guard';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
@@ -30,7 +31,12 @@ describe('UsersController', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [UsersController],
-      providers: [{ provide: UsersService, useValue: service }, Reflector],
+      providers: [
+        { provide: UsersService, useValue: service },
+        // «Без входа» (R-25) — not what these cases are about.
+        { provide: WithoutLoginService, useValue: {} },
+        Reflector,
+      ],
     })
       // Bypass RolesGuard in controller-level unit tests — guard logic is
       // covered separately in src/common/guards/roles.guard.spec.ts.

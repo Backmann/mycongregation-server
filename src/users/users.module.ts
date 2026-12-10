@@ -9,6 +9,8 @@ import { RefreshSession } from '../entities/refresh-session.entity';
 import { Congregation } from '../entities/congregation.entity';
 import { UsersService } from './users.service';
 import { UsersController } from './users.controller';
+import { WithoutLoginService } from './without-login.service';
+import { CongregationClockModule } from '../common/congregation-clock.module';
 import { AuditLogModule } from '../audit-log/audit-log.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 
@@ -18,9 +20,11 @@ import { NotificationsModule } from '../notifications/notifications.module';
     AuditLogModule,
     // An administrator made or unmade is said to those responsible (6 December 2026).
     NotificationsModule,
+    // «Today» for the «Вход не нужен» year is the congregation's own (R-25).
+    CongregationClockModule,
   ],
   controllers: [UsersController],
-  providers: [UsersService],
+  providers: [UsersService, WithoutLoginService],
   exports: [UsersService],
 })
 export class UsersModule {}

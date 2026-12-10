@@ -1131,6 +1131,9 @@ export class PublishersService {
       { cardAppointment: publisher.appointment },
     );
     publisher.userId = created.id;
+    // A card with a sign-in needs no «Вход не нужен» (R-25).
+    publisher.loginNotNeededReason = null;
+    publisher.loginNotNeededUntil = null;
     await this.publishersRepo.save(publisher);
 
     // The people who were already using this mailbox learn about it now, from
