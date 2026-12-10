@@ -169,6 +169,17 @@ describe('cards with no sign-in and «Вход не нужен» (real database)
     expect(r.rows.find((x) => x.publisherId === lost)?.groupName).toBeNull();
   });
 
+  it('the users list says who is a pioneer', async () => {
+    await h.sql(
+      `UPDATE publishers SET pioneer_type = 'regular' WHERE id = $1`,
+      [withLogin],
+    );
+    const r = await h.as('admin').get('/users');
+    const rows = r.body as { publisherId: string | null; pioneer?: boolean }[];
+    expect(rows.find((x) => x.publisherId === withLogin)?.pioneer).toBe(true);
+    expect(rows.filter((x) => x.pioneer).length).toBe(1);
+  });
+
   it('only an administrator sees it', async () => {
     expect((await h.as('wl.elder').get('/users/without-login')).status).toBe(
       403,

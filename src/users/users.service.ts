@@ -29,6 +29,7 @@ import { Gender } from '../common/enums/gender.enum';
 import { CalendarFeed } from '../entities/calendar-feed.entity';
 import { RefreshSession } from '../entities/refresh-session.entity';
 import { Congregation } from '../entities/congregation.entity';
+import { PioneerType } from '../common/enums/pioneer-type.enum';
 import { PublisherAppointment } from '../common/enums/publisher-appointment.enum';
 import { UserRole } from '../common/enums/user-role.enum';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -98,6 +99,11 @@ export interface PublicUser {
   publisherId: string | null;
   /** The name on that card — whose account this is. Null without a card. */
   publisherName: string | null;
+  /**
+   * A regular, special or missionary pioneer — said on the users list
+   * (R-25). Only on the list; absent elsewhere.
+   */
+  pioneer?: boolean;
   /**
    * The last time this account was turned away, when that was AFTER the last
    * time it got in — and which of the reasons. Null otherwise.
@@ -579,6 +585,8 @@ export class UsersService {
         // Whose account this is. The list named accounts by what is typed to
         // sign in — and «кому помочь» is a question about a person.
         'p.displayName',
+        // «Пионер» beside the name on the users list (R-25).
+        'p.pioneerType',
       ])
       .where('p.congregation_id = :cid', { cid: congregationId })
       .andWhere('p.user_id IS NOT NULL')
@@ -587,7 +595,11 @@ export class UsersService {
     const cardByUser = new Map<string, string>();
     const genderByUser = new Map<string, Gender>();
     const nameByUser = new Map<string, string>();
+    const pioneers = new Set<string>();
     for (const p of pubs) {
+      if (p.userId && p.pioneerType && p.pioneerType !== PioneerType.NONE) {
+        pioneers.add(p.userId);
+      }
       if (p.userId) {
         apptByUser.set(p.userId, p.appointment);
         cardByUser.set(p.userId, p.id);
@@ -621,6 +633,7 @@ export class UsersService {
         genderByUser.get(u.id) ?? null,
         nameByUser.get(u.id) ?? null,
       );
+      pub.pioneer = pioneers.has(u.id);
       // Presence is recorded for everyone but masked for users who hide it —
       // except when they are viewing their own row.
       if (u.hidePresence && u.id !== viewerUserId) {
