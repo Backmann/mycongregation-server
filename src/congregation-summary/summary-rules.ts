@@ -136,6 +136,7 @@ export interface CleaningRow {
   thoroughPlannedAt: Date | null;
   windows?: number[] | null;
   doneAt?: Date | null;
+  shortage?: string | null;
 }
 
 /**
@@ -147,7 +148,17 @@ export interface WeeklyCleaning {
   plannedAt: string | null;
   windows: number[];
   doneAt: string | null;
-  /** He may choose the day: a leader of the group, the coordinator, admin. */
+  /** What ran out, as the one who said «Убрано» wrote it (R-14). */
+  shortage: string | null;
+  /**
+   * Who said «Убрано», by name — the group sees it, and only the leaders
+   * press the button (R-14). Filled in by the service.
+   */
+  doneBy: { name: string | null; leader: boolean } | null;
+  /**
+   * He may choose the day and say «Убрано»: a leader of the group, the
+   * coordinator, an administrator (R-02, R-14).
+   */
   canPick: boolean;
   /**
    * A general cleaning covers that week (cleaning R-11): the weekly one is
@@ -273,6 +284,8 @@ function weeklyOf(
       : null,
     windows: row.windows ?? [],
     doneAt: row.doneAt ? new Date(row.doneAt).toISOString() : null,
+    shortage: row.doneAt ? (row.shortage ?? null) : null,
+    doneBy: null,
     canPick,
     general: covered.get(row.weekStartDate) ?? null,
   };

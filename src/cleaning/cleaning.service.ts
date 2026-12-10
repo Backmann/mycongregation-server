@@ -39,6 +39,7 @@ import { FillCleaningDto } from './dto/fill-cleaning.dto';
 import { MarkThoroughDoneDto } from './dto/mark-thorough-done.dto';
 import { SpecialEvent } from '../entities/special-event.entity';
 import { GeneralCover, generalWeeks } from './general-cover';
+import { DoneBy, whoMarked } from './who-marked';
 import { GENERAL_CLEANING_TYPE } from '../special-events/event-shape';
 
 /** How far ahead «Заполнить квартал» reaches (cleaning R-05). */
@@ -114,8 +115,11 @@ export interface CleaningWaiting {
   generalMissing: { before: string | null } | null;
 }
 
+/** A row as the screens get it: who said «Убрано», by name (R-14). */
+export type CleaningRowOut = CleaningAssignment & { doneBy: DoneBy | null };
+
 export interface CleaningWeek {
-  assignments: CleaningAssignment[];
+  assignments: CleaningRowOut[];
   /** Round-robin hint for the after-meeting slot (the "next group in turn"). */
   suggestedAfterMeetingGroupId: string | null;
 }
@@ -155,13 +159,16 @@ export class CleaningService {
     congregationId: string,
     weekStart: string,
   ): Promise<CleaningWeek> {
-    const assignments = await this.repo.find({
+    const rows = await this.repo.find({
       where: { congregationId, weekStartDate: weekStart },
       order: { slotType: 'ASC' },
     });
     const suggestedAfterMeetingGroupId =
       await this.suggestNextAfterMeetingGroup(congregationId, weekStart);
-    return { assignments, suggestedAfterMeetingGroupId };
+    return {
+      assignments: await this.withDoneBy(congregationId, rows),
+      suggestedAfterMeetingGroupId,
+    };
   }
 
   /**
@@ -178,19 +185,29 @@ export class CleaningService {
     congregationId: string,
     weekStart: string,
     weekEnd: string,
-  ): Promise<CleaningAssignment[]> {
+  ): Promise<CleaningRowOut[]> {
     if (weekEnd <= weekStart) {
       throw new BadRequestException(
         refusal('SPAN_INVALID', 'weekEnd must be after weekStart.'),
       );
     }
-    return this.repo.find({
+    const rows = await this.repo.find({
       where: {
         congregationId,
         weekStartDate: And(MoreThanOrEqual(weekStart), LessThan(weekEnd)),
       },
       order: { weekStartDate: 'ASC', slotType: 'ASC' },
     });
+    return this.withDoneBy(congregationId, rows);
+  }
+
+  /** Each row with who said «Убрано» (R-14): the coordinator reads it. */
+  private async withDoneBy(
+    congregationId: string,
+    rows: CleaningAssignment[],
+  ): Promise<CleaningRowOut[]> {
+    const by = await whoMarked(this.repo.manager, congregationId, rows);
+    return rows.map((r) => Object.assign(r, { doneBy: by.get(r.id) ?? null }));
   }
 
   /** Groups of a congregation, soft-deleted excluded, ordered by name. */
@@ -601,10 +618,13 @@ export class CleaningService {
   }
 
   /**
-   * «Убрано» — or taken back (cleaning R-06). Anybody of the group says it,
-   * as do its leaders, the coordinator and an administrator; with it, what ran
-   * out, for the coordinator to see. From the first day of the week until two
-   * weeks after: not before the cleaning could have been, not a year later.
+   * «Убрано» — or taken back (cleaning R-14, 10 December 2026; was R-06).
+   * The overseer of the group or his assistant says it — the ones who answer
+   * for the cleaning; the coordinator and an administrator too, after a word
+   * with the group. The rest of the group sees it, and presses nothing. With
+   * it, what ran out, for the coordinator to see. From the first day of the
+   * week until two weeks after: not before the cleaning could have been, not
+   * a year later.
    */
   async markThoroughDone(
     congregationId: string,
@@ -627,18 +647,13 @@ export class CleaningService {
         ),
       );
     }
-    const mine = await this.publisherRepo.findOne({
-      where: { congregationId, userId: user.id },
-      select: { id: true, serviceGroupId: true },
-    });
-    const allowed =
-      (mine && mine.serviceGroupId === slot.serviceGroupId) ||
-      (await this.canPlanThorough(congregationId, slot.serviceGroupId, user));
-    if (!allowed) {
+    if (
+      !(await this.canPlanThorough(congregationId, slot.serviceGroupId, user))
+    ) {
       throw new ForbiddenException(
         refusal(
           'CLEANING_DONE_FORBIDDEN',
-          'Only the group, its leaders or the coordinator can say it is done',
+          "Only the group's overseer, his assistant or the coordinator can say it is done",
         ),
       );
     }

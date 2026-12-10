@@ -1,3 +1,4 @@
+import { whoMarked } from '../cleaning/who-marked';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, MoreThanOrEqual, Not, Repository } from 'typeorm';
@@ -152,6 +153,22 @@ export class CongregationSummaryService {
     return held > 0;
   }
 
+  /** Who said «Убрано» on the own group's weekly cleaning (R-14). */
+  private async withWeeklyDoneBy(
+    tenantId: string,
+    rows: CleaningAssignment[],
+    summary: CleaningSummary,
+  ): Promise<CleaningSummary> {
+    const w = summary.weekly;
+    if (!w?.doneAt) return summary;
+    const row = rows.find(
+      (r) => r.weekStartDate === w.weekStart && r.slotType === 'thorough',
+    );
+    if (!row) return summary;
+    const by = await whoMarked(this.cleaning.manager, tenantId, [row]);
+    return { ...summary, weekly: { ...w, doneBy: by.get(row.id) ?? null } };
+  }
+
   async forUser(
     tenantId: string,
     user: AuthenticatedUser,
@@ -293,21 +310,25 @@ export class CongregationSummaryService {
         readAllAbsences,
         me?.id ?? null,
       ),
-      cleaning: cleaningSummary(
-        cleaningRows.filter((r) => r.weekStartDate < lookaheadEnd),
-        groupName,
-        thisMonday,
-        myGroupId,
-        // The readiness weeks start on this Monday and know, by the week
-        // rules, whether the congregation meets at all.
-        (weeks.find((w) => w.weekStart === thisMonday)?.meetings.length ?? 0) >
-          0,
-        await this.mayPickCleaningDay(tenantId, user, me, groups, myGroupId),
-        await generalWeeks(
-          this.cleaning.manager.getRepository(SpecialEvent),
-          tenantId,
+      cleaning: await this.withWeeklyDoneBy(
+        tenantId,
+        cleaningRows,
+        cleaningSummary(
+          cleaningRows.filter((r) => r.weekStartDate < lookaheadEnd),
+          groupName,
           thisMonday,
-          windowEnd(thisMonday, LOOKAHEAD_WEEKS),
+          myGroupId,
+          // The readiness weeks start on this Monday and know, by the week
+          // rules, whether the congregation meets at all.
+          (weeks.find((w) => w.weekStart === thisMonday)?.meetings.length ??
+            0) > 0,
+          await this.mayPickCleaningDay(tenantId, user, me, groups, myGroupId),
+          await generalWeeks(
+            this.cleaning.manager.getRepository(SpecialEvent),
+            tenantId,
+            thisMonday,
+            windowEnd(thisMonday, LOOKAHEAD_WEEKS),
+          ),
         ),
       ),
       meetingPlace: settings
