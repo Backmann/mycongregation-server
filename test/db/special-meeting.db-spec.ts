@@ -323,7 +323,7 @@ describe('a special meeting of a branch visit', () => {
       date: add(P1, 5),
       time: '16:00',
     });
-    expect(late.body.code).toBe('EVENT_PAST_ADMIN_ONLY');
+    expect(late.body.code).toBe('SPECIAL_MEETING_LATE');
     const m = await h.as('admin').post('/special-meetings', {
       visitId: v,
       date: add(P1, 5),

@@ -275,8 +275,8 @@ export class SpecialMeetingService {
     if (next.date < today && !isAdmin) {
       throw new BadRequestException(
         refusal(
-          'EVENT_PAST_ADMIN_ONLY',
-          'An event that is over is history; only an administrator can enter it',
+          'SPECIAL_MEETING_LATE',
+          'The meeting is over; only an administrator can enter it afterwards',
         ),
       );
     }

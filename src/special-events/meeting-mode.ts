@@ -23,6 +23,9 @@ const OWN_RULE_TYPES = new Set([
   // its keeper, the cleaning coordinator, must not be able to call one off
   // through it.
   'general_cleaning',
+  // A branch visit's special meeting is a meeting itself (R-12): it stands
+  // in for one only when it says so (replacesKind).
+  'special_meeting',
 ]);
 
 /** Whether an event of this kind carries the three-way meeting answer. */
