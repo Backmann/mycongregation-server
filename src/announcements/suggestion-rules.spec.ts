@@ -513,9 +513,9 @@ describe('a special meeting of a visit (special-events R-12)', () => {
     invitedCongregations: ['немецкое собрание'],
   });
 
-  it('a draft is not announced', () => {
+  it('a draft programme does not hold back its announcement (R-13)', () => {
     const got = run([{ ...sm, published: false }], {}, '2027-02-01', 8);
-    expect(got.filter((s) => s.topic === 'special_meeting')).toEqual([]);
+    expect(got.filter((s) => s.topic === 'special_meeting')).toHaveLength(2);
   });
 
   it('weeks ahead and the week before, with the invited named', () => {

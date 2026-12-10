@@ -175,8 +175,6 @@ export class EventNotificationsService {
 
     let sent = 0;
     for (const e of candidates) {
-      // A special meeting not yet published is the elders' draft (R-12).
-      if (e.type === SPECIAL_MEETING_TYPE && !e.memorialPublishedAt) continue;
       const tz = await this.clock.timezoneOf(e.congregationId);
       const tomorrow = todayIn(new Date(now.getTime() + 86400000), tz);
       if (reminderDayOf(e) !== tomorrow) continue;

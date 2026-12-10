@@ -182,19 +182,22 @@ describe('a special meeting of a branch visit', () => {
     expect(del.body.code).toBe('SPECIAL_MEETING_OWN');
   });
 
-  it('a draft is hidden from a publisher until published', async () => {
+  it("the meeting is everyone's at once; its programme after publication (R-13)", async () => {
     const ids = async () =>
       ((await h.as('pub').get('/special-events')).body as { id: string }[]).map(
         (e) => e.id,
       );
-    expect(await ids()).not.toContain(meetingId);
+    expect(await ids()).toContain(meetingId);
     expect(await ids()).toContain(visitId);
     const onHome = async () =>
       (
         (await h.as('pub').get(`/me/agenda?from=${FRI}&to=${SUN}`)).body
           .items as { id: string }[]
       ).some((i) => i.id === `event:${meetingId}`);
-    expect(await onHome()).toBe(false);
+    expect(await onHome()).toBe(true);
+    // The programme is still being prepared for him.
+    const sheet = await h.as('pub').get(`/memorial/${meetingId}`);
+    expect([sheet.body.preparing, sheet.body.items.length]).toEqual([true, 0]);
     const pub = await h.as('coord').post(`/memorial/${meetingId}/publish`);
     expect([200, 201]).toContain(pub.status);
     expect(await ids()).toContain(meetingId);
@@ -316,7 +319,7 @@ describe('a special meeting of a branch visit', () => {
   });
 
   it('review of R-12: the doors around it', async () => {
-    // A draft is not read by id by a publisher either.
+    // Read by id like any event (R-13).
     const v2 = await visit(add(W, 18), add(W, 20));
     const m2 = await h.as('coord').post('/special-meetings', {
       visitId: v2,
@@ -325,7 +328,7 @@ describe('a special meeting of a branch visit', () => {
     });
     expect(m2.status).toBe(201);
     const id2 = m2.body.event.id as string;
-    expect((await h.as('pub').get(`/special-events/${id2}`)).status).toBe(404);
+    expect((await h.as('pub').get(`/special-events/${id2}`)).status).toBe(200);
     expect((await h.as('coord').get(`/special-events/${id2}`)).status).toBe(
       200,
     );

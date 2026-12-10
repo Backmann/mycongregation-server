@@ -456,17 +456,10 @@ export class SpecialEventsService {
     const rows = await qb.getMany();
     if (!user) return rows;
     const sees = await this.seesFor(user);
-    // A special meeting still a draft is the elders' (R-12): the congregation
-    // learns of it when its programme is published.
-    const planner =
-      user.role === UserRole.ADMIN || user.role === UserRole.ELDER;
-    const shown = rows.filter(
-      (e) =>
-        e.type !== SPECIAL_MEETING_TYPE || planner || !!e.memorialPublishedAt,
-    );
-    return (await this.visibleTo(user, shown)).map((e) =>
-      this.present(e, sees),
-    );
+    // A special meeting is seen by all from the moment it is entered — its
+    // day, hour and place, as the Memorial's (special-events R-13, Lionel
+    // 10 December 2026); only its programme waits for publication.
+    return (await this.visibleTo(user, rows)).map((e) => this.present(e, sees));
   }
 
   async findOne(tenantId: string, id: string): Promise<SpecialEvent> {
@@ -562,15 +555,6 @@ export class SpecialEventsService {
     // Not invited: as if there were no such event.
     const [shown] = await this.visibleTo(user, [event]);
     if (!shown) throw new NotFoundException('Special event not found');
-    // A special meeting still a draft is the elders' (R-12), as in the list.
-    if (
-      shown.type === SPECIAL_MEETING_TYPE &&
-      !shown.memorialPublishedAt &&
-      user.role !== UserRole.ADMIN &&
-      user.role !== UserRole.ELDER
-    ) {
-      throw new NotFoundException('Special event not found');
-    }
     return this.present(shown, await this.seesFor(user));
   }
 

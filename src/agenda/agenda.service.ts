@@ -1018,16 +1018,14 @@ export class AgendaService {
     const events = await this.ds.getRepository(SpecialEvent).find({
       where: { congregationId, type: In([...BIG_EVENT_TYPES]) },
     });
-    const bigSpecials = events.filter(
-      (e) => e.type === SPECIAL_MEETING_TYPE && !!e.memorialPublishedAt,
-    );
+    const bigSpecials = events.filter((e) => e.type === SPECIAL_MEETING_TYPE);
     const bigSpecialMinutes = await this.specialMinutesOf(
       congregationId,
       bigSpecials,
     );
     for (const e of events) {
-      // A special meeting still a draft is the elders' (R-12).
-      if (e.type === SPECIAL_MEETING_TYPE && !e.memorialPublishedAt) continue;
+      // A special meeting is everyone's from the moment it is entered (R-13);
+      // only its lines wait for publication (above).
       // The circuit overseer staying with the person: the same visit, once —
       // as theirs, so it stays in their calendar even with big events
       // switched off (8 November 2026).

@@ -482,9 +482,9 @@ export function suggestionsFrom(input: SuggestionInput): Suggestion[] {
       }
     }
 
-    // A visit's special meeting (special-events R-12), once its programme
-    // is out: weeks ahead, and the week before.
-    if (e.type === SPECIAL_MEETING_TYPE && e.published) {
+    // A visit's special meeting (special-events R-12): weeks ahead, and the
+    // week before — its day and hour are everyone's once entered (R-13).
+    if (e.type === SPECIAL_MEETING_TYPE) {
       const at = when(lang, w, e.date, e.time);
       const place = e.elsewhere ? e.address?.trim() || null : null;
       const invited = e.invitedCongregations?.length
