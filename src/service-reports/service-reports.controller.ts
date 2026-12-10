@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import { ServiceReportsService } from './service-reports.service';
@@ -237,6 +238,45 @@ export class ServiceReportsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.serviceReportsService.getReportCollection(tenantId, user);
+  }
+
+  /** Cards whose reports begin before «in our congregation since» (R-41). */
+  @Get('before-member')
+  beforeMember(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.serviceReportsService.beforeMemberCards(tenantId, user);
+  }
+
+  /** «Всё верно»: the earlier months stay with the old congregation. */
+  @Put('before-member/:publisherId/ok')
+  beforeMemberOk(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('publisherId', ParseUUIDPipe) publisherId: string,
+  ) {
+    return this.serviceReportsService.setMemberSinceChecked(
+      tenantId,
+      user,
+      publisherId,
+      true,
+    );
+  }
+
+  /** Taken back: the card is asked about again. */
+  @Delete('before-member/:publisherId/ok')
+  beforeMemberNotOk(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('publisherId', ParseUUIDPipe) publisherId: string,
+  ) {
+    return this.serviceReportsService.setMemberSinceChecked(
+      tenantId,
+      user,
+      publisherId,
+      false,
+    );
   }
 
   @Get('closure')

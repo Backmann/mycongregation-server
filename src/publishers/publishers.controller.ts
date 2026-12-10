@@ -24,6 +24,7 @@ import {
   PastPioneerSpellDto,
   PioneerNoQuotaDto,
 } from './dto/past-pioneer-spell.dto';
+import { BecomePublisherDto } from './dto/become-publisher.dto';
 import { CorrectPioneerKindDto } from './dto/correct-pioneer-kind.dto';
 import { TenantId } from '../common/decorators/tenant-id.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -341,6 +342,30 @@ export class PublishersController {
     @Body() dto: UpdatePublisherDto,
   ) {
     return this.publishersService.update(tenantId, id, dto, user?.id);
+  }
+
+  /**
+   * A student starts to report (R-41): the same card becomes an unbaptized
+   * publisher's, his ministry begins with the month of his first report,
+   * and «in our congregation since» is cleared — he did not come from
+   * anywhere, so that month's report counts in the S-1.
+   */
+  @UseGuards(ResponsibilityGuard)
+  @RequireResponsibility(ResponsibilityType.SECRETARY)
+  @Post(':id/become-publisher')
+  @HttpCode(200)
+  becomePublisher(
+    @TenantId() tenantId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: BecomePublisherDto,
+  ) {
+    return this.publishersService.becomePublisher(
+      tenantId,
+      id,
+      dto.firstReportMonth,
+      user?.id,
+    );
   }
 
   /** The pioneer kind was written down wrong — corrected for all its months. */

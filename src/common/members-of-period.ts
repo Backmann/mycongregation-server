@@ -30,14 +30,32 @@ function dayOf(v: Date | string): string {
 }
 
 /**
+ * Whether «in our congregation since» lets `reportMonth` (YYYY-MM or
+ * YYYY-MM-DD) be his: he came in that month or before it.
+ *
+ * The report collection, the reminders and the S-1 ask it alike (R-41). The
+ * collection used to count everybody on the list today, so a card marked
+ * «with us since December» was expected — and counted as handed in — for
+ * November, while the S-1 for November left her out: 86 on one screen, 85
+ * on the other.
+ */
+export function cameBy(
+  reportMonth: string,
+): (p: { memberSince?: Date | string | null }) => boolean {
+  const nextMonth = `${addMonthKey(reportMonth.slice(0, 7), 1)}-01`;
+  return (p) => !p.memberSince || dayOf(p.memberSince) < nextMonth;
+}
+
+/**
  * Whether a publisher was still in the congregation when `reportMonth`
  * (YYYY-MM-01) ended.
  */
 export function memberAtEndOf(reportMonth: string): (p: Departure) => boolean {
   const nextMonth = `${addMonthKey(reportMonth.slice(0, 7), 1)}-01`;
+  const came = cameBy(reportMonth);
   return (p) => {
     // Not here yet: he came after this month ended.
-    if (p.memberSince && dayOf(p.memberSince) >= nextMonth) return false;
+    if (!came(p)) return false;
     // Put back on the roll: restoring leaves the old departure date on the
     // card (it is history), so without this a brother who came back would
     // count as gone for ever.

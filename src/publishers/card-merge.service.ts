@@ -77,6 +77,9 @@ const CONTACT_FIELDS: Field[] = ['mobilePhone', 'email', 'address'];
 const KEPT_PROPS = [
   ...FIELDS,
   'memberSince',
+  // R-41: an undone merge gives back the check and the day.
+  'memberSinceCheckedAt',
+  'unbaptizedSince',
   'capabilities',
   'publicTalkNumbers',
   'displayName',
@@ -86,7 +89,10 @@ const KEPT_PROPS = [
   'loginNotNeededReason',
   'loginNotNeededUntil',
 ] as const;
-const DATE_PROPS = new Set<string>(['contactsConfirmedAt']);
+const DATE_PROPS = new Set<string>([
+  'contactsConfirmedAt',
+  'memberSinceCheckedAt',
+]);
 
 /** Column name for a field (the database is snake_case). */
 const snake = (s: string) => s.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);

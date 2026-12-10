@@ -148,7 +148,8 @@ export const PLAN: Record<string, TablePlan> = {
       status_overridden_by_id status_overridden_at last_edited_by_id
       public_talk_numbers anonymized_at spiritual_status
       contacts_confirmed_at contacts_confirmed_by_user_id
-      login_not_needed_reason login_not_needed_until`),
+      login_not_needed_reason login_not_needed_until
+      member_since_checked_at unbaptized_since`),
     { first_name: 'first', last_name: 'last', display_name: 'full' },
     remove('middle_name mobile_phone email address notes removed_note'),
     as('false', 'is_deaf is_blind is_imprisoned'),

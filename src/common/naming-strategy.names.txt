@@ -799,6 +799,7 @@ column publishers.last_name
 column publishers.login_not_needed_reason
 column publishers.login_not_needed_until
 column publishers.member_since
+column publishers.member_since_checked_at
 column publishers.middle_name
 column publishers.ministry_start_date
 column publishers.mobile_phone
@@ -817,6 +818,7 @@ column publishers.status
 column publishers.status_manually_overridden
 column publishers.status_overridden_at
 column publishers.status_overridden_by_id
+column publishers.unbaptized_since
 column publishers.updated_at
 column publishers.user_id
 column push_receipts.checked_at

@@ -148,6 +148,11 @@ export const REFUSAL_CODES = [
   'REPORT_GROUP_FORBIDDEN',
   'S21_STUDENT',
   'REPORT_COLLECTION_FORBIDDEN',
+  // R-41: «in our congregation since» before the reports, and a student who
+  // starts to report.
+  'MEMBER_SINCE_CHECK_FORBIDDEN',
+  'NO_MEMBER_SINCE',
+  'NOT_A_STUDENT',
   'REPORT_SUMMARY_FORBIDDEN',
   'PIONEER_REVIEW_FORBIDDEN',
   'REPORT_CLOSE_FORBIDDEN',

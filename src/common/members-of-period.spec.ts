@@ -1,4 +1,8 @@
-import { memberAtEndOf, memberAtServiceYearEnd } from './members-of-period';
+import {
+  cameBy,
+  memberAtEndOf,
+  memberAtServiceYearEnd,
+} from './members-of-period';
 
 describe('memberAtEndOf — who belonged when a month ended', () => {
   const august = memberAtEndOf('2026-08-01');
@@ -59,5 +63,20 @@ describe('memberAtEndOf — not a member before he came (1 November 2026)', () =
     const p = { memberSince: '2026-09-01' };
     expect(memberAtEndOf('2026-08-01')(p)).toBe(false);
     expect(memberAtEndOf('2026-09-01')(p)).toBe(true);
+  });
+});
+
+describe('cameBy — who is owed a report for a month (R-41)', () => {
+  it('the month he came and after; not the month before', () => {
+    const p = { memberSince: '2026-12-01' };
+    expect(cameBy('2026-11-01')(p)).toBe(false);
+    expect(cameBy('2026-11')(p)).toBe(false);
+    expect(cameBy('2026-12-01')(p)).toBe(true);
+    expect(cameBy('2027-01')(p)).toBe(true);
+  });
+
+  it('here for as long as the records go, with no month at all', () => {
+    expect(cameBy('2026-11-01')({ memberSince: null })).toBe(true);
+    expect(cameBy('2026-11-01')({})).toBe(true);
   });
 });

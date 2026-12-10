@@ -12,6 +12,9 @@ import { SpecialEvent } from '../entities/special-event.entity';
 import { FieldServiceMeeting } from '../entities/field-service-meeting.entity';
 import { ElderTask } from '../entities/elder-task.entity';
 import { Congregation } from '../entities/congregation.entity';
+import { Publisher } from '../entities/publisher.entity';
+import { PublisherAppointment } from '../common/enums/publisher-appointment.enum';
+import { Gender } from '../common/enums/gender.enum';
 import { WeekRulesService } from '../common/week-rules.service';
 import { CongregationClock } from '../common/congregation-clock.service';
 import { todayIn } from '../common/congregation-clock';
@@ -144,6 +147,8 @@ export class AnnouncementSuggestionsService {
     @InjectRepository(Congregation)
     private readonly congregations: Repository<Congregation>,
     private readonly templates: AnnouncementTemplatesService,
+    @InjectRepository(Publisher)
+    private readonly publishers: Repository<Publisher>,
   ) {}
 
   /**
@@ -167,35 +172,53 @@ export class AnnouncementSuggestionsService {
     const mondays = Array.from({ length: HORIZON_WEEKS + 1 }, (_, i) =>
       addDaysISO(first, 7 * i),
     );
-    const [rules, cong, events, fs, audits, tz, templates] = await Promise.all([
-      this.weekRules.forWeeks(congregationId, mondays),
-      this.congregations.findOne({
-        where: { id: congregationId },
-        select: { id: true, language: true },
-      }),
-      this.events.find({
-        where: {
-          congregationId,
-          deletedAt: IsNull(),
-          date: Between(start, end),
-        },
-      }),
-      this.fieldService.find({
-        where: { congregationId, weekStartDate: Between(start, end) },
-      }),
-      this.tasks.find({
-        where: {
-          congregationId,
-          kind: 'accounts_audit',
-          status: 'done',
-          doneAt: MoreThan(
-            new Date(Date.now() - AUDIT_BACK_DAYS * 24 * 3600 * 1000),
-          ),
-        },
-      }),
-      this.clock.timezoneOf(congregationId),
-      this.templates.load(congregationId),
-    ]);
+    const [rules, cong, events, fs, audits, tz, templates, newcomers] =
+      await Promise.all([
+        this.weekRules.forWeeks(congregationId, mondays),
+        this.congregations.findOne({
+          where: { id: congregationId },
+          select: { id: true, language: true },
+        }),
+        this.events.find({
+          where: {
+            congregationId,
+            deletedAt: IsNull(),
+            date: Between(start, end),
+          },
+        }),
+        this.fieldService.find({
+          where: { congregationId, weekStartDate: Between(start, end) },
+        }),
+        this.tasks.find({
+          where: {
+            congregationId,
+            kind: 'accounts_audit',
+            status: 'done',
+            doneAt: MoreThan(
+              new Date(Date.now() - AUDIT_BACK_DAYS * 24 * 3600 * 1000),
+            ),
+          },
+        }),
+        this.clock.timezoneOf(congregationId),
+        this.templates.load(congregationId),
+        // New unbaptized publishers since the week before (R-41): still one,
+        // and still on the list.
+        this.publishers.find({
+          where: {
+            congregationId,
+            appointment: PublisherAppointment.UNBAPTIZED_PUBLISHER,
+            isActive: true,
+            unbaptizedSince: MoreThan(addDaysISO(first, -1)),
+          },
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            gender: true,
+            unbaptizedSince: true,
+          },
+        }),
+      ]);
     const raw = suggestionsFrom({
       lang: coerceLanguage(cong?.language),
       templates,
@@ -217,6 +240,12 @@ export class AnnouncementSuggestionsService {
         cancelled: !!m.cancelledAt,
         movedFromDate: m.movedFromDate,
         notice: m.notice,
+      })),
+      newPublishers: newcomers.map((p) => ({
+        id: p.id,
+        name: `${p.firstName} ${p.lastName}`.trim(),
+        sister: p.gender === Gender.SISTER,
+        since: String(p.unbaptizedSince).slice(0, 10),
       })),
       audits: audits
         .filter((t) => t.kindPeriod && t.doneAt)

@@ -444,6 +444,52 @@ describe('the accounts (R-04)', () => {
     ]);
   });
 
+  it("a new unbaptized publisher: the first midweek meeting after the day, a sister's words (R-41)", () => {
+    const got = run([], {
+      newPublishers: [
+        { id: 'p1', name: 'Ольга Новикова', sister: true, since: '2026-12-09' },
+        { id: 'p2', name: 'Иван Петров', sister: false, since: '2026-12-10' },
+      ],
+    }).filter((s) => s.topic === 'new_publisher');
+    expect(
+      got.map((s) => [s.key, s.targetWeek, s.meetings[0], s.text]),
+    ).toEqual([
+      // The Wednesday she became one is not «after»: the next Wednesday.
+      [
+        'new_publisher:p1',
+        '2026-12-14',
+        { kind: 'midweek', date: '2026-12-16' },
+        'Мы рады сообщить, что Ольга Новикова стала некрещёным возвещателем.',
+      ],
+      [
+        'new_publisher:p2',
+        '2026-12-14',
+        { kind: 'midweek', date: '2026-12-16' },
+        'Мы рады сообщить, что Иван Петров стал некрещёным возвещателем.',
+      ],
+    ]);
+    expect(got[0].defaultKinds).toEqual(['midweek']);
+  });
+
+  it('a new publisher: off on «Templates» is not offered; own words take {person}', () => {
+    const off = run([], {
+      newPublishers: [
+        { id: 'p1', name: 'Ольга Новикова', sister: true, since: '2026-12-09' },
+      ],
+      templates: new Map([['new_publisher', { enabled: false }]]) as never,
+    }).filter((s) => s.topic === 'new_publisher');
+    expect(off[0].enabled).toBe(false);
+    const own = run([], {
+      newPublishers: [
+        { id: 'p1', name: 'Ольга Новикова', sister: true, since: '2026-12-09' },
+      ],
+      templates: new Map([
+        ['new_publisher', { enabled: true, words: 'Поздравляем: {person}!' }],
+      ]) as never,
+    }).filter((s) => s.topic === 'new_publisher');
+    expect(own[0].text).toBe('Поздравляем: Ольга Новикова!');
+  });
+
   it('an audit done before the weeks in view is history', () => {
     const got = run([], {
       audits: [{ period: '2026-Q4', doneOn: '2026-09-21' }],

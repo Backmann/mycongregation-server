@@ -26,6 +26,10 @@ export const PRIVATE_PUBLISHER_FIELDS = [
   'ministryStartDate',
   // When he came to us — as private as the baptism date (1 November 2026).
   'memberSince',
+  // The secretary's «this is right» about it, and the day he became an
+  // unbaptized publisher (R-41): bookkeeping and a personal date.
+  'memberSinceCheckedAt',
+  'unbaptizedSince',
   'pioneerSince',
   // A special pioneer's own monthly hours — his and the elders' business.
   'pioneerMonthGoal',
@@ -207,6 +211,10 @@ export const ELDERS_ONLY_PUBLISHER_FIELDS = [
   // «Вход не нужен» — a «child» or «does not want» is not a member's to read.
   'loginNotNeededReason',
   'loginNotNeededUntil',
+  // R-41: the secretary's check of «in our congregation since», and the day
+  // he became an unbaptized publisher — the elders' bookkeeping.
+  'memberSinceCheckedAt',
+  'unbaptizedSince',
 ] as const;
 
 export function readsEldersOnly(role: string | undefined | null): boolean {

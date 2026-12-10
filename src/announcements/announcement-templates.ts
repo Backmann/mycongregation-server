@@ -23,6 +23,7 @@ export const TEMPLATE_KEYS = [
   'field_service',
   'accounts_month',
   'accounts_audit',
+  'new_publisher',
   'assembly_screens',
   'campaign_part',
 ] as const;
@@ -41,6 +42,7 @@ export const TEMPLATE_TOKENS: Record<TemplateKey, readonly string[]> = {
   field_service: [],
   accounts_month: ['month', 'report'],
   accounts_audit: ['months'],
+  new_publisher: ['person'],
   assembly_screens: ['program'],
   // A task, not an announcement: only on or off.
   campaign_part: [],
@@ -194,6 +196,8 @@ export function defaultWords(
       return w.accountsMonth({ month: '{month}', report: '{report}' });
     case 'accounts_audit':
       return w.accountsAudit({ months: '{months}' });
+    case 'new_publisher':
+      return w.newPublisher({ name: '{person}', sister: false });
     case 'assembly_screens':
       return w.assemblyScreens({ programUrl: '{program}' });
     default:
