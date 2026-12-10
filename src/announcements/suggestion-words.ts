@@ -69,6 +69,14 @@ export interface SuggestionWords {
   accountsMonth: (p: { month: string; report: string }) => string;
   /** {months} — «сентябрь – ноябрь». */
   accountsAudit: (p: { months: string }) => string;
+  /** {name} — «Ольга Новикова»; a sister's words differ (R-41). */
+  newPublisher: (p: {
+    name: string;
+    became: string;
+    sister: boolean;
+  }) => string;
+  /** {became} — «стал» / «стала»: own words keep a sister's form (R-41). */
+  became: (sister: boolean) => string;
   /**
    * Put on the chairman's list by the guidelines (R-04 (2), R-05): before a
    * circuit assembly, the programme on the screens. The link when the event
@@ -128,6 +136,9 @@ export const SUGGESTION_WORDS: Record<SupportedLanguage, SuggestionWords> = {
       `Отчёт о счетах собрания за ${month}: ${report}`,
     accountsAudit: ({ months }) =>
       `Проверка счетов собрания за ${months} проведена.`,
+    newPublisher: ({ name, became }) =>
+      `Мы рады сообщить, что ${name} ${became} некрещёным возвещателем.`,
+    became: (sister) => (sister ? 'стала' : 'стал'),
     assemblyScreens: ({ programUrl }) =>
       'Покажите на экранах программу районного конгресса: тему и ключевые речи.' +
       (programUrl ? `\nПрограмма: ${programUrl}` : ''),
@@ -163,6 +174,9 @@ export const SUGGESTION_WORDS: Record<SupportedLanguage, SuggestionWords> = {
       `Congregation accounts report for ${month}: ${report}`,
     accountsAudit: ({ months }) =>
       `The audit of the congregation accounts for ${months} has been done.`,
+    newPublisher: ({ name, became }) =>
+      `We are happy to announce that ${name} ${became} an unbaptized publisher.`,
+    became: () => 'has become',
     assemblyScreens: ({ programUrl }) =>
       'Show the circuit assembly program on the screens: the theme and the key talks.' +
       (programUrl ? `\nProgram: ${programUrl}` : ''),
@@ -200,6 +214,9 @@ export const SUGGESTION_WORDS: Record<SupportedLanguage, SuggestionWords> = {
       `Bericht über die Konten der Versammlung für ${month}: ${report}`,
     accountsAudit: ({ months }) =>
       `Die Prüfung der Konten der Versammlung für ${months} ist erfolgt.`,
+    newPublisher: ({ name, became, sister }) =>
+      `Wir freuen uns, bekannt zu geben, dass ${name} ${sister ? 'eine ungetaufte Verkündigerin' : 'ein ungetaufter Verkündiger'} ${became}.`,
+    became: () => 'geworden ist',
     assemblyScreens: ({ programUrl }) =>
       'Zeigen Sie das Programm des Kreiskongresses auf den Bildschirmen: das Thema und die Hauptvorträge.' +
       (programUrl ? `\nProgramm: ${programUrl}` : ''),

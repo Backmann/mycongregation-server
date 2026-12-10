@@ -196,6 +196,11 @@ describe('merging two cards of one person (real database)', () => {
   let mergeId: string;
 
   it('merges: everything on one card, nothing names the other', async () => {
+    // A «Всё верно» on the kept card is about its own reports (R-41).
+    await h.sql(
+      `UPDATE publishers SET member_since_checked_at = date_trunc('second', now()) WHERE id = $1`,
+      [kept],
+    );
     before = await snapshot();
     const myBefore = await h.as('dvoinoy').get('/me/publisher');
     expect(myBefore.body.publisher.id).toBe(dupe);
@@ -212,6 +217,15 @@ describe('merging two cards of one person (real database)', () => {
     });
     expect(r.status).toBe(201);
     mergeId = r.body.mergeId;
+    // The other card's reports came over: asked again (R-41).
+    expect(
+      (
+        await h.sql<{ c: string | null }>(
+          `SELECT member_since_checked_at AS c FROM publishers WHERE id = $1`,
+          [kept],
+        )
+      )[0].c,
+    ).toBeNull();
     expect(
       await h.sql(
         `SELECT publisher_id FROM territory_requests WHERE closed_at IS NULL`,

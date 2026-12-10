@@ -224,6 +224,30 @@ const KEPT_FOR_UNDO: ReadonlySet<string> = new Set([
   'field_service_meetings',
 ]);
 
+/**
+ * A new card of somebody who starts to serve here now (R-41): an unbaptized
+ * publisher with no «in our congregation since» and a ministry begun in the
+ * last two months.
+ */
+function startsHereNow(
+  dto: {
+    appointment?: string;
+    memberSince?: string | null;
+    ministryStartDate?: string | null;
+  },
+  today: string,
+): boolean {
+  if (dto.appointment !== PublisherAppointment.UNBAPTIZED_PUBLISHER)
+    return false;
+  if (dto.memberSince !== null) return false;
+  const start = dto.ministryStartDate?.slice(0, 7);
+  if (!start) return false;
+  const [y, m] = today.slice(0, 7).split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 - 2, 1));
+  const twoBack = d.toISOString().slice(0, 7);
+  return start >= twoBack;
+}
+
 @Injectable()
 export class PublishersService {
   private readonly logger = new Logger(PublishersService.name);
@@ -1324,6 +1348,14 @@ export class PublishersService {
       congregationId: tenantId,
       displayName,
       capabilities,
+      // The day he became an unbaptized publisher, for the announcement
+      // offered to the body coordinator (R-41) — only for one who starts
+      // here now: no «in our congregation since» and a ministry begun in the
+      // last two months. A transfer, or a card typed in from paper, is not
+      // news (independent check).
+      unbaptizedSince: startsHereNow(dto, await this.clock.todayFor(tenantId))
+        ? await this.clock.todayFor(tenantId)
+        : null,
     });
     publisher.pioneerMonthGoal = monthGoalFor(publisher);
     const saved = await this.publishersRepo.save(publisher);
@@ -1697,6 +1729,47 @@ export class PublishersService {
     return this.publishersRepo.save(publisher);
   }
 
+  /**
+   * A student starts to report (R-41). One card, no second one: his parts,
+   * history and group stay with him. The month is his first report's — not
+   * after this month, and not more than a year back.
+   */
+  async becomePublisher(
+    tenantId: string,
+    id: string,
+    firstReportMonth: string,
+    actorUserId?: string,
+  ): Promise<Publisher> {
+    const card = await this.findOne(tenantId, id);
+    if (card.appointment !== PublisherAppointment.STUDENT) {
+      throw new ConflictException(
+        refusal('NOT_A_STUDENT', 'Only a student becomes a publisher here.'),
+      );
+    }
+    const thisMonth = (await this.clock.todayFor(tenantId)).slice(0, 7);
+    const [y, m] = thisMonth.split('-').map(Number);
+    const yearBack = `${y - 1}-${String(m).padStart(2, '0')}`;
+    if (firstReportMonth > thisMonth || firstReportMonth < yearBack) {
+      throw new BadRequestException(
+        refusal(
+          'INVALID_FIELD',
+          'firstReportMonth must be this month or within the year before.',
+          { fields: [{ field: 'firstReportMonth', rules: ['range'] }] },
+        ),
+      );
+    }
+    return this.update(
+      tenantId,
+      id,
+      {
+        appointment: PublisherAppointment.UNBAPTIZED_PUBLISHER,
+        ministryStartDate: `${firstReportMonth}-01`,
+        memberSince: null,
+      } as UpdatePublisherDto,
+      actorUserId,
+    );
+  }
+
   async update(
     tenantId: string,
     id: string,
@@ -1731,6 +1804,18 @@ export class PublishersService {
     if (cardFields.memberSince)
       cardFields.memberSince = firstOfMonth(cardFields.memberSince);
     Object.assign(publisher, cardFields);
+    // «In our congregation since» moved: the secretary's «this is right»
+    // was about the old month, so it is asked again (R-41).
+    if ((publisher.memberSince ?? null) !== statusInputsBefore.memberSince)
+      publisher.memberSinceCheckedAt = null;
+    // A student became an unbaptized publisher now (R-41): the day is kept
+    // for the announcement offered to the body coordinator. A correction of
+    // the appointment back and forth is not news (independent check).
+    if (
+      publisher.appointment === PublisherAppointment.UNBAPTIZED_PUBLISHER &&
+      statusInputsBefore.appointment === PublisherAppointment.STUDENT
+    )
+      publisher.unbaptizedSince = await this.clock.todayFor(tenantId);
     publisher.pioneerMonthGoal = monthGoalFor(publisher);
     const contactsChanged =
       (publisher.mobilePhone ?? null) !== contactsBefore.mobilePhone ||

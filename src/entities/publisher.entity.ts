@@ -137,6 +137,26 @@ export class Publisher {
   @Column({ type: 'date', name: 'member_since', nullable: true })
   memberSince!: string | null;
 
+  /**
+   * The secretary said a card whose reports begin before `memberSince` is
+   * right — a transfer whose earlier months stay with the old congregation
+   * (R-41). Cleared whenever `memberSince` changes.
+   */
+  @Column({
+    type: 'timestamptz',
+    name: 'member_since_checked_at',
+    nullable: true,
+  })
+  memberSinceCheckedAt!: Date | null;
+
+  /**
+   * The congregation's own day the card became an unbaptized publisher's
+   * (R-41): the body coordinator is offered an announcement for the first
+   * midweek meeting after it. Kept as history when the appointment moves on.
+   */
+  @Column({ type: 'date', name: 'unbaptized_since', nullable: true })
+  unbaptizedSince!: string | null;
+
   @Column({
     type: 'enum',
     enum: SpiritualStatus,

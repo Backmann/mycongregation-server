@@ -228,6 +228,13 @@ async function main() {
     microphoneSlots: 2,
   });
 
+  /** The first day of last month, YYYY-MM-DD (UTC is near enough). */
+  const lastMonthFirst = () => {
+    const d = new Date();
+    d.setUTCDate(1);
+    d.setUTCMonth(d.getUTCMonth() - 1);
+    return d.toISOString().slice(0, 10);
+  };
   // 2. Groups and people.
   const groups = [];
   for (const name of ['Группа 1', 'Группа 2', 'Группа 3']) {
@@ -246,6 +253,10 @@ async function main() {
       lastName,
       gender,
       appointment,
+      // With us since last month: owed the report being collected (R-41 —
+      // left out, the server takes this month and nobody owes anything),
+      // and still too new to be judged inactive, so parts can be given.
+      memberSince: lastMonthFirst(),
       serviceGroupId: groups[i % 3],
       capabilities: {
         ...(gender === 'brother' && appointment !== 'unbaptized_publisher'

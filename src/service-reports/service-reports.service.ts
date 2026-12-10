@@ -10,7 +10,11 @@ import {
 } from '@nestjs/common';
 import { reportedMinistry } from '../common/reported-ministry';
 import { todayIn } from '../common/congregation-clock';
-import { memberAtEndOf } from '../common/members-of-period';
+import {
+  cameBy,
+  memberAtEndOf,
+  owesReportFor,
+} from '../common/members-of-period';
 import {
   addMonthKey,
   computeServiceStatus,
@@ -139,6 +143,17 @@ export interface ReportFormVariant {
   lastStudiesMonth: string | null;
   /** A report for this month is already in. */
   submitted: boolean;
+  /**
+   * Filing for someone else: his «in our congregation since» (YYYY-MM) when
+   * this month comes before it — the report would not count in the S-1, and
+   * the screen asks how it really was (R-41). Null otherwise.
+   */
+  notYetMember?: string | null;
+  /**
+   * The same, for one who files for him but may not see his card's dates (a
+   * group overseer or assistant): only that the report will not count.
+   */
+  notCounted?: boolean;
 }
 
 export interface MyReportStanding {
@@ -1071,12 +1086,27 @@ export class ServiceReportsService {
     reportMonth: string,
     publisherId?: string,
   ): Promise<ReportFormVariant> {
-    const { publisher } = await this.resolveSubmitTarget(
+    const { publisher, onBehalf } = await this.resolveSubmitTarget(
       tenantId,
       user,
       publisherId,
     );
-    return this.formVariantFor(tenantId, publisher.id, reportMonth);
+    const form = await this.formVariantFor(tenantId, publisher.id, reportMonth);
+    // Only the one filing for him is told, and only he can set it right; a
+    // publisher filing his own month has nothing to decide (R-41).
+    const came = publisher.memberSince?.slice(0, 7) ?? null;
+    const before = onBehalf && !!came && !cameBy(reportMonth)(publisher);
+    // The month itself is as private as the card's dates: only for the
+    // secretary and an administrator, who can also set it right.
+    const mayRead =
+      before &&
+      (user.role === UserRole.ADMIN ||
+        (await this.holdsSecretary(tenantId, user.id)));
+    return {
+      ...form,
+      notYetMember: mayRead ? came : null,
+      notCounted: before,
+    };
   }
 
   /**
@@ -2216,6 +2246,120 @@ export class ServiceReportsService {
    * to admins and the holder of the SECRETARY responsibility.
    */
   /**
+   * Cards whose reports begin before «in our congregation since» (R-41) —
+   * for the secretary's «Нужно сделать». Such a report is left out of the
+   * S-1: either the month is wrong (a new publisher made «with us since
+   * this month») or it is right (a transfer whose earlier months stay with
+   * the old congregation). The secretary says which; «right» is kept until
+   * the month changes.
+   */
+  async beforeMemberCards(
+    tenantId: string,
+    user: AuthenticatedUser,
+  ): Promise<
+    {
+      publisherId: string;
+      name: string;
+      memberSince: string;
+      firstReportMonth: string;
+    }[]
+  > {
+    await this.assertSecretaryOrAdmin(tenantId, user);
+    const rows: {
+      id: string;
+      display_name: string;
+      member_since: string;
+      first_month: string;
+    }[] = await this.publishersRepo.query(
+      `SELECT p.id, p.display_name,
+              to_char(p.member_since, 'YYYY-MM') AS member_since,
+              to_char(MIN(r.report_month), 'YYYY-MM') AS first_month
+         FROM publishers p
+         JOIN service_reports r
+           ON r.publisher_id = p.id
+          AND r.congregation_id = p.congregation_id
+          AND r.deleted_at IS NULL
+          AND r.report_month < p.member_since
+        WHERE p.congregation_id = $1
+          AND p.deleted_at IS NULL
+          AND p.is_active
+          AND p.member_since IS NOT NULL
+          AND p.member_since_checked_at IS NULL
+        GROUP BY p.id, p.display_name, p.member_since
+        ORDER BY p.display_name`,
+      [tenantId],
+    );
+    return rows.map((r) => ({
+      publisherId: r.id,
+      name: r.display_name,
+      memberSince: r.member_since,
+      firstReportMonth: r.first_month,
+    }));
+  }
+
+  /** «Всё верно» on such a card, or taken back (R-41). */
+  async setMemberSinceChecked(
+    tenantId: string,
+    user: AuthenticatedUser,
+    publisherId: string,
+    checked: boolean,
+  ): Promise<{ publisherId: string; checked: boolean }> {
+    await this.assertSecretaryOrAdmin(tenantId, user);
+    const card = await this.publishersRepo.findOne({
+      where: { id: publisherId, congregationId: tenantId },
+      select: { id: true, memberSince: true, memberSinceCheckedAt: true },
+    });
+    if (!card) {
+      throw new NotFoundException(
+        refusal('NO_SUCH_PUBLISHER', 'Publisher not found.'),
+      );
+    }
+    if (checked && !card.memberSince) {
+      throw new BadRequestException(
+        refusal(
+          'NO_MEMBER_SINCE',
+          'The card has no «in our congregation since» to confirm.',
+        ),
+      );
+    }
+    const before = card.memberSinceCheckedAt ?? null;
+    const at = checked ? new Date() : null;
+    await this.publishersRepo.update(
+      { id: publisherId, congregationId: tenantId },
+      { memberSinceCheckedAt: at },
+    );
+    // The secretary's word that a filed report stays out of the S-1: who
+    // said it and when is kept (independent check).
+    await this.auditLogService.logUpdate({
+      tenantId,
+      entityType: 'publisher',
+      entityId: publisherId,
+      actorUserId: user.id,
+      before: { memberSinceCheckedAt: before },
+      after: { memberSinceCheckedAt: at },
+      fields: ['memberSinceCheckedAt'],
+    });
+    return { publisherId, checked };
+  }
+
+  private async assertSecretaryOrAdmin(
+    tenantId: string,
+    user: AuthenticatedUser,
+  ): Promise<void> {
+    if (
+      user.role === UserRole.ADMIN ||
+      (await this.holdsSecretary(tenantId, user.id))
+    )
+      return;
+    throw new ForbiddenException(
+      refusal(
+        'MEMBER_SINCE_CHECK_FORBIDDEN',
+        'Only the secretary and an administrator check «in our congregation since».',
+      ),
+    );
+  }
+
+  /**
    * Where this month's collection of reports stands.
    *
    * This is the thing the publisher STATUS used to say and should never have
@@ -2248,10 +2392,21 @@ export class ServiceReportsService {
     const reportMonth = monthKey(collectedReportMonth(now, timezone));
     const lastClosed = monthKey(lastClosedReportMonth(now, timezone));
 
-    const publishers = await this.publishersRepo.find({
-      where: reportingPublisherWhere(tenantId),
-      select: { id: true, serviceGroupId: true },
-    });
+    // Those here for that month: a card «with us since December» is not
+    // expected for November — the S-1 leaves it out too (R-41).
+    const owes = owesReportFor(reportMonth);
+    const publishers = (
+      await this.publishersRepo.find({
+        where: reportingPublisherWhere(tenantId),
+        select: {
+          id: true,
+          serviceGroupId: true,
+          memberSince: true,
+          ministryStartDate: true,
+          baptismDate: true,
+        },
+      })
+    ).filter(owes);
     const inScope = ctx.alwaysEdit
       ? publishers
       : publishers.filter(

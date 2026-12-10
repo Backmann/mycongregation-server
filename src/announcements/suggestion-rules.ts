@@ -45,7 +45,8 @@ export type SuggestionTopic =
   | 'convention'
   | 'field_service'
   | 'accounts_month'
-  | 'accounts_audit';
+  | 'accounts_audit'
+  | 'new_publisher';
 
 /** «ahead» — weeks in advance; «next» — the last week before. */
 export type SuggestionStage = 'ahead' | 'next' | 'once';
@@ -118,6 +119,15 @@ export interface SuggestionAudit {
   doneOn: string;
 }
 
+export interface SuggestionNewPublisher {
+  id: string;
+  /** As it is read aloud: «Ольга Новикова». */
+  name: string;
+  sister: boolean;
+  /** The congregation's own day he became an unbaptized publisher. */
+  since: string;
+}
+
 export interface SuggestionInput {
   lang: SupportedLanguage;
   /** Week rules for every week the rules may look at, keyed by Monday. */
@@ -125,6 +135,8 @@ export interface SuggestionInput {
   events: SuggestionEvent[];
   fieldService: SuggestionFieldServiceMeeting[];
   audits: SuggestionAudit[];
+  /** New unbaptized publishers (R-41): the day each card became his. */
+  newPublishers?: SuggestionNewPublisher[];
   /** The congregation's own settings; none — the app's own. */
   templates?: Templates;
 }
@@ -522,6 +534,7 @@ export function suggestionsFrom(input: SuggestionInput): Suggestion[] {
 
   out.push(...fieldServiceSuggestions(input, w));
   out.push(...accountsSuggestions(input, w));
+  out.push(...newPublisherSuggestions(input, w));
   // The congregation's own settings: what is off is not offered, and its own
   // words replace the app's (R-09 step 4).
   return out.map((s) => {
@@ -625,6 +638,63 @@ function fieldServiceSuggestions(
   return out;
 }
 
+/**
+ * The first week from `date` on with a midweek meeting on or after it — or,
+ * in a week with no midweek meeting, its first meeting — with the meetings
+ * from that day.
+ */
+function firstMidweekOn(
+  weeks: Map<string, WeekRules>,
+  date: string,
+): Pick | null {
+  for (const week of [...weeks.keys()].sort()) {
+    const ms = meetingsOf(weeks, week);
+    const mw = ms.find((m) => m.kind === 'midweek' && m.date >= date);
+    if (mw) return { week, meetings: ms.filter((m) => m.date >= date) };
+    const any = ms.find((m) => m.date >= date);
+    if (any && ms.every((m) => m.kind !== 'midweek'))
+      return { week, meetings: ms.filter((m) => m.date >= date) };
+  }
+  return null;
+}
+
+/**
+ * A new unbaptized publisher (R-41): offered for the first midweek meeting
+ * after the day the card became his. The body coordinator decides whether
+ * it is read — «Не нужно» is one tap.
+ */
+function newPublisherSuggestions(
+  input: SuggestionInput,
+  w: SuggestionWords,
+): Suggestion[] {
+  const out: Suggestion[] = [];
+  for (const n of input.newPublishers ?? []) {
+    const after = addDaysISO(n.since, 1);
+    if (!input.weeks.has(mondayOf(after))) continue;
+    const p = firstMidweekOn(input.weeks, after);
+    if (!p) continue;
+    const became = w.became(n.sister);
+    const values = { person: n.name, became };
+    out.push({
+      key: `new_publisher:${n.id}`,
+      topic: 'new_publisher',
+      stage: 'once',
+      targetWeek: p.week,
+      meetings: p.meetings,
+      defaultKinds: midweekFirst(p),
+      text: w.newPublisher({ name: n.name, became, sister: n.sister }),
+      template: 'new_publisher',
+      values,
+      enabled: true,
+      gaps: [],
+      facts: factsOf(n.name),
+      eventId: null,
+      anchorWeek: p.week,
+    });
+  }
+  return out;
+}
+
 /** The monthly accounts report and «the audit has been done» (R-04). */
 function accountsSuggestions(
   input: SuggestionInput,
@@ -633,17 +703,7 @@ function accountsSuggestions(
   const { lang, weeks } = input;
   const out: Suggestion[] = [];
   const mondays = [...weeks.keys()].sort();
-  const firstMidweekFrom = (date: string): Pick | null => {
-    for (const week of mondays) {
-      const ms = meetingsOf(weeks, week);
-      const mw = ms.find((m) => m.kind === 'midweek' && m.date >= date);
-      if (mw) return { week, meetings: ms.filter((m) => m.date >= date) };
-      const any = ms.find((m) => m.date >= date);
-      if (any && ms.every((m) => m.kind !== 'midweek'))
-        return { week, meetings: ms.filter((m) => m.date >= date) };
-    }
-    return null;
-  };
+  const firstMidweekFrom = (date: string) => firstMidweekOn(weeks, date);
 
   // Each month's first midweek meeting carries the report on the month before.
   const months = new Set(mondays.map((m) => addDaysISO(m, 6).slice(0, 7)));

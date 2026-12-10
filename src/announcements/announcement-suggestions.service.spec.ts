@@ -36,6 +36,7 @@ function service(opts: {
   tasks?: object[];
   rows?: object[];
   dismissals?: object;
+  publishers?: object[];
 }) {
   const writer = { assertWriter: jest.fn(async () => undefined) };
   const svc = new AnnouncementSuggestionsService(
@@ -64,6 +65,7 @@ function service(opts: {
     { find: async () => opts.tasks ?? [] } as never,
     { findOne: async () => ({ id: 'c', language: 'ru' }) } as never,
     { load: async () => new Map() } as never,
+    { find: async () => opts.publishers ?? [] } as never,
   );
   return svc;
 }

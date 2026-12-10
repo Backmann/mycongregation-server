@@ -7,6 +7,7 @@ import { ServiceReport } from '../entities/service-report.entity';
 import { ServiceGroup } from '../entities/service-group.entity';
 import { Responsibility } from '../entities/responsibility.entity';
 import { reportingPublisherWhere } from '../common/reporting-publishers';
+import { owesReportFor } from '../common/members-of-period';
 import { Congregation } from '../entities/congregation.entity';
 import { User } from '../entities/user.entity';
 import { ResponsibilityType } from '../common/enums/responsibility-type.enum';
@@ -203,9 +204,12 @@ export class ReportRemindersService {
     tenantId: string,
     reportMonth: string,
   ): Promise<MissingPublisher[]> {
-    const publishers = await this.publisherRepo.find({
-      where: reportingPublisherWhere(tenantId),
-    });
+    // Not yet with us for that month: no report is owed here (R-41).
+    const publishers = (
+      await this.publisherRepo.find({
+        where: reportingPublisherWhere(tenantId),
+      })
+    ).filter(owesReportFor(reportMonth));
     if (publishers.length === 0) return [];
     const reports = await this.reportRepo.find({
       where: { congregationId: tenantId, reportMonth },
