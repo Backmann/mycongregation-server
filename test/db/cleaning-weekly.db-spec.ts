@@ -187,17 +187,20 @@ describe('the weekly cleaning (real database)', () => {
     ).toBe(400);
   });
 
-  it('«Убрано»: anybody of the group, from the first day of the week (R-06)', async () => {
+  it('«Убрано»: the overseer or his assistant, from the first day of the week (R-14)', async () => {
     await slot(thisWeek, 'thorough', groupA);
-    expect(
-      (
-        await h.as('cwotheruser').patch('/cleaning/thorough-done', {
-          weekStartDate: thisWeek,
-          done: true,
-        })
-      ).status,
-    ).toBe(403);
-    const res = await h.as('cwmemuser').patch('/cleaning/thorough-done', {
+    // Somebody of another group, and now an ordinary member of this one.
+    for (const who of ['cwotheruser', 'cwmemuser']) {
+      expect(
+        (
+          await h.as(who).patch('/cleaning/thorough-done', {
+            weekStartDate: thisWeek,
+            done: true,
+          })
+        ).status,
+      ).toBe(403);
+    }
+    const res = await h.as('cwovuser').patch('/cleaning/thorough-done', {
       weekStartDate: thisWeek,
       done: true,
       shortage: '  перчатки  ',
@@ -213,18 +216,48 @@ describe('the weekly cleaning (real database)', () => {
     expect(again.body.shortage).toBe('перчатки');
     expect(
       (
-        await h.as('cwmemuser').patch('/cleaning/thorough-done', {
+        await h.as('cwovuser').patch('/cleaning/thorough-done', {
           weekStartDate: nextWeek,
           done: true,
         })
       ).status,
     ).toBe(400);
-    const back = await h.as('cwmemuser').patch('/cleaning/thorough-done', {
+  });
+
+  it('the group sees who said «Убрано» and what ran out (R-14)', async () => {
+    const sum = await h.as('cwmemuser').get('/congregation-summary');
+    const w = sum.body.cleaning.weekly;
+    expect(w.weekStart).toBe(thisWeek);
+    expect(w.doneAt).toBeTruthy();
+    expect(w.shortage).toBe('перчатки');
+    expect(w.doneBy).toEqual({ name: 'Уборка ov', leader: true });
+    // A member may say nothing: canPick is the button.
+    expect(w.canPick).toBe(false);
+    const ov = await h.as('cwovuser').get('/congregation-summary');
+    expect(ov.body.cleaning.weekly.canPick).toBe(true);
+  });
+
+  it('the coordinator marks it after a word with the group; the list says so (R-14)', async () => {
+    const back = await h.as('cwasuser').patch('/cleaning/thorough-done', {
       weekStartDate: thisWeek,
       done: false,
     });
     expect(back.body.doneAt).toBeNull();
     expect(back.body.shortage).toBeNull();
+    await h
+      .as('cwcouser')
+      .patch('/cleaning/thorough-done', { weekStartDate: thisWeek, done: true })
+      .expect(200);
+    const r = await h
+      .as('cwcouser')
+      .get(`/cleaning/range?weekStart=${thisWeek}&weekEnd=${nextWeek}`);
+    const row = (
+      r.body as {
+        slotType: string;
+        doneBy: { name: string | null; leader: boolean } | null;
+      }[]
+    ).find((x) => x.slotType === 'thorough');
+    expect(row?.doneBy).toEqual({ name: 'Уборка co', leader: false });
   });
 
   it('«Нужно сделать»: the leaders see «choose the day», the coordinator the gaps (R-03, R-05)', async () => {

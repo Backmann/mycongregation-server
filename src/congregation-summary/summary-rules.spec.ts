@@ -165,6 +165,8 @@ describe('cleaningSummary', () => {
         plannedAt: '2026-10-01T16:00:00.000Z',
         windows: [],
         doneAt: null,
+        shortage: null,
+        doneBy: null,
         canPick: false,
         general: null,
       },
@@ -190,6 +192,8 @@ describe('cleaningSummary', () => {
         plannedAt: null,
         windows: [3, 4],
         doneAt: null,
+        shortage: null,
+        doneBy: null,
         canPick: true,
         general: null,
       });
