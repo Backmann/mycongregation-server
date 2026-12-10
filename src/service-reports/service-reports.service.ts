@@ -10,7 +10,11 @@ import {
 } from '@nestjs/common';
 import { reportedMinistry } from '../common/reported-ministry';
 import { todayIn } from '../common/congregation-clock';
-import { cameBy, memberAtEndOf } from '../common/members-of-period';
+import {
+  cameBy,
+  memberAtEndOf,
+  owesReportFor,
+} from '../common/members-of-period';
 import {
   addMonthKey,
   computeServiceStatus,
@@ -145,6 +149,11 @@ export interface ReportFormVariant {
    * the screen asks how it really was (R-41). Null otherwise.
    */
   notYetMember?: string | null;
+  /**
+   * The same, for one who files for him but may not see his card's dates (a
+   * group overseer or assistant): only that the report will not count.
+   */
+  notCounted?: boolean;
 }
 
 export interface MyReportStanding {
@@ -1086,10 +1095,17 @@ export class ServiceReportsService {
     // Only the one filing for him is told, and only he can set it right; a
     // publisher filing his own month has nothing to decide (R-41).
     const came = publisher.memberSince?.slice(0, 7) ?? null;
+    const before = onBehalf && !!came && !cameBy(reportMonth)(publisher);
+    // The month itself is as private as the card's dates: only for the
+    // secretary and an administrator, who can also set it right.
+    const mayRead =
+      before &&
+      (user.role === UserRole.ADMIN ||
+        (await this.holdsSecretary(tenantId, user.id)));
     return {
       ...form,
-      notYetMember:
-        onBehalf && came && !cameBy(reportMonth)(publisher) ? came : null,
+      notYetMember: mayRead ? came : null,
+      notCounted: before,
     };
   }
 
@@ -2266,6 +2282,7 @@ export class ServiceReportsService {
           AND r.report_month < p.member_since
         WHERE p.congregation_id = $1
           AND p.deleted_at IS NULL
+          AND p.is_active
           AND p.member_since IS NOT NULL
           AND p.member_since_checked_at IS NULL
         GROUP BY p.id, p.display_name, p.member_since
@@ -2290,7 +2307,7 @@ export class ServiceReportsService {
     await this.assertSecretaryOrAdmin(tenantId, user);
     const card = await this.publishersRepo.findOne({
       where: { id: publisherId, congregationId: tenantId },
-      select: { id: true, memberSince: true },
+      select: { id: true, memberSince: true, memberSinceCheckedAt: true },
     });
     if (!card) {
       throw new NotFoundException(
@@ -2305,10 +2322,23 @@ export class ServiceReportsService {
         ),
       );
     }
+    const before = card.memberSinceCheckedAt ?? null;
+    const at = checked ? new Date() : null;
     await this.publishersRepo.update(
       { id: publisherId, congregationId: tenantId },
-      { memberSinceCheckedAt: checked ? new Date() : null },
+      { memberSinceCheckedAt: at },
     );
+    // The secretary's word that a filed report stays out of the S-1: who
+    // said it and when is kept (independent check).
+    await this.auditLogService.logUpdate({
+      tenantId,
+      entityType: 'publisher',
+      entityId: publisherId,
+      actorUserId: user.id,
+      before: { memberSinceCheckedAt: before },
+      after: { memberSinceCheckedAt: at },
+      fields: ['memberSinceCheckedAt'],
+    });
     return { publisherId, checked };
   }
 
@@ -2364,13 +2394,19 @@ export class ServiceReportsService {
 
     // Those here for that month: a card «with us since December» is not
     // expected for November — the S-1 leaves it out too (R-41).
-    const came = cameBy(reportMonth);
+    const owes = owesReportFor(reportMonth);
     const publishers = (
       await this.publishersRepo.find({
         where: reportingPublisherWhere(tenantId),
-        select: { id: true, serviceGroupId: true, memberSince: true },
+        select: {
+          id: true,
+          serviceGroupId: true,
+          memberSince: true,
+          ministryStartDate: true,
+          baptismDate: true,
+        },
       })
-    ).filter(came);
+    ).filter(owes);
     const inScope = ctx.alwaysEdit
       ? publishers
       : publishers.filter(

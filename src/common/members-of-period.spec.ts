@@ -2,6 +2,7 @@ import {
   cameBy,
   memberAtEndOf,
   memberAtServiceYearEnd,
+  owesReportFor,
 } from './members-of-period';
 
 describe('memberAtEndOf — who belonged when a month ended', () => {
@@ -78,5 +79,23 @@ describe('cameBy — who is owed a report for a month (R-41)', () => {
   it('here for as long as the records go, with no month at all', () => {
     expect(cameBy('2026-11-01')({ memberSince: null })).toBe(true);
     expect(cameBy('2026-11-01')({})).toBe(true);
+  });
+});
+
+describe('owesReportFor — a report owed here for a month (R-41)', () => {
+  it('not before his reporting began, though «with us since» is empty', () => {
+    const p = { memberSince: null, ministryStartDate: '2026-12-01' };
+    expect(owesReportFor('2026-11-01')(p)).toBe(false);
+    expect(owesReportFor('2026-12')(p)).toBe(true);
+  });
+
+  it('not before he came; and from both on', () => {
+    const p = { memberSince: '2026-12-01', ministryStartDate: '2019-01-01' };
+    expect(owesReportFor('2026-11')(p)).toBe(false);
+    expect(owesReportFor('2026-12')(p)).toBe(true);
+  });
+
+  it('a card with no dates at all is owed for', () => {
+    expect(owesReportFor('2026-11')({})).toBe(true);
   });
 });

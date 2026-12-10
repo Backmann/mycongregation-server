@@ -42,7 +42,7 @@ export const TEMPLATE_TOKENS: Record<TemplateKey, readonly string[]> = {
   field_service: [],
   accounts_month: ['month', 'report'],
   accounts_audit: ['months'],
-  new_publisher: ['person'],
+  new_publisher: ['person', 'became'],
   assembly_screens: ['program'],
   // A task, not an announcement: only on or off.
   campaign_part: [],
@@ -197,7 +197,11 @@ export function defaultWords(
     case 'accounts_audit':
       return w.accountsAudit({ months: '{months}' });
     case 'new_publisher':
-      return w.newPublisher({ name: '{person}', sister: false });
+      return w.newPublisher({
+        name: '{person}',
+        became: '{became}',
+        sister: false,
+      });
     case 'assembly_screens':
       return w.assemblyScreens({ programUrl: '{program}' });
     default:

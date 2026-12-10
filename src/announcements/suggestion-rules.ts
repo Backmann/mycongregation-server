@@ -673,7 +673,8 @@ function newPublisherSuggestions(
     if (!input.weeks.has(mondayOf(after))) continue;
     const p = firstMidweekOn(input.weeks, after);
     if (!p) continue;
-    const values = { person: n.name };
+    const became = w.became(n.sister);
+    const values = { person: n.name, became };
     out.push({
       key: `new_publisher:${n.id}`,
       topic: 'new_publisher',
@@ -681,7 +682,7 @@ function newPublisherSuggestions(
       targetWeek: p.week,
       meetings: p.meetings,
       defaultKinds: midweekFirst(p),
-      text: w.newPublisher({ name: n.name, sister: n.sister }),
+      text: w.newPublisher({ name: n.name, became, sister: n.sister }),
       template: 'new_publisher',
       values,
       enabled: true,

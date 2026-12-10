@@ -246,6 +246,10 @@ async function main() {
       lastName,
       gender,
       appointment,
+      // Long in the congregation: no «in our congregation since» — left
+      // out, the server takes this month, and no one would be owed a
+      // report for the month before (R-41).
+      memberSince: null,
       serviceGroupId: groups[i % 3],
       capabilities: {
         ...(gender === 'brother' && appointment !== 'unbaptized_publisher'

@@ -224,6 +224,30 @@ const KEPT_FOR_UNDO: ReadonlySet<string> = new Set([
   'field_service_meetings',
 ]);
 
+/**
+ * A new card of somebody who starts to serve here now (R-41): an unbaptized
+ * publisher with no «in our congregation since» and a ministry begun in the
+ * last two months.
+ */
+function startsHereNow(
+  dto: {
+    appointment?: string;
+    memberSince?: string | null;
+    ministryStartDate?: string | null;
+  },
+  today: string,
+): boolean {
+  if (dto.appointment !== PublisherAppointment.UNBAPTIZED_PUBLISHER)
+    return false;
+  if (dto.memberSince !== null) return false;
+  const start = dto.ministryStartDate?.slice(0, 7);
+  if (!start) return false;
+  const [y, m] = today.slice(0, 7).split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 - 2, 1));
+  const twoBack = d.toISOString().slice(0, 7);
+  return start >= twoBack;
+}
+
 @Injectable()
 export class PublishersService {
   private readonly logger = new Logger(PublishersService.name);
@@ -1325,11 +1349,13 @@ export class PublishersService {
       displayName,
       capabilities,
       // The day he became an unbaptized publisher, for the announcement
-      // offered to the body coordinator (R-41).
-      unbaptizedSince:
-        dto.appointment === PublisherAppointment.UNBAPTIZED_PUBLISHER
-          ? await this.clock.todayFor(tenantId)
-          : null,
+      // offered to the body coordinator (R-41) — only for one who starts
+      // here now: no «in our congregation since» and a ministry begun in the
+      // last two months. A transfer, or a card typed in from paper, is not
+      // news (independent check).
+      unbaptizedSince: startsHereNow(dto, await this.clock.todayFor(tenantId))
+        ? await this.clock.todayFor(tenantId)
+        : null,
     });
     publisher.pioneerMonthGoal = monthGoalFor(publisher);
     const saved = await this.publishersRepo.save(publisher);
@@ -1782,12 +1808,12 @@ export class PublishersService {
     // was about the old month, so it is asked again (R-41).
     if ((publisher.memberSince ?? null) !== statusInputsBefore.memberSince)
       publisher.memberSinceCheckedAt = null;
-    // Became an unbaptized publisher now (R-41): the day is kept for the
-    // announcement offered to the body coordinator.
+    // A student became an unbaptized publisher now (R-41): the day is kept
+    // for the announcement offered to the body coordinator. A correction of
+    // the appointment back and forth is not news (independent check).
     if (
       publisher.appointment === PublisherAppointment.UNBAPTIZED_PUBLISHER &&
-      statusInputsBefore.appointment !==
-        PublisherAppointment.UNBAPTIZED_PUBLISHER
+      statusInputsBefore.appointment === PublisherAppointment.STUDENT
     )
       publisher.unbaptizedSince = await this.clock.todayFor(tenantId);
     publisher.pioneerMonthGoal = monthGoalFor(publisher);

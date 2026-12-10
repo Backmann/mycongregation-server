@@ -484,10 +484,16 @@ describe('the accounts (R-04)', () => {
         { id: 'p1', name: 'Ольга Новикова', sister: true, since: '2026-12-09' },
       ],
       templates: new Map([
-        ['new_publisher', { enabled: true, words: 'Поздравляем: {person}!' }],
+        [
+          'new_publisher',
+          {
+            enabled: true,
+            words: 'Поздравляем: {person} {became} возвещателем!',
+          },
+        ],
       ]) as never,
     }).filter((s) => s.topic === 'new_publisher');
-    expect(own[0].text).toBe('Поздравляем: Ольга Новикова!');
+    expect(own[0].text).toBe('Поздравляем: Ольга Новикова стала возвещателем!');
   });
 
   it('an audit done before the weeks in view is history', () => {

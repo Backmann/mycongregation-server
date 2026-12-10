@@ -1,4 +1,4 @@
-import { addMonthKey } from './service-status-rule';
+import { addMonthKey, resolveReportingStartMonth } from './service-status-rule';
 
 /**
  * WHO BELONGED TO THE CONGREGATION FOR A PERIOD THAT HAS ENDED.
@@ -44,6 +44,32 @@ export function cameBy(
 ): (p: { memberSince?: Date | string | null }) => boolean {
   const nextMonth = `${addMonthKey(reportMonth.slice(0, 7), 1)}-01`;
   return (p) => !p.memberSince || dayOf(p.memberSince) < nextMonth;
+}
+
+/**
+ * Whether a report is owed HERE for `reportMonth` (R-41): he had come by
+ * then, and his reporting had begun — a student made a publisher from
+ * December owes nothing for November, though «in our congregation since» is
+ * empty (independent check, 10 December 2026). The collection and the
+ * reminders ask this; the S-1's membership stays `memberAtEndOf`.
+ */
+export function owesReportFor(
+  reportMonth: string,
+): (p: {
+  memberSince?: Date | string | null;
+  ministryStartDate?: string | null;
+  baptismDate?: string | null;
+}) => boolean {
+  const came = cameBy(reportMonth);
+  const month = reportMonth.slice(0, 7);
+  return (p) => {
+    if (!came(p)) return false;
+    const start = resolveReportingStartMonth({
+      ministryStartDate: p.ministryStartDate ?? null,
+      baptismDate: p.baptismDate ?? null,
+    });
+    return !start || start <= month;
+  };
 }
 
 /**

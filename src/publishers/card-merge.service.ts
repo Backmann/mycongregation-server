@@ -1275,6 +1275,9 @@ export class CardMergeService {
       (!merged.memberSince || merged.memberSince < kept!.memberSince)
     )
       kept!.memberSince = merged.memberSince ?? null;
+    // The other card's reports come over: the secretary's «Всё верно» was
+    // about the old set, so it is asked again (R-41, independent check).
+    kept!.memberSinceCheckedAt = null;
     kept!.capabilities = {
       ...(merged.capabilities ?? {}),
       ...(kept!.capabilities ?? {}),

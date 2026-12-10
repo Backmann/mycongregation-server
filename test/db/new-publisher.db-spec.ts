@@ -112,6 +112,7 @@ describe('a new unbaptized publisher (real database)', () => {
       );
     expect(onBehalf.status).toBe(200);
     expect(onBehalf.body.notYetMember).toBe(nextMonth.slice(0, 7));
+    expect(onBehalf.body.notCounted).toBe(true);
     // Its own month and after: nothing to say.
     const own = await h
       .as('admin')
@@ -126,6 +127,68 @@ describe('a new unbaptized publisher (real database)', () => {
       .get(`/service-reports/form?reportMonth=${collected.slice(0, 7)}`);
     expect(self.status).toBe(200);
     expect(self.body.notYetMember).toBeNull();
+    expect(self.body.notCounted).toBe(false);
+  });
+
+  it('a student made a publisher from this month owes nothing for the month before', async () => {
+    const before = await collection();
+    const student = await h.addPublisher({
+      firstName: 'Декабрьский',
+      lastName: 'Ученик',
+      appointment: 'student',
+    });
+    const r = await h
+      .as('admin')
+      .post(`/publishers/${student}/become-publisher`)
+      .send({ firstReportMonth: nextMonth.slice(0, 7) });
+    expect(r.status).toBe(200);
+    expect((await collection()).expected).toBe(before.expected);
+  });
+
+  it('only one who starts here now is news: not a transfer, not a card from paper, not a correction', async () => {
+    const since = async (id: string) =>
+      (
+        await h.sql<{ d: string | null }>(
+          `SELECT to_char(unbaptized_since, 'YYYY-MM-DD') AS d FROM publishers WHERE id = $1`,
+          [id],
+        )
+      )[0].d;
+    const fresh = await h.addPublisher({
+      firstName: 'Начала',
+      lastName: 'Здесь',
+      appointment: 'unbaptized_publisher',
+      memberSince: null,
+      ministryStartDate: collected,
+    });
+    expect(await since(fresh)).not.toBeNull();
+    const moved = await h.addPublisher({
+      firstName: 'Пришла',
+      lastName: 'Издалека',
+      appointment: 'unbaptized_publisher',
+      memberSince: nextMonth,
+      // Began elsewhere lately: still a transfer, not news here.
+      ministryStartDate: collected,
+    });
+    expect(await since(moved)).toBeNull();
+    const paper = await h.addPublisher({
+      firstName: 'Давно',
+      lastName: 'Здесь',
+      appointment: 'unbaptized_publisher',
+      memberSince: null,
+      ministryStartDate: '2023-01-01',
+    });
+    expect(await since(paper)).toBeNull();
+    // Publisher → unbaptized by correction: not news either.
+    const fixed = await h.addPublisher({
+      firstName: 'Исправленный',
+      lastName: 'Брат',
+      memberSince: null,
+    });
+    await h.as('admin').patch(`/publishers/${fixed}`).send({
+      appointment: 'unbaptized_publisher',
+      ministryStartDate: '2023-01-01',
+    });
+    expect(await since(fixed)).toBeNull();
   });
 
   it('the secretary is told of a card whose reports begin before «with us since»; «Всё верно» keeps until the month changes', async () => {
@@ -289,6 +352,7 @@ describe('a new unbaptized publisher (real database)', () => {
       gender: 'sister',
       appointment: 'unbaptized_publisher',
       memberSince: null,
+      ministryStartDate: collected,
     });
     const [since] = await h.sql<{ d: string }>(
       `SELECT to_char(unbaptized_since, 'YYYY-MM-DD') AS d FROM publishers WHERE id = $1`,
