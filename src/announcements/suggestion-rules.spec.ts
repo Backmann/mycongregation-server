@@ -510,7 +510,7 @@ describe('a special meeting of a visit (special-events R-12)', () => {
     date: '2027-03-13', // a Saturday
     time: '16:00',
     published: true,
-    invited: ['немецкое собрание'],
+    invitedCongregations: ['немецкое собрание'],
   });
 
   it('a draft is not announced', () => {
@@ -536,9 +536,12 @@ describe('a special meeting of a visit (special-events R-12)', () => {
     const [a] = run([sm], {}, '2027-02-01', 8).filter(
       (s) => s.topic === 'special_meeting',
     );
-    const [b] = run([{ ...sm, invited: null }], {}, '2027-02-01', 8).filter(
-      (s) => s.topic === 'special_meeting',
-    );
+    const [b] = run(
+      [{ ...sm, invitedCongregations: null }],
+      {},
+      '2027-02-01',
+      8,
+    ).filter((s) => s.topic === 'special_meeting');
     expect(a.facts).not.toBe(b.facts);
   });
 });

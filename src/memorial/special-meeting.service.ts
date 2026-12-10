@@ -37,7 +37,7 @@ export interface SpecialMeetingInput {
   address?: string | null;
   replacesKind?: MeetingKind | null;
   translateTo?: string | null;
-  invited?: string[] | null;
+  invitedCongregations?: string[] | null;
   cleaningAfter?: boolean;
   note?: string | null;
   theme?: string | null;
@@ -137,7 +137,7 @@ export class SpecialMeetingService {
       address: string | null;
       replacesKind: MeetingKind | null;
       translateTo: string | null;
-      invited: string[] | null;
+      invitedCongregations: string[] | null;
     },
   ): Promise<void> {
     const first = visit.date;
@@ -179,16 +179,18 @@ export class SpecialMeetingService {
       );
     }
     if (
-      next.invited &&
-      (next.invited.length > 10 ||
-        next.invited.some((x) => typeof x !== 'string' || x.length > 80))
+      next.invitedCongregations &&
+      (next.invitedCongregations.length > 10 ||
+        next.invitedCongregations.some(
+          (x) => typeof x !== 'string' || x.length > 80,
+        ))
     ) {
       throw new BadRequestException(
         refusal(
           'INVALID_FIELD',
-          'invited: at most 10 names of 80 characters.',
+          'invitedCongregations: at most 10 names of 80 characters.',
           {
-            fields: [{ field: 'invited', rules: ['maxLength'] }],
+            fields: [{ field: 'invitedCongregations', rules: ['maxLength'] }],
           },
         ),
       );
@@ -266,7 +268,7 @@ export class SpecialMeetingService {
       address: input.elsewhere ? (input.address?.trim() ?? null) : null,
       replacesKind: input.replacesKind ?? null,
       translateTo: input.translateTo?.trim() || null,
-      invited: cleanList(input.invited),
+      invitedCongregations: cleanList(input.invitedCongregations),
     };
     // Entered after it was held (to keep its attendance): history, so the
     // administrator only — as with removing an event that is over.
@@ -300,7 +302,7 @@ export class SpecialMeetingService {
         address: next.address,
         replacesKind: next.replacesKind,
         translateTo: next.translateTo,
-        invited: next.invited,
+        invitedCongregations: next.invitedCongregations,
         cleaningAfter: input.cleaningAfter ?? !next.elsewhere,
         note: input.note?.trim() || null,
         memorialTheme: input.theme?.trim() || null,
@@ -350,10 +352,10 @@ export class SpecialMeetingService {
         input.translateTo !== undefined
           ? input.translateTo?.trim() || null
           : meeting.translateTo,
-      invited:
-        input.invited !== undefined
-          ? cleanList(input.invited)
-          : meeting.invited,
+      invitedCongregations:
+        input.invitedCongregations !== undefined
+          ? cleanList(input.invitedCongregations)
+          : meeting.invitedCongregations,
     };
     if (!next.elsewhere) next.address = null;
     // Held: its day, hour and whether it stood in for a meeting are history
@@ -475,7 +477,7 @@ export class SpecialMeetingService {
       address: found.address,
       replacesKind: found.replacesKind,
       translateTo: found.translateTo,
-      invited: found.invited,
+      invitedCongregations: found.invitedCongregations,
     });
   }
 
@@ -641,7 +643,7 @@ function journalOf(e: SpecialEvent): Record<string, unknown> {
     address: e.address ?? null,
     replacesKind: e.replacesKind ?? null,
     translateTo: e.translateTo ?? null,
-    invited: e.invited ?? null,
+    invitedCongregations: e.invitedCongregations ?? null,
     cleaningAfter: e.cleaningAfter ?? true,
     note: e.note ?? null,
     theme: e.memorialTheme ?? null,

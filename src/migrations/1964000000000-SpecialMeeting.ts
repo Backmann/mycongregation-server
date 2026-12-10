@@ -28,7 +28,7 @@ export class SpecialMeeting1964000000000 implements MigrationInterface {
         ADD COLUMN IF NOT EXISTS "parent_event_id" UUID NULL,
         ADD COLUMN IF NOT EXISTS "replaces_kind" VARCHAR(10) NULL,
         ADD COLUMN IF NOT EXISTS "translate_to" VARCHAR(40) NULL,
-        ADD COLUMN IF NOT EXISTS "invited" JSONB NULL,
+        ADD COLUMN IF NOT EXISTS "invited_congregations" JSONB NULL,
         ADD COLUMN IF NOT EXISTS "cleaning_after" BOOLEAN NOT NULL DEFAULT TRUE
     `);
     await queryRunner.query(`
@@ -66,7 +66,7 @@ export class SpecialMeeting1964000000000 implements MigrationInterface {
     await queryRunner.query(`
       ALTER TABLE "special_events"
         DROP COLUMN IF EXISTS "cleaning_after",
-        DROP COLUMN IF EXISTS "invited",
+        DROP COLUMN IF EXISTS "invited_congregations",
         DROP COLUMN IF EXISTS "translate_to",
         DROP COLUMN IF EXISTS "replaces_kind",
         DROP COLUMN IF EXISTS "parent_event_id"

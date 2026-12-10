@@ -143,7 +143,7 @@ describe('a special meeting of a branch visit', () => {
       date: SAT,
       time: '16:00',
       translateTo: 'de',
-      invited: ['  Немецкое собрание ', 'Немецкое собрание'],
+      invitedCongregations: ['  Немецкое собрание ', 'Немецкое собрание'],
       note: 'Приглашено немецкое собрание',
     });
     expect(r.status).toBe(201);
@@ -153,7 +153,7 @@ describe('a special meeting of a branch visit', () => {
       parentEventId: visitId,
       replacesKind: null,
       translateTo: 'de',
-      invited: ['Немецкое собрание'],
+      invitedCongregations: ['Немецкое собрание'],
       cleaningAfter: true,
     });
     const lines = (

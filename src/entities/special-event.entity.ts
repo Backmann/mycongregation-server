@@ -163,7 +163,7 @@ export class SpecialEvent {
 
   /** The congregations invited, as written. */
   @Column({ type: 'jsonb', nullable: true })
-  invited!: string[] | null;
+  invitedCongregations!: string[] | null;
 
   /** The week's after-meeting group cleans after it. */
   @Column({ type: 'boolean', name: 'cleaning_after', default: true })

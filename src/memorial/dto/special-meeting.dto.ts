@@ -45,7 +45,7 @@ export class UpdateSpecialMeetingDto {
   @ArrayMaxSize(10)
   @IsString({ each: true })
   @MaxLength(80, { each: true })
-  invited?: string[] | null;
+  invitedCongregations?: string[] | null;
 
   @IsOptional()
   @IsBoolean()

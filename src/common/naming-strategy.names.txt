@@ -965,7 +965,7 @@ column special_events.deleted_at
 column special_events.elsewhere
 column special_events.end_date
 column special_events.id
-column special_events.invited
+column special_events.invited_congregations
 column special_events.map_url
 column special_events.meeting_address
 column special_events.meeting_mode

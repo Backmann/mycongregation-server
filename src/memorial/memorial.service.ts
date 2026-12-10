@@ -52,7 +52,7 @@ export interface MemorialSheet {
     parentEventId: string | null;
     replacesKind: string | null;
     translateTo: string | null;
-    invited: string[];
+    invitedCongregations: string[];
     cleaningAfter: boolean;
     note: string | null;
   };
@@ -129,7 +129,7 @@ export class MemorialService {
       parentEventId: event.parentEventId ?? null,
       replacesKind: event.replacesKind ?? null,
       translateTo: event.translateTo ?? null,
-      invited: event.invited ?? [],
+      invitedCongregations: event.invitedCongregations ?? [],
       cleaningAfter: event.cleaningAfter ?? true,
       note: event.type === SPECIAL_MEETING_TYPE ? (event.note ?? null) : null,
     };

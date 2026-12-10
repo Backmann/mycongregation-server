@@ -345,7 +345,7 @@ export const PLAN: Record<string, TablePlan> = {
     remove('cleaning_shortage'),
     // The congregations invited to a special meeting (special-events R-12):
     // names of real congregations, typed by a person.
-    remove('invited'),
+    remove('invited_congregations'),
     {
       title: 'eventTitle',
       time: 'time',

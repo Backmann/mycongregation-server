@@ -109,7 +109,7 @@ export interface SuggestionEvent {
   /** A special meeting (R-12): its programme is out — before, the elders'. */
   published?: boolean;
   /** A special meeting (R-12): the congregations invited. */
-  invited?: string[] | null;
+  invitedCongregations?: string[] | null;
 }
 
 export interface SuggestionFieldServiceMeeting {
@@ -487,7 +487,9 @@ export function suggestionsFrom(input: SuggestionInput): Suggestion[] {
     if (e.type === SPECIAL_MEETING_TYPE && e.published) {
       const at = when(lang, w, e.date, e.time);
       const place = e.elsewhere ? e.address?.trim() || null : null;
-      const invited = e.invited?.length ? e.invited.join(', ') : null;
+      const invited = e.invitedCongregations?.length
+        ? e.invitedCongregations.join(', ')
+        : null;
       const facts = factsOf(
         e.date,
         clock(e.time),
