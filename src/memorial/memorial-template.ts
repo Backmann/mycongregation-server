@@ -155,7 +155,8 @@ export const SPECIAL_TEMPLATE: SpecialTemplateLine[] = [
   },
   {
     partKey: SPECIAL_PART.SONG_OPENING,
-    label: { ru: 'Песня', en: 'Song', de: 'Lied' },
+    // Named apart: two lines «Песня» read as one on the printed sheet.
+    label: { ru: 'Вступительная песня', en: 'Opening song', de: 'Anfangslied' },
     minutes: 4,
   },
   {
@@ -184,7 +185,11 @@ export const SPECIAL_TEMPLATE: SpecialTemplateLine[] = [
   },
   {
     partKey: SPECIAL_PART.SONG_CLOSING,
-    label: { ru: 'Песня', en: 'Song', de: 'Lied' },
+    label: {
+      ru: 'Заключительная песня',
+      en: 'Closing song',
+      de: 'Schlusslied',
+    },
     minutes: 4,
   },
   {
