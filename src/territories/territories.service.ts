@@ -454,6 +454,11 @@ export class TerritoriesService {
             completedOn:
               x.completedOn && x.completedOn <= to ? x.completedOn : null,
             method: x.completedOn && x.completedOn <= to ? x.method : null,
+            // Handed back unworked (11 December 2026): the form leaves its
+            // cell empty, but the S-13 in Excel tells «returned» from «still
+            // held». The same rule of the year's end as the worked day.
+            returnedOn:
+              x.returnedOn && x.returnedOn <= to ? x.returnedOn : null,
             // Known only to the month (4 December 2026): printed as the month.
             monthOnly: x.endedMonthOnly,
           })),
