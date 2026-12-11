@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Congregation } from '../entities/congregation.entity';
 import { SpecialEvent } from '../entities/special-event.entity';
+import { MemorialItem } from '../entities/memorial-item.entity';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { DutiesService } from './duties.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -34,7 +35,10 @@ describe('DutiesService', () => {
     create: jest.Mock;
     save: jest.Mock;
     remove: jest.Mock;
+    manager: { getRepository: jest.Mock };
   };
+  /** Lines of a Memorial's or special meeting's sheet (memorial_items). */
+  let sheetRepo: { count: jest.Mock };
   let assignmentRepo: { count: jest.Mock; findOne: jest.Mock };
   let congregationRepo: { findOne: jest.Mock };
   let publisherRepo: { findOne: jest.Mock };
@@ -64,7 +68,17 @@ describe('DutiesService', () => {
       create: jest.fn((x) => x),
       save: jest.fn((x) => Promise.resolve({ id: x.id ?? 'd1', ...x })),
       remove: jest.fn().mockResolvedValue(undefined),
+      // Only the sheet is asked here; anything else (whether a person may
+      // be given a task) finds nothing against him.
+      manager: {
+        getRepository: jest.fn((e: unknown) =>
+          e === MemorialItem
+            ? sheetRepo
+            : { count: jest.fn().mockResolvedValue(0) },
+        ),
+      },
     };
+    sheetRepo = { count: jest.fn().mockResolvedValue(0) };
     assignmentRepo = {
       count: jest.fn().mockResolvedValue(0),
       findOne: jest.fn(),
@@ -182,6 +196,28 @@ describe('DutiesService', () => {
     publisherRepo.findOne.mockResolvedValue({ id: 'p1', congregationId: 'c1' });
     await service.assign('c1', 'd1', { publisherId: 'p1' });
     expect(repo.save).toHaveBeenCalled();
+  });
+
+  it("a part in the Memorial's own programme is found on its sheet, not in the programme of the week", async () => {
+    specialEventRepo.find.mockImplementation(async (o: any) => {
+      const type = o?.where?.type ?? o?.where?.[0]?.type;
+      return type === 'memorial'
+        ? [{ id: 'ev-1', type: 'memorial', date: '2099-04-02' }]
+        : [];
+    });
+    repo.findOne.mockResolvedValue({
+      id: 'd1',
+      congregationId: 'c1',
+      weekStartDate: '2099-03-30',
+      eventType: MEMORIAL,
+      dutyType: 'custom',
+      publisherId: null,
+    });
+    publisherRepo.findOne.mockResolvedValue({ id: 'p1', congregationId: 'c1' });
+    sheetRepo.count.mockResolvedValue(1);
+    const r = await service.assign('c1', 'd1', { publisherId: 'p1' });
+    expect(r.warnings).toContain('has_program_part');
+    expect(assignmentRepo.count).not.toHaveBeenCalled();
   });
 
   it('generateWeek inserts 2 + micCount + 4 slots (mics from settings)', async () => {
