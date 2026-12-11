@@ -1661,9 +1661,16 @@ describe('territory assignments (real database)', () => {
     const a02 = s.body.territories.find(
       (t: { number: string }) => t.number === 'A02',
     );
+    // Handed back unworked: no worked day, but the day it came back
+    // (the S-13 in Excel tells it from «still held», 11 December 2026).
     expect(a02.assignments).toEqual([
-      expect.objectContaining({ assignedOn: start, completedOn: null }),
+      expect.objectContaining({
+        assignedOn: start,
+        completedOn: null,
+        returnedOn: start,
+      }),
     ]);
+    expect(a01.assignments[0].returnedOn).toBeNull();
     // Only the kept years (five back); nobody outside the section.
     expect(
       (
