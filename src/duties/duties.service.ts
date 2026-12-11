@@ -668,6 +668,10 @@ export class DutiesService {
         congregationId,
         specialEventId: In(events.map((e) => e.id)),
         publisherId,
+        // The programme only: lines of the old «duty»/«emblems» sections
+        // were left on some sheets on purpose (migration 1878), and naming
+        // somebody they are no part of the meeting.
+        section: 'programme',
       },
     });
   }
