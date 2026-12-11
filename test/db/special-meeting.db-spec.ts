@@ -291,6 +291,51 @@ describe('a special meeting of a branch visit', () => {
       .patch(`/duties/${place.id}/assign`, { publisherId: null });
   });
 
+  it("a removed meeting takes its duties off everyone's lists; back, they return", async () => {
+    const [place] = await h.sql<{ id: string }>(
+      `SELECT id FROM duties WHERE week_start_date = $1 AND event_type = 'special'
+        ORDER BY sort_order, slot_index LIMIT 1`,
+      [W],
+    );
+    const set = await h
+      .as('coord')
+      .patch(`/duties/${place.id}/assign`, { publisherId: coordCard });
+    expect(set.status).toBe(200);
+    const listed = async () =>
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      ((await h.as('coord').get('/me/assignments')).body.items as any[]).find(
+        (i) => i.agendaId === `duty:${place.id}`,
+      );
+    const activity = async () =>
+      (
+        (await h.as('coord').get(`/publisher-activity?weekStart=${W}&weeks=1`))
+          .body as {
+          publisherId: string;
+          items: { kind: string; eventType: string }[];
+        }[]
+      )
+        .find((p) => p.publisherId === coordCard)
+        ?.items.some((i) => i.kind === 'duty' && i.eventType === 'special') ??
+      false;
+    expect(await listed()).toMatchObject({ date: SAT, time: '16:00' });
+    expect(await activity()).toBe(true);
+    expect(
+      (await h.as('coord').delete(`/special-meetings/${meetingId}`)).status,
+    ).toBeLessThan(300);
+    // The place is kept for the way back, but it is nobody's task now.
+    expect(await listed()).toBeUndefined();
+    expect(await activity()).toBe(false);
+    const back = await h
+      .as('coord')
+      .post(`/special-meetings/${meetingId}/restore`);
+    expect([200, 201]).toContain(back.status);
+    expect(await listed()).toMatchObject({ date: SAT, time: '16:00' });
+    expect(await activity()).toBe(true);
+    await h
+      .as('coord')
+      .patch(`/duties/${place.id}/assign`, { publisherId: null });
+  });
+
   it('the visit cannot shrink past its meeting', async () => {
     const r = await h
       .as('admin')

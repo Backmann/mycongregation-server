@@ -624,7 +624,9 @@ export class MeService {
       where: {
         congregationId: tenantId,
         type: In(['memorial', SPECIAL_MEETING_TYPE]),
-        date: Between(weekFloor, horizon),
+        // To the end of the horizon's week: a place of that week is read
+        // below, and its evening may fall after the horizon itself.
+        date: Between(weekFloor, addDaysISO(mondayOf(horizon), 6)),
       },
     });
     const memorialByWeek = new Map<string, SpecialEvent>();
@@ -653,6 +655,16 @@ export class MeService {
         d.eventType === 'memorial' || d.eventType === EventType.SPECIAL
           ? memorialByWeek.get(`${d.eventType}:${d.weekStartDate}`)
           : undefined;
+      // A place of a Memorial or a special meeting that is not there — the
+      // meeting was removed — is kept for its way back, but is nobody's task
+      // meanwhile: it used to stay on his list with a week and no day
+      // (review of R-12, 11 December 2026). Home already left it out.
+      if (
+        (d.eventType === 'memorial' || d.eventType === EventType.SPECIAL) &&
+        !event
+      ) {
+        continue;
+      }
       items.push({
         agendaId: `duty:${d.id}`,
         kind: 'duty',
