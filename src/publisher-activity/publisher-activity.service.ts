@@ -1,10 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Between, Not, Repository } from 'typeorm';
+import { Between, In, Not, Repository } from 'typeorm';
 import { AssignmentStatus } from '../common/enums/assignment-status.enum';
 import { Assignment } from '../entities/assignment.entity';
 import { Duty } from '../entities/duty.entity';
 import { Publisher } from '../entities/publisher.entity';
+import { SpecialEvent } from '../entities/special-event.entity';
+import { SPECIAL_MEETING_TYPE, addDaysISO } from '../common/week-rules';
+import { mondayOf } from '../common/week';
 import { PublisherStatus } from '../common/enums/publisher-status.enum';
 
 export interface ActivityItem {
@@ -49,6 +52,8 @@ export class PublisherActivityService {
     private readonly dutyRepo: Repository<Duty>,
     @InjectRepository(Publisher)
     private readonly publisherRepo: Repository<Publisher>,
+    @InjectRepository(SpecialEvent)
+    private readonly specialEventRepo: Repository<SpecialEvent>,
   ) {}
 
   /**
@@ -119,7 +124,34 @@ export class PublisherActivityService {
         partnerId: a.publisherId ?? null,
       });
     }
+    // A place of a Memorial or a special meeting counts only while the
+    // meeting is there: a removed one keeps its places for its way back,
+    // but nobody held them (review of R-12, 11 December 2026).
+    const sheetDuties = duties.filter(
+      (d) => d.eventType === 'memorial' || d.eventType === 'special',
+    );
+    const held = new Set<string>();
+    if (sheetDuties.length > 0) {
+      const events = await this.specialEventRepo.find({
+        where: {
+          congregationId,
+          type: In(['memorial', SPECIAL_MEETING_TYPE]),
+          date: Between(from, addDaysISO(to, 6)),
+        },
+        select: { id: true, type: true, date: true },
+      });
+      for (const e of events) {
+        const kind = e.type === SPECIAL_MEETING_TYPE ? 'special' : 'memorial';
+        held.add(`${kind}:${mondayOf(e.date)}`);
+      }
+    }
     for (const d of duties) {
+      if (
+        (d.eventType === 'memorial' || d.eventType === 'special') &&
+        !held.has(`${d.eventType}:${d.weekStartDate}`)
+      ) {
+        continue;
+      }
       push(d.publisherId, {
         weekStartDate: d.weekStartDate,
         eventType: d.eventType as string,

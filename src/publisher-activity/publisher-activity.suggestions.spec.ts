@@ -4,6 +4,7 @@ import { PublisherActivityService } from './publisher-activity.service';
 import { Assignment } from '../entities/assignment.entity';
 import { Duty } from '../entities/duty.entity';
 import { Publisher } from '../entities/publisher.entity';
+import { SpecialEvent } from '../entities/special-event.entity';
 
 describe('PublisherActivityService.getSuggestions', () => {
   let service: PublisherActivityService;
@@ -21,6 +22,10 @@ describe('PublisherActivityService.getSuggestions', () => {
         },
         {
           provide: getRepositoryToken(Publisher),
+          useValue: { find: jest.fn().mockResolvedValue([]) },
+        },
+        {
+          provide: getRepositoryToken(SpecialEvent),
           useValue: { find: jest.fn().mockResolvedValue([]) },
         },
       ],
