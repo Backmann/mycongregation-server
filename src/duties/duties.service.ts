@@ -20,6 +20,7 @@ import {
   Repository,
 } from 'typeorm';
 import { Duty } from '../entities/duty.entity';
+import { MemorialItem } from '../entities/memorial-item.entity';
 import { AuditLog } from '../entities/audit-log.entity';
 import { Assignment } from '../entities/assignment.entity';
 import { Publisher } from '../entities/publisher.entity';
@@ -43,7 +44,12 @@ import {
   type MemorialChanges,
 } from '../memorial/memorial-changes';
 import { CongregationClock } from '../common/congregation-clock.service';
-import { versionForWeek, MeetingKind, WeekRules } from '../common/week-rules';
+import {
+  versionForWeek,
+  MeetingKind,
+  WeekRules,
+  SPECIAL_MEETING_TYPE,
+} from '../common/week-rules';
 import {
   loadWeekRulesContext,
   rulesFromContext,
@@ -582,22 +588,34 @@ export class DutiesService {
     });
     if (otherDuty > 0) warnings.push('already_on_duty');
 
-    const programPart = await this.assignmentRepo.count({
-      where: [
-        {
-          congregationId,
-          weekStartDate: duty.weekStartDate,
-          eventType: duty.eventType,
-          publisherId,
-        },
-        {
-          congregationId,
-          weekStartDate: duty.weekStartDate,
-          eventType: duty.eventType,
-          assistantPublisherId: publisherId,
-        },
-      ],
-    });
+    // The Memorial's and a special meeting's programme is their sheet, not
+    // `assignments` — whose kind cannot even say «special»: asking it there
+    // failed every place of the visit's meeting with a 500 after the place
+    // was already saved (11 December 2026).
+    const sheetKind =
+      duty.eventType === EventType.MEMORIAL
+        ? 'memorial'
+        : duty.eventType === EventType.SPECIAL
+          ? SPECIAL_MEETING_TYPE
+          : null;
+    const programPart = sheetKind
+      ? await this.sheetLinesOf(congregationId, duty, sheetKind, publisherId)
+      : await this.assignmentRepo.count({
+          where: [
+            {
+              congregationId,
+              weekStartDate: duty.weekStartDate,
+              eventType: duty.eventType,
+              publisherId,
+            },
+            {
+              congregationId,
+              weekStartDate: duty.weekStartDate,
+              eventType: duty.eventType,
+              assistantPublisherId: publisherId,
+            },
+          ],
+        });
     if (programPart > 0) warnings.push('has_program_part');
 
     // A predefined place asks its own `duty_<type>`; a place of the
@@ -627,6 +645,31 @@ export class DutiesService {
     }
 
     return warnings;
+  }
+
+  /** His lines on the sheet of that week's Memorial or special meeting. */
+  private async sheetLinesOf(
+    congregationId: string,
+    duty: Duty,
+    type: string,
+    publisherId: string,
+  ): Promise<number> {
+    const events = await this.specialEventRepo.find({
+      where: {
+        congregationId,
+        type,
+        date: Between(duty.weekStartDate, addDaysISO(duty.weekStartDate, 6)),
+      },
+      select: { id: true },
+    });
+    if (events.length === 0) return 0;
+    return this.repo.manager.getRepository(MemorialItem).count({
+      where: {
+        congregationId,
+        specialEventId: In(events.map((e) => e.id)),
+        publisherId,
+      },
+    });
   }
 
   /** Assign (or clear, with publisherId null) a publisher on a duty slot. */

@@ -253,6 +253,44 @@ describe('a special meeting of a branch visit', () => {
     expect(none.body.code).toBe('DUTIES_NO_SPECIAL_MEETING');
   });
 
+  it('a brother is put on its places, told he already has a part in it', async () => {
+    // Every place of the meeting answered 500 after saving (11 December
+    // 2026): the check for a part asked `assignments`, whose kind has no
+    // «special». The coordinator holds the chairman's line (above).
+    const [place] = await h.sql<{ id: string }>(
+      `SELECT id FROM duties WHERE week_start_date = $1 AND event_type = 'special'
+        ORDER BY sort_order, slot_index LIMIT 1`,
+      [W],
+    );
+    const set = await h
+      .as('coord')
+      .patch(`/duties/${place.id}/assign`, { publisherId: coordCard });
+    expect(set.status).toBe(200);
+    expect(set.body.warnings).toContain('has_program_part');
+    // The month table's door goes the same way.
+    const [row] = await h.sql<{ duty_type: string }>(
+      `SELECT duty_type FROM duties WHERE id = $1`,
+      [place.id],
+    );
+    const other = await h.addPublisher({
+      firstName: 'Другой',
+      lastName: 'Брат',
+      baptismDate: '2005-01-01',
+    });
+    const viaMonth = await h.as('coord').post('/duties/assign-place', {
+      weekStartDate: W,
+      eventType: 'special',
+      dutyType: row.duty_type,
+      ordinal: 0,
+      publisherId: other,
+    });
+    expect([200, 201]).toContain(viaMonth.status);
+    expect(viaMonth.body.warnings).not.toContain('has_program_part');
+    await h
+      .as('coord')
+      .patch(`/duties/${place.id}/assign`, { publisherId: null });
+  });
+
   it('the visit cannot shrink past its meeting', async () => {
     const r = await h
       .as('admin')
