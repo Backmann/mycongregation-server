@@ -336,6 +336,19 @@ describe('a special meeting of a branch visit', () => {
       .patch(`/duties/${place.id}/assign`, { publisherId: null });
   });
 
+  it("the programme of the week refuses the special meeting's kind instead of failing", async () => {
+    // Its programme is its sheet; `assignments` cannot even hold «special»
+    // (review of R-12, 12 December 2026): asked for it, both answered 500.
+    const list = await h
+      .as('coord')
+      .get(`/assignments?weekStart=${W}&eventType=special`);
+    expect(list.status).toBe(400);
+    const publish = await h
+      .as('coord')
+      .post('/assignments/publish', { weekStartDate: W, eventType: 'special' });
+    expect(publish.status).toBe(400);
+  });
+
   it('the visit cannot shrink past its meeting', async () => {
     const r = await h
       .as('admin')

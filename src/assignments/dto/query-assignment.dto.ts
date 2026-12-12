@@ -4,6 +4,7 @@ import {
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -25,8 +26,10 @@ export class QueryAssignmentDto {
   @IsDateString()
   weekEnd?: string;
 
+  // «special» has no lines here: its programme is its sheet (review of
+  // R-12, 12 December 2026) — asked for, it answered 500, now 400.
   @IsOptional()
-  @IsEnum(EventType)
+  @IsIn(Object.values(EventType).filter((t) => t !== EventType.SPECIAL))
   eventType?: EventType;
 
   @IsOptional()
