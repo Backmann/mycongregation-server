@@ -237,6 +237,24 @@ describe('the weekly cleaning (real database)', () => {
     expect(ov.body.cleaning.weekly.canPick).toBe(true);
   });
 
+  it('«my assignments» shows the week marked, as the card does (12 December 2026)', async () => {
+    const mine = await h.as('cwmemuser').get('/me/assignments');
+    const item = (
+      mine.body.items as {
+        kind: string;
+        label: string;
+        weekStartDate: string;
+        doneAt?: string;
+      }[]
+    ).find(
+      (i) =>
+        i.kind === 'cleaning' &&
+        i.label === 'thorough' &&
+        i.weekStartDate === thisWeek,
+    );
+    expect(item?.doneAt).toBeTruthy();
+  });
+
   it('the coordinator marks it after a word with the group; the list says so (R-14)', async () => {
     const back = await h.as('cwasuser').patch('/cleaning/thorough-done', {
       weekStartDate: thisWeek,

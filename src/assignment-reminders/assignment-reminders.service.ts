@@ -560,7 +560,10 @@ export class AssignmentRemindersService {
       (c) =>
         c.slotType === CleaningSlotType.THOROUGH &&
         !!c.serviceGroupId &&
-        !!c.thoroughPlannedAt,
+        !!c.thoroughPlannedAt &&
+        // Marked «Убрано» before its day: nothing left to remind of
+        // (12 December 2026).
+        !c.doneAt,
     );
     // A week a general cleaning covers has no weekly cleaning (R-11).
     const covered = chosen.length

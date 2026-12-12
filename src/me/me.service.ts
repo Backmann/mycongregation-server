@@ -67,6 +67,12 @@ export interface MyAssignmentItem {
   windows?: number[];
   /** Cleaning: ISO datetime the group agreed to do the thorough cleaning. */
   thoroughPlannedAt?: string;
+  /**
+   * The weekly cleaning marked «Убрано» (cleaning R-14): when. Every place
+   * that shows the cleaning shows it done (12 December 2026 — it stood as
+   * still to come on Home and in «my assignments» after it was marked).
+   */
+  doneAt?: string;
   /** Duty slot number (microphones are numbered 1..n on screen). */
   slotIndex?: number;
   /** Part key for meeting items (lets the client tailor display). */
@@ -754,6 +760,7 @@ export class MeService {
           ...(c.slotType === 'thorough' && c.thoroughPlannedAt
             ? { thoroughPlannedAt: c.thoroughPlannedAt.toISOString() }
             : {}),
+          ...(c.doneAt ? { doneAt: new Date(c.doneAt).toISOString() } : {}),
         });
       }
     }
