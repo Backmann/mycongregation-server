@@ -512,6 +512,15 @@ describe('the weekly cleaning', () => {
     expect(sent).toHaveLength(0);
   });
 
+  it('says nothing once the group has marked it «Убрано»', async () => {
+    const { svc, sent } = build({
+      parts: [],
+      cleaning: [weekly({ doneAt: new Date('2026-10-22T18:00:00Z') })],
+    });
+    await svc.sendDigests('cong-1', '2026-10-23');
+    expect(sent).toHaveLength(0);
+  });
+
   it('says nothing while no day is chosen', async () => {
     const { svc, sent } = build({
       parts: [],
