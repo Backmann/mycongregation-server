@@ -1,7 +1,7 @@
 import {
   IsBoolean,
-  IsEnum,
   IsISO8601,
+  IsIn,
   IsInt,
   IsOptional,
   Max,
@@ -18,7 +18,9 @@ export class PublishAssignmentsDto {
   @IsISO8601()
   weekStartDate!: string;
 
-  @IsEnum(EventType)
+  // A special meeting is published on its own sheet; asked here, «special»
+  // answered 500, now 400 (review of R-12, 12 December 2026).
+  @IsIn(Object.values(EventType).filter((t) => t !== EventType.SPECIAL))
   eventType!: EventType;
 
   /**
