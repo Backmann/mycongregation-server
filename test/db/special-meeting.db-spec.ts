@@ -317,20 +317,30 @@ describe('a special meeting of a branch visit', () => {
         .find((p) => p.publisherId === coordCard)
         ?.items.some((i) => i.kind === 'duty' && i.eventType === 'special') ??
       false;
+    // The calendar feed reads the same: since 14 December 2026 it shows a
+    // place of a special meeting like the lists do, and drops it the same way.
+    const inCalendar = async () =>
+      (
+        (await h.as('coord').get(`/me/agenda?from=${FRI}&to=${SUN}`)).body
+          .items as { id: string }[]
+      ).some((i) => i.id === `duty:${place.id}`);
     expect(await listed()).toMatchObject({ date: SAT, time: '16:00' });
     expect(await activity()).toBe(true);
+    expect(await inCalendar()).toBe(true);
     expect(
       (await h.as('coord').delete(`/special-meetings/${meetingId}`)).status,
     ).toBeLessThan(300);
     // The place is kept for the way back, but it is nobody's task now.
     expect(await listed()).toBeUndefined();
     expect(await activity()).toBe(false);
+    expect(await inCalendar()).toBe(false);
     const back = await h
       .as('coord')
       .post(`/special-meetings/${meetingId}/restore`);
     expect([200, 201]).toContain(back.status);
     expect(await listed()).toMatchObject({ date: SAT, time: '16:00' });
     expect(await activity()).toBe(true);
+    expect(await inCalendar()).toBe(true);
     await h
       .as('coord')
       .patch(`/duties/${place.id}/assign`, { publisherId: null });
