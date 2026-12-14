@@ -12,8 +12,7 @@ import { join } from 'node:path';
  * put far away — 2083 has the weekdays of 2027.
  *
  * The window rolls with the calendar: a date of 2033 is fine today and is
- * named here two years before it comes, not on the day — or two years
- * before the next 29 February that the nightly run lives through.
+ * named here two years before it comes, not on the day.
  */
 describe('database tests do not name a date that is coming soon', () => {
   const dir = join(__dirname, '..', '..', 'test', 'db');
@@ -25,23 +24,16 @@ describe('database tests do not name a date that is coming soon', () => {
       String(d.getUTCMonth() + 1).padStart(2, '0'),
       String(d.getUTCDate()).padStart(2, '0'),
     ].join('-');
-  const now = new Date();
+  // The real clock, even in the nightly run on faked days
+  // (test/fake-date.setup.js moves Date only): read from a faked 29 February
+  // 2028, the window reached 2030-01-15 and the night failed every evening
+  // from 4 December 2026, while every pull request passed. The window is the
+  // same two years for both now; the faked days test the code, not this list.
+  const now = new Date(performance.timeOrigin + performance.now());
   const today = day(now);
-  // The nightly run (scripts/test-on-dates.mjs) also lives through the next
-  // 29 February, up to four years ahead, and reads this window from there.
-  // A date of 4 December 2026 — 2030-01-15 — passed here and failed every
-  // night: two years from 29 February 2028 reach it. So the window ends two
-  // years after that day too, and a pull request fails where the night would.
-  let leap = now.getUTCFullYear();
-  const isLeap = (y: number) =>
-    new Date(Date.UTC(y, 1, 29)).getUTCMonth() === 1;
-  while (!isLeap(leap) || Date.UTC(leap, 1, 29, 10) < now.getTime()) leap += 1;
   const until = day(
     new Date(
-      Math.max(
-        Date.UTC(now.getUTCFullYear() + 2, now.getUTCMonth(), now.getUTCDate()),
-        Date.UTC(leap + 2, 1, 28),
-      ),
+      Date.UTC(now.getUTCFullYear() + 2, now.getUTCMonth(), now.getUTCDate()),
     ),
   );
 
