@@ -346,6 +346,70 @@ describe('a special meeting of a branch visit', () => {
       .patch(`/duties/${place.id}/assign`, { publisherId: null });
   });
 
+  it('a place at an unpublished meeting is in the calendar like on the lists; removed, it goes (R-43)', async () => {
+    // Independent review of R-43: the case above uses a published meeting.
+    // Here the sheet is never published; the place still shows (places
+    // have no draft), and a removed meeting still takes it away.
+    const WK = add(W, 35);
+    const v = await visit(add(WK, 4), add(WK, 6));
+    const m = await h.as('coord').post('/special-meetings', {
+      visitId: v,
+      date: add(WK, 5),
+      time: '15:00',
+    });
+    expect(m.status).toBe(201);
+    const id = m.body.event.id as string;
+    const gen = await h
+      .as('coord')
+      .post('/duties/generate', { weekStartDate: WK, eventType: 'special' });
+    expect([200, 201]).toContain(gen.status);
+    const [place] = await h.sql<{ id: string }>(
+      `SELECT id FROM duties WHERE week_start_date = $1 AND event_type = 'special'
+        ORDER BY sort_order, slot_index LIMIT 1`,
+      [WK],
+    );
+    expect(
+      (
+        await h
+          .as('coord')
+          .patch(`/duties/${place.id}/assign`, { publisherId: coordCard })
+      ).status,
+    ).toBe(200);
+    const [{ published }] = await h.sql<{ published: string | null }>(
+      `SELECT memorial_published_at AS published FROM special_events WHERE id = $1`,
+      [id],
+    );
+    expect(published).toBeNull();
+    const listed = async () =>
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      ((await h.as('coord').get('/me/assignments')).body.items as any[]).some(
+        (i) => i.agendaId === `duty:${place.id}`,
+      );
+    const inCalendar = async () =>
+      (
+        (
+          await h
+            .as('coord')
+            .get(`/me/agenda?from=${add(WK, 4)}&to=${add(WK, 6)}`)
+        ).body.items as { id: string; start: string | null }[]
+      ).find((i) => i.id === `duty:${place.id}`);
+    expect(await listed()).toBe(true);
+    expect(await inCalendar()).toMatchObject({ start: '15:00' });
+    expect(
+      (await h.as('coord').delete(`/special-meetings/${id}`)).status,
+    ).toBeLessThan(300);
+    expect(await listed()).toBe(false);
+    expect(await inCalendar()).toBeUndefined();
+    expect(
+      (await h.as('coord').post(`/special-meetings/${id}/restore`)).status,
+    ).toBeLessThan(300);
+    expect(await listed()).toBe(true);
+    expect(await inCalendar()).toMatchObject({ start: '15:00' });
+    await h
+      .as('coord')
+      .patch(`/duties/${place.id}/assign`, { publisherId: null });
+  });
+
   it("the programme of the week refuses the special meeting's kind instead of failing", async () => {
     // Its programme is its sheet; `assignments` cannot even hold «special»
     // (review of R-12, 12 December 2026): asked for it, both answered 500.
