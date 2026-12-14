@@ -12,7 +12,8 @@ import { join } from 'node:path';
  * put far away — 2083 has the weekdays of 2027.
  *
  * The window rolls with the calendar: a date of 2033 is fine today and is
- * named here two years before it comes, not on the day.
+ * named here two years before it comes, not on the day — or two years
+ * before the next 29 February that the nightly run lives through.
  */
 describe('database tests do not name a date that is coming soon', () => {
   const dir = join(__dirname, '..', '..', 'test', 'db');
@@ -26,9 +27,21 @@ describe('database tests do not name a date that is coming soon', () => {
     ].join('-');
   const now = new Date();
   const today = day(now);
+  // The nightly run (scripts/test-on-dates.mjs) also lives through the next
+  // 29 February, up to four years ahead, and reads this window from there.
+  // A date of 4 December 2026 — 2030-01-15 — passed here and failed every
+  // night: two years from 29 February 2028 reach it. So the window ends two
+  // years after that day too, and a pull request fails where the night would.
+  let leap = now.getUTCFullYear();
+  const isLeap = (y: number) =>
+    new Date(Date.UTC(y, 1, 29)).getUTCMonth() === 1;
+  while (!isLeap(leap) || Date.UTC(leap, 1, 29, 10) < now.getTime()) leap += 1;
   const until = day(
     new Date(
-      Date.UTC(now.getUTCFullYear() + 2, now.getUTCMonth(), now.getUTCDate()),
+      Math.max(
+        Date.UTC(now.getUTCFullYear() + 2, now.getUTCMonth(), now.getUTCDate()),
+        Date.UTC(leap + 2, 1, 28),
+      ),
     ),
   );
 

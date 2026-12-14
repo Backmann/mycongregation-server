@@ -94,7 +94,7 @@ describe('a removed brother keeps his place on a task (real database)', () => {
 
     const later = await h
       .as('admin')
-      .patch(`/tasks/${id}`, { dueDate: '2030-01-15' });
+      .patch(`/tasks/${id}`, { dueDate: '2083-01-15' });
     expect(later.status).toBe(200);
     expect(await links(id)).toEqual([card.stays, card.added].sort());
 
