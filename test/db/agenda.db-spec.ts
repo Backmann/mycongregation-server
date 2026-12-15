@@ -280,7 +280,7 @@ describe('a person’s agenda (real database)', () => {
     ]);
   });
 
-  it('the Memorial takes the midweek meeting; its own lines only once its programme is out', async () => {
+  it('the Memorial takes the midweek meeting; its lines once its programme is out, its duties always', async () => {
     const memorial = await event('memorial', '2083-04-08', {
       time: '19:30',
       address: 'Lindenstraße 12, Nordwald',
@@ -301,8 +301,15 @@ describe('a person’s agenda (real database)', () => {
       state: 'not_held',
       notHeldReason: 'memorial',
     });
-    // Not published yet: her duty that evening is not in the agenda.
-    expect(before.some((i) => i.kind === 'duty')).toBe(false);
+    // Not published yet: the programme line is not there, her duty is —
+    // places have no draft (decision of 3 September 2026), and «My
+    // assignments» shows it the same day (decision of 14 December 2026).
+    expect(before.find((i) => i.kind === 'duty')).toMatchObject({
+      date: '2083-04-08',
+      start: '19:30',
+      meetingKey: `memorial:${memorial}`,
+      title: 'Распорядитель в зале',
+    });
     expect((await agenda('peter')).some((i) => i.kind === 'part')).toBe(false);
 
     await h.sql(

@@ -411,25 +411,28 @@ export class AgendaService {
       );
     }
 
-    // ── The Memorial: its own lines and duties, once its programme is out ─
-    // A visit's special meeting (R-12) the same way, keyed apart.
-    const memorials = (
-      await this.ds.getRepository(SpecialEvent).find({
-        where: {
-          congregationId,
-          type: In(['memorial', SPECIAL_MEETING_TYPE]),
-        },
-      })
-    ).filter((e) => !!e.memorialPublishedAt);
+    // ── The Memorial: its programme lines once they are out; its duties
+    // always. A visit's special meeting (R-12) the same way, keyed apart.
+    // Duties have no draft (Memorial decision of 3 September 2026: «places —
+    // always»): «My assignments» and Home show them from the day they are
+    // given, and the calendar showed them only after publishing until
+    // 14 December 2026 — the same person, two answers.
+    const sheets = await this.ds.getRepository(SpecialEvent).find({
+      where: {
+        congregationId,
+        type: In(['memorial', SPECIAL_MEETING_TYPE]),
+      },
+    });
+    const memorials = sheets.filter((e) => !!e.memorialPublishedAt);
     const sheetKind = (e: SpecialEvent): 'memorial' | 'special' =>
       e.type === SPECIAL_MEETING_TYPE ? 'special' : 'memorial';
-    const memorialByWeek = new Map(
-      memorials.map((e) => [`${sheetKind(e)}:${mondayOf(e.date)}`, e]),
+    const sheetByWeek = new Map(
+      sheets.map((e) => [`${sheetKind(e)}:${mondayOf(e.date)}`, e]),
     );
     // A special meeting ends when its programme does: its lines' minutes.
     const specialMinutes = await this.specialMinutesOf(
       congregationId,
-      memorials.filter((e) => e.type === SPECIAL_MEETING_TYPE),
+      sheets.filter((e) => e.type === SPECIAL_MEETING_TYPE),
     );
     const endOf = (e: SpecialEvent, start: string | null): string | null =>
       hhmm(e.timeEnd) ??
@@ -517,8 +520,8 @@ export class AgendaService {
         lang,
       );
       if (kind === 'memorial' || kind === 'special') {
-        const e = memorialByWeek.get(`${kind}:${week}`);
-        if (!e) continue; // not out yet
+        const e = sheetByWeek.get(`${kind}:${week}`);
+        if (!e) continue; // the meeting was removed
         const start = hhmm(e.time);
         push(
           base({
