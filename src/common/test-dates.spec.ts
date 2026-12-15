@@ -24,7 +24,12 @@ describe('database tests do not name a date that is coming soon', () => {
       String(d.getUTCMonth() + 1).padStart(2, '0'),
       String(d.getUTCDate()).padStart(2, '0'),
     ].join('-');
-  const now = new Date();
+  // The real clock, even in the nightly run on faked days
+  // (test/fake-date.setup.js moves Date only): read from a faked 29 February
+  // 2028, the window reached 2030-01-15 and the night failed every evening
+  // from 4 December 2026, while every pull request passed. The window is the
+  // same two years for both now; the faked days test the code, not this list.
+  const now = new Date(performance.timeOrigin + performance.now());
   const today = day(now);
   const until = day(
     new Date(
