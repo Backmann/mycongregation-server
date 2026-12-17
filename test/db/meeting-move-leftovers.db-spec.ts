@@ -91,6 +91,43 @@ describe('a meeting moved into a week with filled places of a removed one', () =
     await h?.close();
   });
 
+  it('a Memorial entered again for a day just past keeps its places (the freeze is by the day)', async () => {
+    // Fourth review: «over» by the week's end let yesterday's places go.
+    const [{ c }] = await h.sql<{ c: string }>(
+      `SELECT id AS c FROM congregations LIMIT 1`,
+    );
+    const day = add(today, -1);
+    const first = await h.as('admin').post('/special-events', {
+      type: 'memorial',
+      title: 'Вечеря (вчера)',
+      date: day,
+      time: '19:30',
+    });
+    expect(first.status).toBe(201);
+    const [{ id: served }] = await h.sql<{ id: string }>(
+      `INSERT INTO duties (congregation_id, week_start_date, event_type, duty_type, slot_index, publisher_id)
+       VALUES ($1, $2, 'memorial', 'attendant', 0, $3) RETURNING id`,
+      [c, monday(day), andrey],
+    );
+    await h.as('admin').delete(`/special-events/${first.body.id}`);
+    const again = await h.as('admin').post('/special-events', {
+      type: 'memorial',
+      title: 'Вечеря (вчера)',
+      date: day,
+      time: '19:30',
+    });
+    expect(again.status).toBe(201);
+    const [still] = await h.sql<{ p: string }>(
+      `SELECT publisher_id AS p FROM duties WHERE id = $1`,
+      [served],
+    );
+    expect(still?.p).toBe(andrey);
+    // Removed again, its place with it: they share a service year and the
+    // filled-places queries with the cases below.
+    await h.as('admin').delete(`/special-events/${again.body.id}`);
+    await h.sql(`DELETE FROM duties WHERE id = $1`, [served]);
+  });
+
   it('the Memorial: its brother moves with it, the leftover gives way, the journal says so', async () => {
     const A = add(monday(today), 70);
     const B = add(A, 14);
@@ -417,6 +454,53 @@ describe('a meeting moved into a week with filled places of a removed one', () =
     );
     expect(still?.p).toBe(boris);
     expect(await namedIn(place)).toEqual([]);
+  });
+
+  it('places made after a removal stay with the live meeting, through a type round trip', async () => {
+    // Fourth review: a removed Memorial in the week proved «leftovers» for
+    // every later trigger, and took the live one's own brothers.
+    const W = monday('2040-03-28');
+    const a = await h.as('admin').post('/special-events', {
+      type: 'memorial',
+      title: 'Вечеря A',
+      date: '2040-03-28',
+      time: '19:30',
+    });
+    expect(a.status).toBe(201);
+    await h
+      .as('admin')
+      .post('/duties/generate', { weekStartDate: W, eventType: 'memorial' });
+    const leftover = await firstPlace(W, 'memorial');
+    await h
+      .as('admin')
+      .patch(`/duties/${leftover}/assign`, { publisherId: boris });
+    await h.as('admin').delete(`/special-events/${a.body.id}`);
+    const b = await h.as('admin').post('/special-events', {
+      type: 'memorial',
+      title: 'Вечеря B',
+      date: '2040-03-29',
+      time: '19:30',
+    });
+    expect(b.status).toBe(201);
+    expect(await namedIn(leftover)).toEqual([boris]);
+    await h
+      .as('admin')
+      .post('/duties/generate', { weekStartDate: W, eventType: 'memorial' });
+    const own = await firstPlace(W, 'memorial');
+    await h.as('admin').patch(`/duties/${own}/assign`, { publisherId: andrey });
+    await h
+      .as('admin')
+      .patch(`/special-events/${b.body.id}`, { type: 'other' });
+    await h.as('admin').patch(`/special-events/${b.body.id}`, {
+      type: 'memorial',
+      time: '19:30',
+    });
+    const [still] = await h.sql<{ p: string }>(
+      `SELECT publisher_id AS p FROM duties WHERE id = $1`,
+      [own],
+    );
+    expect(still?.p).toBe(andrey);
+    expect(await namedIn(own)).toEqual([]);
   });
 
   it('the move itself never takes places of another live meeting of the kind', async () => {

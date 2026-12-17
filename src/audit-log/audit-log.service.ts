@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, LessThan, Repository } from 'typeorm';
+import { EntityManager, In, LessThan, Repository } from 'typeorm';
 import { AuditLog } from '../entities/audit-log.entity';
 import { Publisher } from '../entities/publisher.entity';
 import { requestContext } from '../common/request-context';
@@ -306,9 +306,18 @@ export class AuditLogService {
      * person's data clears it with every other «before».
      */
     kept?: Record<string, any>;
+    /**
+     * Written in the caller's transaction, so the line and the change it
+     * records stand or fall together (R-44, 17 December 2026: places taken
+     * away without a line were otherwise possible).
+     */
+    manager?: EntityManager;
   }): Promise<void> {
-    await this.auditRepo.save(
-      this.auditRepo.create({
+    const repo = opts.manager
+      ? opts.manager.getRepository(AuditLog)
+      : this.auditRepo;
+    await repo.save(
+      repo.create({
         congregationId: opts.tenantId,
         entityType: opts.entityType,
         entityId: opts.entityId,
