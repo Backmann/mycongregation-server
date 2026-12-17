@@ -625,6 +625,16 @@ export class SpecialEventsService {
         message: 'This service year already has a Memorial',
       });
     }
+    // Its places are kept by the week, not by the year: two Memorials of
+    // two service years in the week of 1 September would share one set of
+    // places (independent review, 17 December 2026). One Memorial a week.
+    const week = mondayOf(next.date);
+    if (others.some((o) => mondayOf(String(o.date)) === week)) {
+      throw new ConflictException({
+        code: 'EVENT_MEMORIAL_TAKEN',
+        message: 'This week already has a Memorial',
+      });
+    }
   }
 
   /**
@@ -983,7 +993,7 @@ export class SpecialEventsService {
         tenantId,
         memorialFromWeek,
         mondayOf(saved.date),
-        { actorUserId: user?.id },
+        { movedEventId: saved.id },
       );
     }
 
@@ -1169,6 +1179,12 @@ export class SpecialEventsService {
     }
     if (found.type === CIRCUIT_OVERSEER_VISIT_TYPE && found.deletedAt) {
       await this.assertVisitWeekFree(tenantId, found.date, found.id);
+    }
+    // A removed Memorial comes back only where no other one stands: the same
+    // rule as creating one (independent review, 17 December 2026 — restore
+    // skipped it, and two live Memorials could share one set of places).
+    if (found.type === 'memorial' && found.deletedAt) {
+      await this.assertMemorial(tenantId, found, found.id);
     }
     stopIfDryRun(opts);
     await this.specialEventsRepo.restore({ id, congregationId: tenantId });

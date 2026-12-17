@@ -1,5 +1,6 @@
 import { Harness, startHarness } from './harness';
 import { AuditLogService } from '../../src/audit-log/audit-log.service';
+import { MemorialService } from '../../src/memorial/memorial.service';
 
 /**
  * A Memorial or a visit's special meeting moved into a week where places of
@@ -148,6 +149,105 @@ describe('a meeting moved into a week with filled places of a removed one', () =
       eventType: 'memorial',
       reason: 'left_by_removed_meeting',
     });
+    // The application's step, not a person's deletion: «Отменить» would set
+    // the removed meeting's brother into the moved one, so it is refused.
+    const [{ source }] = await h.sql<{ source: string }>(
+      `SELECT source FROM audit_logs WHERE entity_id = $1 AND action = 'DELETE'`,
+      [leftover],
+    );
+    expect(source).toBe('system');
+    const undo = await h.as('admin').post(`/duties/${leftover}/restore`);
+    expect(undo.status).toBe(409);
+    expect(undo.body.code).toBe('DUTY_NOT_RESTORABLE');
+  });
+
+  it('a removed Memorial does not come back where another one stands', async () => {
+    // A service year of its own: the first case keeps a live Memorial.
+    const E = '2034-04-03';
+    const x = await h.as('admin').post('/special-events', {
+      type: 'memorial',
+      title: 'Вечеря X',
+      date: add(E, 2),
+      time: '19:30',
+    });
+    expect(x.status).toBe(201);
+    expect(
+      (await h.as('admin').delete(`/special-events/${x.body.id}`)).status,
+    ).toBeLessThan(300);
+    const y = await h.as('admin').post('/special-events', {
+      type: 'memorial',
+      title: 'Вечеря Y',
+      date: add(E, 9),
+      time: '19:30',
+    });
+    expect(y.status).toBe(201);
+    const back = await h
+      .as('admin')
+      .post(`/special-events/${x.body.id}/restore`);
+    expect(back.status).toBe(409);
+    expect(back.body.code).toBe('EVENT_MEMORIAL_TAKEN');
+  });
+
+  it('two Memorials of two service years may not share the week of 1 September', async () => {
+    // 1 September 2032 is a Wednesday: its week starts on 30 August.
+    const a = await h.as('admin').post('/special-events', {
+      type: 'memorial',
+      title: 'Вечеря (конец года)',
+      date: '2032-08-30',
+      time: '19:30',
+    });
+    expect(a.status).toBe(201);
+    const b = await h.as('admin').post('/special-events', {
+      type: 'memorial',
+      title: 'Вечеря (начало года)',
+      date: '2032-10-06',
+      time: '19:30',
+    });
+    expect(b.status).toBe(201);
+    const into = await h
+      .as('admin')
+      .patch(`/special-events/${b.body.id}`, { date: '2032-09-02' });
+    expect(into.status).toBe(409);
+    expect(into.body.code).toBe('EVENT_MEMORIAL_TAKEN');
+    const created = await h.as('admin').post('/special-events', {
+      type: 'memorial',
+      title: 'Вечеря (та же неделя)',
+      date: '2032-09-03',
+      time: '19:30',
+    });
+    expect(created.status).toBe(409);
+  });
+
+  it('the move itself never takes places of another live meeting of the kind', async () => {
+    // Should two live Memorials ever stand in one week (old data, a path not
+    // yet guarded), the places there belong to a live one: they stay, and
+    // the moved meeting's places stay where they were.
+    const [{ c }] = await h.sql<{ c: string }>(
+      `SELECT id AS c FROM congregations LIMIT 1`,
+    );
+    const live = await h.sql<{ id: string; w: string }>(
+      `SELECT id, to_char(date_trunc('week', date), 'YYYY-MM-DD') AS w
+         FROM special_events WHERE type = 'memorial' AND deleted_at IS NULL
+        ORDER BY date LIMIT 2`,
+    );
+    expect(live.length).toBe(2);
+    const [p, q] = live;
+    await h
+      .as('admin')
+      .post('/duties/generate', { weekStartDate: q.w, eventType: 'memorial' });
+    const theirs = await firstPlace(q.w, 'memorial');
+    await h
+      .as('admin')
+      .patch(`/duties/${theirs}/assign`, { publisherId: boris });
+    const moved = await h.app
+      .get(MemorialService)
+      .moveDuties(c, p.w, q.w, { movedEventId: p.id });
+    expect(moved).toBe(0);
+    const [still] = await h.sql<{ p: string }>(
+      `SELECT publisher_id AS p FROM duties WHERE id = $1`,
+      [theirs],
+    );
+    expect(still.p).toBe(boris);
   });
 
   it('a special meeting: the same, within its visit', async () => {

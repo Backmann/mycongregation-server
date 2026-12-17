@@ -746,36 +746,85 @@ export class MemorialService {
     congregationId: string,
     fromWeek: string,
     toWeek: string,
-    opts: { eventType?: EventType; actorUserId?: string | null } = {},
+    opts: {
+      eventType?: EventType;
+      /** The meeting being moved: it already stands in the new week. */
+      movedEventId?: string;
+    } = {},
   ): Promise<number> {
     if (fromWeek === toWeek) return 0;
     const eventType = opts.eventType ?? EventType.MEMORIAL;
-    const there = await this.dutiesRepo.find({
-      where: { congregationId, weekStartDate: toWeek, eventType },
+    // The premise, checked rather than assumed (independent review,
+    // 17 December 2026): another LIVE meeting of the kind in the new week
+    // owns its places — nothing of it is removed; the moved meeting's places
+    // stay where they are and the log says so.
+    const kind =
+      eventType === EventType.SPECIAL ? SPECIAL_MEETING_TYPE : 'memorial';
+    const live = await this.eventsRepo.find({
+      where: {
+        congregationId,
+        type: kind,
+        ...(opts.movedEventId ? { id: Not(opts.movedEventId) } : {}),
+      },
+      select: { id: true, date: true },
     });
-    // Read before the removal: TypeORM clears the ids of removed rows.
-    const taken = there
-      .filter((d) => d.publisherId)
-      .map((d) => ({
-        id: d.id,
-        publisherId: d.publisherId,
-        customLabel: d.customLabel,
-      }));
-    if (there.length > 0) await this.dutiesRepo.remove(there);
+    if (live.some((e) => mondayOf(String(e.date)) === toWeek)) {
+      this.logger.warn(
+        `${eventType} ${congregationId}: ${toWeek} holds another live meeting of the kind; the places of ${fromWeek} were not moved`,
+      );
+      return 0;
+    }
+    // Remove the leftovers and move the places in one step: a sheet filled
+    // for the new week in between would otherwise meet the moved places on
+    // the same slot.
+    const { taken, moved } = await this.dutiesRepo.manager.transaction(
+      async (m) => {
+        const repo = m.getRepository(Duty);
+        const there = await repo.find({
+          where: { congregationId, weekStartDate: toWeek, eventType },
+        });
+        // Read before the removal: TypeORM clears the ids of removed rows.
+        const filled = there
+          .filter((d) => d.publisherId)
+          .map((d) => ({
+            id: d.id,
+            weekStartDate: d.weekStartDate,
+            eventType: d.eventType,
+            dutyType: d.dutyType,
+            slotIndex: d.slotIndex,
+            sortOrder: d.sortOrder,
+            customLabel: d.customLabel ?? null,
+            publisherId: d.publisherId ?? null,
+            notes: d.notes ?? null,
+          }));
+        if (there.length > 0) await repo.remove(there);
+        const res = await repo.update(
+          { congregationId, weekStartDate: fromWeek, eventType },
+          { weekStartDate: toWeek },
+        );
+        return { taken: filled, moved: res.affected ?? 0 };
+      },
+    );
+    // The journal names each brother a leftover held. The application's own
+    // step (who moved the meeting is in the meeting's own line), not an
+    // «undo-able» deletion by a person: putting the row back
+    // would set a removed meeting's brother into the moved one. The row is
+    // kept in the entry all the same, should anyone need to look.
     for (const d of taken) {
       await this.auditLog.logEvent({
         tenantId: congregationId,
         entityType: 'duty',
         entityId: d.id,
         action: 'DELETE',
-        actorUserId: opts.actorUserId ?? null,
-        subjectId: d.publisherId ?? null,
+        system: true,
+        subjectId: d.publisherId,
         detail: {
           weekStartDate: toWeek,
           eventType,
-          label: d.customLabel ?? null,
+          label: d.customLabel,
           reason: 'left_by_removed_meeting',
         },
+        kept: { rows: [d], whole: false },
       });
     }
     if (taken.length > 0) {
@@ -783,11 +832,7 @@ export class MemorialService {
         `${eventType} ${congregationId}: ${taken.length} filled place(s) of a removed meeting in ${toWeek} gave way to the meeting moved from ${fromWeek}`,
       );
     }
-    const res = await this.dutiesRepo.update(
-      { congregationId, weekStartDate: fromWeek, eventType },
-      { weekStartDate: toWeek },
-    );
-    return res.affected ?? 0;
+    return moved;
   }
 
   /**

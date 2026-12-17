@@ -409,7 +409,7 @@ export class SpecialMeetingService {
     if (toWeek !== fromWeek)
       await this.memorial.moveDuties(congregationId, fromWeek, toWeek, {
         eventType: EventType.SPECIAL,
-        actorUserId,
+        movedEventId: saved.id,
       });
     // The interpreter's line follows the switch: added when the talk is now
     // interpreted, left alone otherwise (a filled line is not taken away by a
@@ -421,8 +421,9 @@ export class SpecialMeetingService {
   }
 
   /**
-   * Removing the meeting removes its sheet and its places with it; the visit
-   * stays. A meeting already held is history — an administrator only, as
+   * Removing the meeting removes it from every list; its sheet and its
+   * places stay for the way back (restore), and give way when another
+   * meeting of the kind moves into the week (R-44). The visit stays. A meeting already held is history — an administrator only, as
    * with any event.
    */
   async remove(
