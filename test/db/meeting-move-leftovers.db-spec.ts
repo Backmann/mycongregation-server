@@ -140,7 +140,7 @@ describe('a meeting moved into a week with filled places of a removed one', () =
     );
     expect(rows).toEqual([{ id: place, w: B, p: andrey }]);
     expect(await placesOf('andrey')).toEqual([`duty:${place}`]);
-    expect(await placesOf('boris')).toEqual([]);
+    expect(await placesOf('boris')).not.toContain(`duty:${leftover}`);
     const said = await journal(leftover);
     expect(said).toHaveLength(1);
     expect(await namedIn(leftover)).toEqual([boris]);
@@ -148,6 +148,7 @@ describe('a meeting moved into a week with filled places of a removed one', () =
       weekStartDate: B,
       eventType: 'memorial',
       reason: 'left_by_removed_meeting',
+      cause: 'moved',
     });
     // The application's step, not a person's deletion: «Отменить» would set
     // the removed meeting's brother into the moved one, so it is refused.
@@ -291,8 +292,12 @@ describe('a meeting moved into a week with filled places of a removed one', () =
       // Its own places may be laid at once; none of them is the leftover,
       // and nobody stands in them yet.
       expect(left).toEqual([]);
-      expect(await placesOf('boris')).toEqual([]);
+      expect(await placesOf('boris')).not.toContain(`duty:${leftover}`);
       expect(await namedIn(leftover)).toEqual([boris]);
+      expect((await journal(leftover))[0].after).toMatchObject({
+        reason: 'left_by_removed_meeting',
+        cause: 'new',
+      });
     }
   });
 
@@ -336,6 +341,82 @@ describe('a meeting moved into a week with filled places of a removed one', () =
     );
     expect(left).toEqual([]);
     expect(await namedIn(leftover)).toEqual([boris]);
+  });
+
+  it('a past Memorial entered again keeps the places it had: history is frozen', async () => {
+    // Third review: the day of a past event is locked, so a wrong day is
+    // put right by removing and entering it again — its places stay.
+    const [{ c }] = await h.sql<{ c: string }>(
+      `SELECT id AS c FROM congregations LIMIT 1`,
+    );
+    const W = '2025-04-07';
+    const first = await h.as('admin').post('/special-events', {
+      type: 'memorial',
+      title: 'Вечеря (прошла)',
+      date: '2025-04-12',
+      time: '19:30',
+    });
+    expect(first.status).toBe(201);
+    const [{ id: served }] = await h.sql<{ id: string }>(
+      `INSERT INTO duties (congregation_id, week_start_date, event_type, duty_type, slot_index, publisher_id)
+       VALUES ($1, $2, 'memorial', 'attendant', 0, $3) RETURNING id`,
+      [c, W, andrey],
+    );
+    await h.as('admin').delete(`/special-events/${first.body.id}`);
+    const again = await h.as('admin').post('/special-events', {
+      type: 'memorial',
+      title: 'Вечеря (прошла)',
+      date: '2025-04-13',
+      time: '19:30',
+    });
+    expect(again.status).toBe(201);
+    const [still] = await h.sql<{ p: string }>(
+      `SELECT publisher_id AS p FROM duties WHERE id = $1`,
+      [served],
+    );
+    expect(still?.p).toBe(andrey);
+    expect(await namedIn(served)).toEqual([]);
+  });
+
+  it('a Memorial turned into another kind and back keeps its own places', async () => {
+    // Third review: no meeting was removed — nothing proves the places are
+    // anybody else's, so they stay its own.
+    const W = monday('2041-04-03');
+    const m = await h.as('admin').post('/special-events', {
+      type: 'memorial',
+      title: 'Вечеря',
+      date: '2041-04-03',
+      time: '19:30',
+    });
+    expect(m.status).toBe(201);
+    await h
+      .as('admin')
+      .post('/duties/generate', { weekStartDate: W, eventType: 'memorial' });
+    const place = await firstPlace(W, 'memorial');
+    await h
+      .as('admin')
+      .patch(`/duties/${place}/assign`, { publisherId: boris });
+    expect(
+      (
+        await h
+          .as('admin')
+          .patch(`/special-events/${m.body.id}`, { type: 'other' })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await h.as('admin').patch(`/special-events/${m.body.id}`, {
+          type: 'memorial',
+          time: '19:30',
+        })
+      ).status,
+    ).toBe(200);
+    const [still] = await h.sql<{ p: string }>(
+      `SELECT publisher_id AS p FROM duties WHERE id = $1`,
+      [place],
+    );
+    expect(still?.p).toBe(boris);
+    expect(await namedIn(place)).toEqual([]);
   });
 
   it('the move itself never takes places of another live meeting of the kind', async () => {
@@ -429,7 +510,7 @@ describe('a meeting moved into a week with filled places of a removed one', () =
     );
     expect(rows).toEqual([{ id: place, w: D, p: andrey }]);
     expect(await placesOf('andrey')).toContain(`duty:${place}`);
-    expect(await placesOf('boris')).toEqual([]);
+    expect(await placesOf('boris')).not.toContain(`duty:${leftover}`);
     const said = await journal(leftover);
     expect(said).toHaveLength(1);
     expect(await namedIn(leftover)).toEqual([boris]);

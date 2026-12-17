@@ -30,7 +30,7 @@ import {
   SPECIAL_PART,
   SPECIAL_TEMPLATE,
 } from './memorial-template';
-import { SPECIAL_MEETING_TYPE } from '../common/week-rules';
+import { SPECIAL_MEETING_TYPE, addDaysISO } from '../common/week-rules';
 import { Congregation } from '../entities/congregation.entity';
 import type { SupportedLanguage } from '../common/i18n/supported-languages';
 import { refusal } from '../common/errors/refusal';
@@ -768,10 +768,21 @@ export class MemorialService {
     week: string,
     opts: { eventType?: EventType; newEventId: string },
   ): Promise<void> {
-    await this.takeWeek(congregationId, null, week, {
-      eventType: opts.eventType,
-      movedEventId: opts.newEventId,
-    });
+    // A side step of a create: if it fails, the meeting stands and keeps
+    // what is in its week; the create itself must not fail for it (third
+    // review, 17 December 2026).
+    try {
+      await this.takeWeek(congregationId, null, week, {
+        eventType: opts.eventType,
+        movedEventId: opts.newEventId,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `leftovers of ${week} not cleared for tenant=${congregationId}: ${
+          (err as Error)?.message ?? String(err)
+        }`,
+      );
+    }
   }
 
   /** The new week cleared of a removed meeting's places; the old one's moved in. */
@@ -801,6 +812,41 @@ export class MemorialService {
         `${eventType} ${congregationId}: ${toWeek} holds another live meeting of the kind; its places were left as they are`,
       );
       return 0;
+    }
+    // Filled places are taken away only with proof that they are a removed
+    // meeting's: a removed meeting of the kind in that week, and the week
+    // not yet over (third review, 17 December 2026). Without the proof they
+    // may be the meeting's own — a Memorial turned into another kind and
+    // back — and a past week's places are history, frozen with no admin
+    // exception, however its meeting was entered again.
+    const today = await this.clock.todayFor(congregationId);
+    const over = addDaysISO(toWeek, 6) < today;
+    const removed = await this.eventsRepo.find({
+      where: { congregationId, type: kind, deletedAt: Not(IsNull()) },
+      withDeleted: true,
+      select: { id: true, date: true },
+    });
+    const proven =
+      !over && removed.some((e) => mondayOf(String(e.date)) === toWeek);
+    if (!proven) {
+      const filledThere = await this.dutiesRepo.count({
+        where: {
+          congregationId,
+          weekStartDate: toWeek,
+          eventType,
+          publisherId: Not(IsNull()),
+        },
+      });
+      // A new meeting keeps whatever stands in its week untouched.
+      if (!fromWeek) return 0;
+      // A move with unproven filled places there: as before R-44, nothing
+      // is moved and the log says so — two sets of names are for a person.
+      if (filledThere > 0) {
+        this.logger.warn(
+          `${eventType} ${congregationId}: ${toWeek} has filled places not proven a removed meeting's; the places of ${fromWeek} were not moved`,
+        );
+        return 0;
+      }
     }
     // Remove the leftovers and move the places in one step: a sheet filled
     // for the new week in between would otherwise meet the moved places on
@@ -852,6 +898,7 @@ export class MemorialService {
           eventType,
           label: d.customLabel,
           reason: 'left_by_removed_meeting',
+          cause: fromWeek ? 'moved' : 'new',
         },
         kept: { rows: [d], whole: false },
       });

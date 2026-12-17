@@ -756,19 +756,20 @@ export class SpecialEventsService {
     );
     await this.assertNoMovedMeetingUnder(tenantId, event);
     const saved = await this.specialEventsRepo.save(event);
-    // A new Memorial starts with empty places: a removed one's leftovers in
-    // the week give way (R-44, 17 December 2026).
-    if (saved.type === 'memorial') {
-      await this.memorial?.clearLeftovers(tenantId, mondayOf(saved.date), {
-        newEventId: saved.id,
-      });
-    }
     await this.auditLog.logCreate({
       tenantId,
       entityType: 'special_event',
       entityId: saved.id,
       after: journalView(saved),
     });
+    // A new Memorial starts with empty places: a removed one's leftovers in
+    // the week give way (R-44, 17 December 2026). After its own journal
+    // line, so the journal reads in order.
+    if (saved.type === 'memorial') {
+      await this.memorial?.clearLeftovers(tenantId, mondayOf(saved.date), {
+        newEventId: saved.id,
+      });
+    }
     // A visit entered for the record — its week already held — changes
     // nothing: the template never touches a week that is over. Nor is it
     // announced: the announcement, too, is only for what is ahead.
