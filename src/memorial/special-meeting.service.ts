@@ -318,6 +318,12 @@ export class SpecialMeetingService {
       actorUserId,
       after: journalOf(saved),
     });
+    // A new special meeting starts with empty places: a removed one's
+    // leftovers in the week give way (R-44, 17 December 2026).
+    await this.memorial.clearLeftovers(congregationId, mondayOf(saved.date), {
+      eventType: EventType.SPECIAL,
+      newEventId: saved.id,
+    });
     // The first sheet, at once: whoever opens the meeting sees its order.
     // Entered after it was held, its programme is history already (frozen
     // past, no exception): the meeting is there for its attendance only.

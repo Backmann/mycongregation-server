@@ -753,11 +753,61 @@ export class MemorialService {
     } = {},
   ): Promise<number> {
     if (fromWeek === toWeek) return 0;
+    return this.takeWeek(congregationId, fromWeek, toWeek, opts);
+  }
+
+  /**
+   * A NEW Memorial or special meeting in a week — created, or another
+   * event turned into one — starts with empty places (Lionel, 17 December
+   * 2026, after the second review of R-44): the places a removed meeting
+   * of the kind left there give way and are journaled, as on a move.
+   * Before, the new meeting showed the removed one's brothers as its own.
+   */
+  async clearLeftovers(
+    congregationId: string,
+    week: string,
+    opts: { eventType?: EventType; newEventId: string },
+  ): Promise<void> {
+    // A side step of a create: if it fails, the meeting stands and keeps
+    // what is in its week; the create itself must not fail for it (third
+    // review, 17 December 2026).
+    try {
+      await this.takeWeek(congregationId, null, week, {
+        eventType: opts.eventType,
+        movedEventId: opts.newEventId,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `leftovers of ${week} not cleared for tenant=${congregationId}: ${
+          (err as Error)?.message ?? String(err)
+        }`,
+      );
+    }
+  }
+
+  /**
+   * The new week cleared of a removed meeting's places; the old one's moved
+   * in (a move) — or, for a new meeting, only the places proven a removed
+   * meeting's.
+   *
+   * A move takes the whole week, as R-44 shipped (#311): a second live
+   * meeting of the kind in a week is refused, so what stands there is a
+   * removed meeting's. A new meeting is stricter (four reviews, 17 December
+   * 2026): a week may hold its own places from before (a Memorial turned
+   * into another kind and back), and a past meeting's places are frozen
+   * history. So a place gives way to a new meeting only if it was made
+   * while a removed meeting of the kind in that week stood (between its
+   * creation and its removal), and that removed meeting's day is not past.
+   */
+  private async takeWeek(
+    congregationId: string,
+    fromWeek: string | null,
+    toWeek: string,
+    opts: { eventType?: EventType; movedEventId?: string },
+  ): Promise<number> {
     const eventType = opts.eventType ?? EventType.MEMORIAL;
-    // The premise, checked rather than assumed (independent review,
-    // 17 December 2026): another LIVE meeting of the kind in the new week
-    // owns its places — nothing of it is removed; the moved meeting's places
-    // stay where they are and the log says so.
+    // Another LIVE meeting of the kind in the week owns its places: nothing
+    // of it is touched, and the moved meeting's places stay where they are.
     const kind =
       eventType === EventType.SPECIAL ? SPECIAL_MEETING_TYPE : 'memorial';
     const live = await this.eventsRepo.find({
@@ -770,69 +820,103 @@ export class MemorialService {
     });
     if (live.some((e) => mondayOf(String(e.date)) === toWeek)) {
       this.logger.warn(
-        `${eventType} ${congregationId}: ${toWeek} holds another live meeting of the kind; the places of ${fromWeek} were not moved`,
+        `${eventType} ${congregationId}: ${toWeek} holds another live meeting of the kind; its places were left as they are`,
       );
       return 0;
     }
-    // Remove the leftovers and move the places in one step: a sheet filled
-    // for the new week in between would otherwise meet the moved places on
-    // the same slot.
-    const { taken, moved } = await this.dutiesRepo.manager.transaction(
-      async (m) => {
-        const repo = m.getRepository(Duty);
-        const there = await repo.find({
-          where: { congregationId, weekStartDate: toWeek, eventType },
-        });
-        // Read before the removal: TypeORM clears the ids of removed rows.
-        const filled = there
-          .filter((d) => d.publisherId)
-          .map((d) => ({
-            id: d.id,
-            weekStartDate: d.weekStartDate,
-            eventType: d.eventType,
-            dutyType: d.dutyType,
-            slotIndex: d.slotIndex,
-            sortOrder: d.sortOrder,
-            customLabel: d.customLabel ?? null,
-            publisherId: d.publisherId ?? null,
-            notes: d.notes ?? null,
-          }));
-        if (there.length > 0) await repo.remove(there);
+    // For a new meeting: the lifetimes of the removed meetings of this week
+    // whose places may still give way (their day not yet past). A place is
+    // a leftover only if it was made while one of them stood — between its
+    // creation and its removal (fifth review: a week-wide «removed after the
+    // place was made» still let a live Memorial's places go after a type
+    // round trip with another Memorial made and removed in between).
+    let lifetimes: { from: Date; to: Date }[] | null = null;
+    if (!fromWeek) {
+      const today = await this.clock.todayFor(congregationId);
+      const removed = await this.eventsRepo.find({
+        where: { congregationId, type: kind, deletedAt: Not(IsNull()) },
+        withDeleted: true,
+        select: { id: true, date: true, createdAt: true, deletedAt: true },
+      });
+      lifetimes = removed
+        .filter(
+          (r) =>
+            mondayOf(String(r.date)) === toWeek &&
+            String(r.date) >= today &&
+            !!r.deletedAt &&
+            !!r.createdAt,
+        )
+        .map((r) => ({ from: r.createdAt, to: r.deletedAt! }));
+      if (lifetimes.length === 0) return 0;
+    }
+    // Take the places, move the old week's in and write the journal in one
+    // transaction: a sheet filled in between cannot meet them on a slot,
+    // and no place goes without its line.
+    return this.dutiesRepo.manager.transaction(async (m) => {
+      const repo = m.getRepository(Duty);
+      const there = await repo.find({
+        where: { congregationId, weekStartDate: toWeek, eventType },
+      });
+      const going = lifetimes
+        ? there.filter((d) =>
+            lifetimes!.some(
+              (l) => l.from <= d.createdAt && d.createdAt <= l.to,
+            ),
+          )
+        : there;
+      // Read before the removal: TypeORM clears the ids of removed rows.
+      const taken = going
+        .filter((d) => d.publisherId)
+        .map((d) => ({
+          id: d.id,
+          weekStartDate: d.weekStartDate,
+          eventType: d.eventType,
+          dutyType: d.dutyType,
+          slotIndex: d.slotIndex,
+          sortOrder: d.sortOrder,
+          customLabel: d.customLabel ?? null,
+          publisherId: d.publisherId ?? null,
+          notes: d.notes ?? null,
+        }));
+      if (going.length > 0) await repo.remove(going);
+      let moved = 0;
+      if (fromWeek) {
         const res = await repo.update(
           { congregationId, weekStartDate: fromWeek, eventType },
           { weekStartDate: toWeek },
         );
-        return { taken: filled, moved: res.affected ?? 0 };
-      },
-    );
-    // The journal names each brother a leftover held. The application's own
-    // step (who moved the meeting is in the meeting's own line), not an
-    // «undo-able» deletion by a person: putting the row back
-    // would set a removed meeting's brother into the moved one. The row is
-    // kept in the entry all the same, should anyone need to look.
-    for (const d of taken) {
-      await this.auditLog.logEvent({
-        tenantId: congregationId,
-        entityType: 'duty',
-        entityId: d.id,
-        action: 'DELETE',
-        system: true,
-        subjectId: d.publisherId,
-        detail: {
-          weekStartDate: toWeek,
-          eventType,
-          label: d.customLabel,
-          reason: 'left_by_removed_meeting',
-        },
-        kept: { rows: [d], whole: false },
-      });
-    }
-    if (taken.length > 0) {
-      this.logger.log(
-        `${eventType} ${congregationId}: ${taken.length} filled place(s) of a removed meeting in ${toWeek} gave way to the meeting moved from ${fromWeek}`,
-      );
-    }
-    return moved;
+        moved = res.affected ?? 0;
+      }
+      // The journal names each brother a leftover held: the application's
+      // own step (who moved or made the meeting is in the meeting's line),
+      // not an «undo-able» deletion — putting the row back would set a
+      // removed meeting's brother into this one. The row is kept to look at.
+      for (const d of taken) {
+        await this.auditLog.logEvent({
+          tenantId: congregationId,
+          entityType: 'duty',
+          entityId: d.id,
+          action: 'DELETE',
+          system: true,
+          subjectId: d.publisherId,
+          detail: {
+            weekStartDate: toWeek,
+            eventType,
+            label: d.customLabel,
+            reason: 'left_by_removed_meeting',
+            cause: fromWeek ? 'moved' : 'new',
+          },
+          kept: { rows: [d], whole: false },
+          manager: m,
+        });
+      }
+      if (taken.length > 0) {
+        this.logger.log(
+          `${eventType} ${congregationId}: ${taken.length} filled place(s) of a removed meeting in ${toWeek} gave way to ${fromWeek ? `the meeting moved from ${fromWeek}` : 'a new meeting'}`,
+        );
+      }
+      return moved;
+    });
   }
 
   /**
