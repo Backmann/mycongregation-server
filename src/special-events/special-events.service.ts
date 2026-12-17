@@ -888,7 +888,9 @@ export class SpecialEventsService {
     const memorialTouched =
       nextType === 'memorial' &&
       (typeChanged ||
-        mondayOf(nextDate) !== mondayOf(event.date) ||
+        // Any new day, not only a new week: inside the week of 1 September
+        // a day can cross into another service year (review, 17.12.2026).
+        nextDate !== event.date ||
         (nextTime ?? null) !== (event.time ?? null));
     if (memorialTouched) {
       await this.assertMemorial(

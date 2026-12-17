@@ -216,6 +216,27 @@ describe('a meeting moved into a week with filled places of a removed one', () =
       time: '19:30',
     });
     expect(created.status).toBe(409);
+    // Inside that one week a day can cross 1 September: Tue 28 August 2035
+    // and Sat 1 September 2035 share a Monday but not a service year.
+    const late = await h.as('admin').post('/special-events', {
+      type: 'memorial',
+      title: 'Вечеря (2035)',
+      date: '2035-08-28',
+      time: '19:30',
+    });
+    expect(late.status).toBe(201);
+    const early = await h.as('admin').post('/special-events', {
+      type: 'memorial',
+      title: 'Вечеря (2036)',
+      date: '2036-03-26',
+      time: '19:30',
+    });
+    expect(early.status).toBe(201);
+    const across = await h
+      .as('admin')
+      .patch(`/special-events/${late.body.id}`, { date: '2035-09-01' });
+    expect(across.status).toBe(409);
+    expect(across.body.code).toBe('EVENT_MEMORIAL_TAKEN');
   });
 
   it('the move itself never takes places of another live meeting of the kind', async () => {
