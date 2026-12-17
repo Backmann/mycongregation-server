@@ -756,6 +756,13 @@ export class SpecialEventsService {
     );
     await this.assertNoMovedMeetingUnder(tenantId, event);
     const saved = await this.specialEventsRepo.save(event);
+    // A new Memorial starts with empty places: a removed one's leftovers in
+    // the week give way (R-44, 17 December 2026).
+    if (saved.type === 'memorial') {
+      await this.memorial?.clearLeftovers(tenantId, mondayOf(saved.date), {
+        newEventId: saved.id,
+      });
+    }
     await this.auditLog.logCreate({
       tenantId,
       entityType: 'special_event',
@@ -984,6 +991,13 @@ export class SpecialEventsService {
       });
     }
 
+    // Another event turned into the Memorial starts with empty places, as a
+    // new one does (R-44).
+    if (saved.type === 'memorial' && !memorialFromWeek) {
+      await this.memorial?.clearLeftovers(tenantId, mondayOf(saved.date), {
+        newEventId: saved.id,
+      });
+    }
     // The Memorial moved to another week: its places, and the brothers in
     // them, go with it (sync audit M4, Lionel 24 October 2026).
     if (

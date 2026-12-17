@@ -239,6 +239,105 @@ describe('a meeting moved into a week with filled places of a removed one', () =
     expect(across.body.code).toBe('EVENT_MEMORIAL_TAKEN');
   });
 
+  it('a new Memorial in the week starts with empty places (R-44)', async () => {
+    // Created anew, and another event turned into the Memorial: both.
+    for (const [year, how] of [
+      ['2037', 'create'],
+      ['2038', 'turn'],
+    ] as const) {
+      const W = monday(`${year}-03-25`);
+      const gone = await h.as('admin').post('/special-events', {
+        type: 'memorial',
+        title: 'Вечеря (удалена)',
+        date: `${year}-03-25`,
+        time: '19:30',
+      });
+      expect(gone.status).toBe(201);
+      await h
+        .as('admin')
+        .post('/duties/generate', { weekStartDate: W, eventType: 'memorial' });
+      const leftover = await firstPlace(W, 'memorial');
+      await h
+        .as('admin')
+        .patch(`/duties/${leftover}/assign`, { publisherId: boris });
+      await h.as('admin').delete(`/special-events/${gone.body.id}`);
+      let fresh;
+      if (how === 'create') {
+        fresh = await h.as('admin').post('/special-events', {
+          type: 'memorial',
+          title: 'Вечеря',
+          date: `${year}-03-26`,
+          time: '19:30',
+        });
+        expect(fresh.status).toBe(201);
+      } else {
+        const other = await h.as('admin').post('/special-events', {
+          type: 'other',
+          title: 'Особая встреча',
+          date: `${year}-03-26`,
+        });
+        expect(other.status).toBe(201);
+        fresh = await h.as('admin').patch(`/special-events/${other.body.id}`, {
+          type: 'memorial',
+          time: '19:30',
+        });
+        expect(fresh.status).toBe(200);
+      }
+      const left = await h.sql<{ id: string }>(
+        `SELECT id FROM duties WHERE week_start_date = $1 AND event_type = 'memorial'
+          AND (id = $2 OR publisher_id IS NOT NULL)`,
+        [W, leftover],
+      );
+      // Its own places may be laid at once; none of them is the leftover,
+      // and nobody stands in them yet.
+      expect(left).toEqual([]);
+      expect(await placesOf('boris')).toEqual([]);
+      expect(await namedIn(leftover)).toEqual([boris]);
+    }
+  });
+
+  it('a new special meeting in the week starts with empty places (R-44)', async () => {
+    const F = add(monday(today), 280);
+    const visit = async (from: string, to: string) => {
+      const r = await h.as('admin').post('/special-events', {
+        type: 'branch_representative_visit',
+        title: 'Визит представителя филиала',
+        date: from,
+        endDate: to,
+      });
+      expect(r.status).toBe(201);
+      return r.body.id as string;
+    };
+    const v = await visit(add(F, 3), add(F, 6));
+    const gone = await h.as('admin').post('/special-meetings', {
+      visitId: v,
+      date: add(F, 4),
+      time: '15:00',
+    });
+    expect(gone.status).toBe(201);
+    await h
+      .as('admin')
+      .post('/duties/generate', { weekStartDate: F, eventType: 'special' });
+    const leftover = await firstPlace(F, 'special');
+    await h
+      .as('admin')
+      .patch(`/duties/${leftover}/assign`, { publisherId: boris });
+    await h.as('admin').delete(`/special-meetings/${gone.body.event.id}`);
+    const fresh = await h.as('admin').post('/special-meetings', {
+      visitId: v,
+      date: add(F, 5),
+      time: '16:00',
+    });
+    expect(fresh.status).toBe(201);
+    const left = await h.sql<{ id: string }>(
+      `SELECT id FROM duties WHERE week_start_date = $1 AND event_type = 'special'
+          AND (id = $2 OR publisher_id IS NOT NULL)`,
+      [F, leftover],
+    );
+    expect(left).toEqual([]);
+    expect(await namedIn(leftover)).toEqual([boris]);
+  });
+
   it('the move itself never takes places of another live meeting of the kind', async () => {
     // Should two live Memorials ever stand in one week (old data, a path not
     // yet guarded), the places there belong to a live one: they stay, and

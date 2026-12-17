@@ -753,6 +753,34 @@ export class MemorialService {
     } = {},
   ): Promise<number> {
     if (fromWeek === toWeek) return 0;
+    return this.takeWeek(congregationId, fromWeek, toWeek, opts);
+  }
+
+  /**
+   * A NEW Memorial or special meeting in a week — created, or another
+   * event turned into one — starts with empty places (Lionel, 17 December
+   * 2026, after the second review of R-44): the places a removed meeting
+   * of the kind left there give way and are journaled, as on a move.
+   * Before, the new meeting showed the removed one's brothers as its own.
+   */
+  async clearLeftovers(
+    congregationId: string,
+    week: string,
+    opts: { eventType?: EventType; newEventId: string },
+  ): Promise<void> {
+    await this.takeWeek(congregationId, null, week, {
+      eventType: opts.eventType,
+      movedEventId: opts.newEventId,
+    });
+  }
+
+  /** The new week cleared of a removed meeting's places; the old one's moved in. */
+  private async takeWeek(
+    congregationId: string,
+    fromWeek: string | null,
+    toWeek: string,
+    opts: { eventType?: EventType; movedEventId?: string },
+  ): Promise<number> {
     const eventType = opts.eventType ?? EventType.MEMORIAL;
     // The premise, checked rather than assumed (independent review,
     // 17 December 2026): another LIVE meeting of the kind in the new week
@@ -770,7 +798,7 @@ export class MemorialService {
     });
     if (live.some((e) => mondayOf(String(e.date)) === toWeek)) {
       this.logger.warn(
-        `${eventType} ${congregationId}: ${toWeek} holds another live meeting of the kind; the places of ${fromWeek} were not moved`,
+        `${eventType} ${congregationId}: ${toWeek} holds another live meeting of the kind; its places were left as they are`,
       );
       return 0;
     }
@@ -798,6 +826,7 @@ export class MemorialService {
             notes: d.notes ?? null,
           }));
         if (there.length > 0) await repo.remove(there);
+        if (!fromWeek) return { taken: filled, moved: 0 };
         const res = await repo.update(
           { congregationId, weekStartDate: fromWeek, eventType },
           { weekStartDate: toWeek },
@@ -806,7 +835,7 @@ export class MemorialService {
       },
     );
     // The journal names each brother a leftover held. The application's own
-    // step (who moved the meeting is in the meeting's own line), not an
+    // step (who moved or made the meeting is in the meeting's own line), not an
     // «undo-able» deletion by a person: putting the row back
     // would set a removed meeting's brother into the moved one. The row is
     // kept in the entry all the same, should anyone need to look.
@@ -829,7 +858,7 @@ export class MemorialService {
     }
     if (taken.length > 0) {
       this.logger.log(
-        `${eventType} ${congregationId}: ${taken.length} filled place(s) of a removed meeting in ${toWeek} gave way to the meeting moved from ${fromWeek}`,
+        `${eventType} ${congregationId}: ${taken.length} filled place(s) of a removed meeting in ${toWeek} gave way to ${fromWeek ? `the meeting moved from ${fromWeek}` : 'a new meeting'}`,
       );
     }
     return moved;
