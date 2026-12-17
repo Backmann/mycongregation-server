@@ -795,9 +795,9 @@ export class MemorialService {
    * removed meeting's. A new meeting is stricter (four reviews, 17 December
    * 2026): a week may hold its own places from before (a Memorial turned
    * into another kind and back), and a past meeting's places are frozen
-   * history. So a place gives way to a new meeting only if a removed meeting
-   * of the kind in that week was removed AFTER the place was made, and that
-   * removed meeting's day is not yet past.
+   * history. So a place gives way to a new meeting only if it was made
+   * while a removed meeting of the kind in that week stood (between its
+   * creation and its removal), and that removed meeting's day is not past.
    */
   private async takeWeek(
     congregationId: string,
@@ -824,23 +824,30 @@ export class MemorialService {
       );
       return 0;
     }
-    // For a new meeting: the removed meetings of this week whose places may
-    // still give way (their day not yet past), latest removal first.
-    let removedUntil: Date | null = null;
+    // For a new meeting: the lifetimes of the removed meetings of this week
+    // whose places may still give way (their day not yet past). A place is
+    // a leftover only if it was made while one of them stood — between its
+    // creation and its removal (fifth review: a week-wide «removed after the
+    // place was made» still let a live Memorial's places go after a type
+    // round trip with another Memorial made and removed in between).
+    let lifetimes: { from: Date; to: Date }[] | null = null;
     if (!fromWeek) {
       const today = await this.clock.todayFor(congregationId);
       const removed = await this.eventsRepo.find({
         where: { congregationId, type: kind, deletedAt: Not(IsNull()) },
         withDeleted: true,
-        select: { id: true, date: true, deletedAt: true },
+        select: { id: true, date: true, createdAt: true, deletedAt: true },
       });
-      for (const r of removed) {
-        if (mondayOf(String(r.date)) !== toWeek) continue;
-        if (String(r.date) < today || !r.deletedAt) continue;
-        if (!removedUntil || r.deletedAt > removedUntil)
-          removedUntil = r.deletedAt;
-      }
-      if (!removedUntil) return 0;
+      lifetimes = removed
+        .filter(
+          (r) =>
+            mondayOf(String(r.date)) === toWeek &&
+            String(r.date) >= today &&
+            !!r.deletedAt &&
+            !!r.createdAt,
+        )
+        .map((r) => ({ from: r.createdAt, to: r.deletedAt! }));
+      if (lifetimes.length === 0) return 0;
     }
     // Take the places, move the old week's in and write the journal in one
     // transaction: a sheet filled in between cannot meet them on a slot,
@@ -850,8 +857,12 @@ export class MemorialService {
       const there = await repo.find({
         where: { congregationId, weekStartDate: toWeek, eventType },
       });
-      const going = removedUntil
-        ? there.filter((d) => d.createdAt <= removedUntil!)
+      const going = lifetimes
+        ? there.filter((d) =>
+            lifetimes!.some(
+              (l) => l.from <= d.createdAt && d.createdAt <= l.to,
+            ),
+          )
         : there;
       // Read before the removal: TypeORM clears the ids of removed rows.
       const taken = going

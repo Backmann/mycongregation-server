@@ -503,6 +503,49 @@ describe('a meeting moved into a week with filled places of a removed one', () =
     expect(await namedIn(own)).toEqual([]);
   });
 
+  it('a place made before a removed meeting stood is not its leftover', async () => {
+    // Fifth review: M1 turned into another kind, M2 made and removed in the
+    // week, M1 turned back — M1's own place, made before M2 existed, stays.
+    const W = monday('2042-04-02');
+    const m1 = await h.as('admin').post('/special-events', {
+      type: 'memorial',
+      title: 'Вечеря M1',
+      date: '2042-04-02',
+      time: '19:30',
+    });
+    expect(m1.status).toBe(201);
+    await h
+      .as('admin')
+      .post('/duties/generate', { weekStartDate: W, eventType: 'memorial' });
+    const own = await firstPlace(W, 'memorial');
+    await h.as('admin').patch(`/duties/${own}/assign`, { publisherId: andrey });
+    await h
+      .as('admin')
+      .patch(`/special-events/${m1.body.id}`, { type: 'other' });
+    const m2 = await h.as('admin').post('/special-events', {
+      type: 'memorial',
+      title: 'Вечеря M2',
+      date: '2042-04-03',
+      time: '19:30',
+    });
+    expect(m2.status).toBe(201);
+    await h.as('admin').delete(`/special-events/${m2.body.id}`);
+    expect(
+      (
+        await h.as('admin').patch(`/special-events/${m1.body.id}`, {
+          type: 'memorial',
+          time: '19:30',
+        })
+      ).status,
+    ).toBe(200);
+    const [still] = await h.sql<{ p: string }>(
+      `SELECT publisher_id AS p FROM duties WHERE id = $1`,
+      [own],
+    );
+    expect(still?.p).toBe(andrey);
+    expect(await namedIn(own)).toEqual([]);
+  });
+
   it('the move itself never takes places of another live meeting of the kind', async () => {
     // Should two live Memorials ever stand in one week (old data, a path not
     // yet guarded), the places there belong to a live one: they stay, and
