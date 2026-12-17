@@ -8,7 +8,6 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Between, In, IsNull, Not, Repository } from 'typeorm';
 import { SpecialEvent } from '../entities/special-event.entity';
 import { MemorialItem } from '../entities/memorial-item.entity';
-import { Duty } from '../entities/duty.entity';
 import { Congregation } from '../entities/congregation.entity';
 import { MeetingSettings } from '../entities/meeting-settings.entity';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -76,8 +75,6 @@ export class SpecialMeetingService {
     private readonly events: Repository<SpecialEvent>,
     @InjectRepository(MemorialItem)
     private readonly items: Repository<MemorialItem>,
-    @InjectRepository(Duty)
-    private readonly duties: Repository<Duty>,
     private readonly memorial: MemorialService,
     private readonly auditLog: AuditLogService,
     private readonly clock: CongregationClock,
@@ -410,7 +407,10 @@ export class SpecialMeetingService {
     // it — as the Memorial's do.
     const toWeek = mondayOf(saved.date);
     if (toWeek !== fromWeek)
-      await this.moveDuties(congregationId, fromWeek, toWeek);
+      await this.memorial.moveDuties(congregationId, fromWeek, toWeek, {
+        eventType: EventType.SPECIAL,
+        actorUserId,
+      });
     // The interpreter's line follows the switch: added when the talk is now
     // interpreted, left alone otherwise (a filled line is not taken away by a
     // switch — the sheet says it, and it can be removed by hand).
@@ -549,31 +549,6 @@ export class SpecialMeetingService {
         sortOrder: at,
         durationMinutes: null,
       }),
-    );
-  }
-
-  /** The week's places of the meeting move with it (as the Memorial's do). */
-  private async moveDuties(
-    congregationId: string,
-    fromWeek: string,
-    toWeek: string,
-  ): Promise<void> {
-    const there = await this.duties.find({
-      where: {
-        congregationId,
-        weekStartDate: toWeek,
-        eventType: EventType.SPECIAL,
-      },
-    });
-    if (there.some((d) => d.publisherId)) return;
-    if (there.length > 0) await this.duties.remove(there);
-    await this.duties.update(
-      {
-        congregationId,
-        weekStartDate: fromWeek,
-        eventType: EventType.SPECIAL,
-      },
-      { weekStartDate: toWeek },
     );
   }
 

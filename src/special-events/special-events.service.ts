@@ -983,6 +983,7 @@ export class SpecialEventsService {
         tenantId,
         memorialFromWeek,
         mondayOf(saved.date),
+        { actorUserId: user?.id },
       );
     }
 

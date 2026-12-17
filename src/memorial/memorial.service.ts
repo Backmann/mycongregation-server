@@ -730,41 +730,61 @@ export class MemorialService {
   }
 
   /**
-   * The Memorial moved to another week: its places go with it.
+   * The Memorial (or a visit's special meeting) moved to another week: its
+   * places go with it, brothers and all (sync audit M4).
    *
-   * The programme lines follow the evening by its id; the places are duties
-   * of the week and stayed behind — filled, in the old week, while the new
-   * week got empty ones and the reminders no longer reached the brothers
-   * (sync audit M4). The empty places a visit to the new week already made
-   * give way; if somebody is already written there, nothing is moved and it
-   * is said in the log — two sets of names are for a person to sort out.
+   * Places already standing in the new week can only be left over from a
+   * removed meeting of the same kind: a second Memorial in a service year
+   * (EVENT_MEMORIAL_TAKEN) and a second special meeting in a week
+   * (SPECIAL_MEETING_WEEK_TAKEN) are refused. They give way, and a filled
+   * one is written in the journal with the brother it named. Until
+   * 17 December 2026 a filled leftover stopped the move without a word: the
+   * moved meeting's brothers lost their places from every list, and the
+   * removed meeting's brother appeared at the real one.
    */
   async moveDuties(
     congregationId: string,
     fromWeek: string,
     toWeek: string,
+    opts: { eventType?: EventType; actorUserId?: string | null } = {},
   ): Promise<number> {
     if (fromWeek === toWeek) return 0;
+    const eventType = opts.eventType ?? EventType.MEMORIAL;
     const there = await this.dutiesRepo.find({
-      where: {
-        congregationId,
-        weekStartDate: toWeek,
-        eventType: EventType.MEMORIAL,
-      },
+      where: { congregationId, weekStartDate: toWeek, eventType },
     });
-    if (there.some((d) => d.publisherId)) {
-      this.logger.warn(
-        `memorial ${congregationId}: places of ${toWeek} already have people; those of ${fromWeek} were not moved`,
-      );
-      return 0;
-    }
+    // Read before the removal: TypeORM clears the ids of removed rows.
+    const taken = there
+      .filter((d) => d.publisherId)
+      .map((d) => ({
+        id: d.id,
+        publisherId: d.publisherId,
+        customLabel: d.customLabel,
+      }));
     if (there.length > 0) await this.dutiesRepo.remove(there);
+    for (const d of taken) {
+      await this.auditLog.logEvent({
+        tenantId: congregationId,
+        entityType: 'duty',
+        entityId: d.id,
+        action: 'DELETE',
+        actorUserId: opts.actorUserId ?? null,
+        subjectId: d.publisherId ?? null,
+        detail: {
+          weekStartDate: toWeek,
+          eventType,
+          label: d.customLabel ?? null,
+          reason: 'left_by_removed_meeting',
+        },
+      });
+    }
+    if (taken.length > 0) {
+      this.logger.log(
+        `${eventType} ${congregationId}: ${taken.length} filled place(s) of a removed meeting in ${toWeek} gave way to the meeting moved from ${fromWeek}`,
+      );
+    }
     const res = await this.dutiesRepo.update(
-      {
-        congregationId,
-        weekStartDate: fromWeek,
-        eventType: EventType.MEMORIAL,
-      },
+      { congregationId, weekStartDate: fromWeek, eventType },
       { weekStartDate: toWeek },
     );
     return res.affected ?? 0;
