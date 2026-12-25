@@ -62,6 +62,11 @@ export class CreatePublisherDto {
   @IsString()
   address?: string;
 
+  /** «Не показывать дом на карте участков» (R-75). */
+  @IsOptional()
+  @IsBoolean()
+  homeOffMap?: boolean;
+
   // ---- Circumstances the annual report asks about ----
   @IsOptional()
   @IsBoolean()

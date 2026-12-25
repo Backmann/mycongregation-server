@@ -47,6 +47,8 @@ export interface TerritoryAccess {
   keeps: boolean;
   /** The brought-over records are confirmed and the section is open. */
   verified: boolean;
+  /** Sees where the congregation's people live (R-75). */
+  homes: boolean;
 }
 
 /**
@@ -102,7 +104,7 @@ export class TerritoryAccessService {
   async of(user: AuthenticatedUser): Promise<TerritoryAccess> {
     const verified = (await this.verifiedAt(user.congregationId)) !== null;
     if (user.role === UserRole.ADMIN) {
-      return { seesAll: true, keeps: true, verified };
+      return { seesAll: true, keeps: true, verified, homes: true };
     }
     const held = await this.responsibilities.find({
       where: {
@@ -115,7 +117,19 @@ export class TerritoryAccessService {
     const types = held.map((r) => r.type as ResponsibilityType);
     const keeps = types.some((t) => TERRITORY_KEEPERS.includes(t));
     const committee = types.some((t) => TERRITORY_COMMITTEE.includes(t));
-    return { seesAll: keeps || (committee && verified), keeps, verified };
+    // The servant himself (Lionel, 25 December 2026: «только для
+    // ответственного»), and the service overseer who is an elder: he reads the
+    // addresses on the cards anyway. The assistant does not, elder or not.
+    const homes =
+      types.includes(ResponsibilityType.TERRITORY_SERVANT) ||
+      (types.includes(ResponsibilityType.SERVICE_OVERSEER) &&
+        user.role === UserRole.ELDER);
+    return {
+      seesAll: keeps || (committee && verified),
+      keeps,
+      verified,
+      homes,
+    };
   }
 
   /** Refuses unless the user sees the whole section. */
@@ -129,6 +143,18 @@ export class TerritoryAccessService {
       );
     }
     return access;
+  }
+
+  /** Refuses unless the user may see where people live. */
+  async mustSeeHomes(user: AuthenticatedUser): Promise<void> {
+    const access = await this.of(user);
+    if (!access.homes) {
+      throw new ForbiddenException(
+        refusal('NEEDS_RESPONSIBILITY', 'Requires the territory servant.', {
+          responsibilities: [ResponsibilityType.TERRITORY_SERVANT],
+        }),
+      );
+    }
   }
 
   /** Refuses unless the user keeps the territories. */

@@ -38,6 +38,7 @@ import { TerritorySplit } from '../entities/territory-split.entity';
 import { TerritoryStreetMark } from '../entities/territory-street-mark.entity';
 import { TerritorySplitsService } from './territory-splits.service';
 import { HomesSurveyService } from './homes-survey.service';
+import { MemberHomesService } from './member-homes.service';
 import { HomeMarksService } from './home-marks.service';
 import { TerritoryRecutController } from './territory-recut.controller';
 import { TerritoryRecutService } from './territory-recut.service';
@@ -96,6 +97,7 @@ import {
     TerritorySplitsService,
     HomesSurveyService,
     HomeMarksService,
+    MemberHomesService,
     TerritoryRecutService,
     TerritoryRecutApplyService,
   ],
