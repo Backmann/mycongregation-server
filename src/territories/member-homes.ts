@@ -97,7 +97,7 @@ const forms = {
 export function parseAddress(raw: string): ParsedAddress | null {
   const pieces = raw
     .normalize('NFC')
-    .split(/[,;\n]/)
+    .split(/[,;\n]|\s\/\s/)
     .map((p) =>
       p
         .replace(/\s+/g, ' ')

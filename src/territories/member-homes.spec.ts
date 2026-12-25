@@ -37,6 +37,7 @@ describe('parseAddress', () => {
     ['Am Weg 12, 2. OG, Südstadt', 'amweg', '12', 'suedstadt'],
     ['Am Weg 12, Nordheim 59000', 'amweg', '12', 'nordheim'],
     ['Nordheim 59000 Am Weg 12', 'amweg', '12', 'nordheim'],
+    ['59000 Nordheim / Am Weg 12', 'amweg', '12', 'nordheim'],
     ['Am Weg 12', 'amweg', '12', null],
     ['Straße des 17. Juni 5, Dorf', 'strassedes17juni', '5', 'dorf'],
   ])('%s', (raw, street, number, town) => {
