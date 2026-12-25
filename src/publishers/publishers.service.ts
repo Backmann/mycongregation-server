@@ -2501,6 +2501,8 @@ const RECORD_FIELDS = [
   'isDeaf',
   'isBlind',
   'isImprisoned',
+  // R-75: a person's wish must not be undone without a trace.
+  'homeOffMap',
 ] as const;
 
 function recordFieldsOf(p: Publisher): Record<string, unknown> {

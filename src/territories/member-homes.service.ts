@@ -12,6 +12,9 @@ import {
   locate,
   parseAddress,
   registryIndex,
+  strangers,
+  streetName,
+  type ParsedAddress,
   type RegistryAddress,
 } from './member-homes';
 
@@ -20,7 +23,7 @@ export interface MemberHomes {
   homes: { lon: number; lat: number; people: { id: string; name: string }[] }[];
   /** An address is written, but no house was found for it with certainty. */
   notFound: { id: string; name: string }[];
-  /** How many cards have no address. */
+  /** How many have no address on the card, or asked not to be shown. */
   withoutAddress: number;
 }
 
@@ -51,21 +54,40 @@ export class MemberHomesService {
     private readonly audit: AuditLogService,
   ) {}
 
+  /**
+   * The registry's own spellings of the streets written. The registry has
+   * some hundred thousand houses but only a few thousand streets, so the
+   * comparing is done on those and the houses are picked by the database.
+   */
+  private async streets(
+    tenantId: string,
+    written: { address: ParsedAddress | null }[],
+  ): Promise<string[]> {
+    const wanted = new Set(written.map((w) => w.address?.street));
+    const rows: { street: string }[] = await this.db.query(
+      `SELECT DISTINCT street FROM map_addresses WHERE congregation_id = $1`,
+      [tenantId],
+    );
+    return rows.map((r) => r.street).filter((s) => wanted.has(streetName(s)));
+  }
+
   async homes(user: AuthenticatedUser): Promise<MemberHomes> {
     await this.access.mustSeeHomes(user);
     const tenantId = user.congregationId;
-    const cards = (
+    const all = (
       await this.publishers.find({
         where: {
           congregationId: tenantId,
           isActive: true,
-          homeOffMap: false,
           appointment: Not(PublisherAppointment.STUDENT),
         },
         order: { lastName: 'ASC', firstName: 'ASC' },
       })
     ).filter((p) => p.status !== PublisherStatus.INACTIVE);
 
+    // Whoever asked to be left out is counted with those without an address:
+    // the count alone must not tell who asked.
+    const cards = all.filter((p) => !p.homeOffMap);
     const written = cards
       .filter((p) => p.address?.trim())
       .map((p) => ({
@@ -79,9 +101,10 @@ export class MemberHomesService {
     const rows: RegistryAddress[] = numbers.length
       ? await this.db.query(
           `SELECT lon, lat, number, street FROM map_addresses
-            WHERE congregation_id = $1
-              AND lower(replace(number, ' ', '')) = ANY($2)`,
-          [tenantId, numbers],
+            WHERE congregation_id = $1 AND street = ANY($3)
+              AND lower(replace(number, ' ', '')) = ANY($2)
+            ORDER BY oid`,
+          [tenantId, numbers, await this.streets(tenantId, written)],
         )
       : [];
     const towns = (
@@ -90,11 +113,17 @@ export class MemberHomesService {
       })
     ).map((t) => ({ label: t.locality ?? t.number, geometry: t.geometry }));
     const registry = registryIndex(rows);
+    const strange = strangers(
+      written.flatMap((w) => (w.address ? [w.address] : [])),
+    );
 
     const homes = new Map<string, MemberHomes['homes'][number]>();
     const notFound: MemberHomes['notFound'] = [];
     for (const { id, name, address } of written) {
-      const at = address ? locate(address, registry, towns) : null;
+      const at =
+        address && !strange.has(address)
+          ? locate(address, registry, towns)
+          : null;
       if (!at) {
         notFound.push({ id, name });
         continue;
@@ -119,7 +148,7 @@ export class MemberHomesService {
     return {
       homes: [...homes.values()],
       notFound,
-      withoutAddress: cards.length - written.length,
+      withoutAddress: all.length - written.length,
     };
   }
 }

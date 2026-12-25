@@ -73,6 +73,7 @@ describe('member homes (real database)', () => {
     );
     await user('overseer', 'elder', 'service_overseer');
     await user('elder', 'elder');
+    await user('elderassistant', 'elder', 'territory_servant_assistant');
     await user('plain', 'publisher');
 
     await person('Муж', 'Hauptstr. 5, 59000 Nordheim');
@@ -112,6 +113,7 @@ describe('member homes (real database)', () => {
       overseer: true,
       assistant: false,
       elder: false,
+      elderassistant: false,
       plain: false,
     };
     for (const [login, yes] of Object.entries(may)) {
@@ -153,12 +155,23 @@ describe('member homes (real database)', () => {
       JSON.stringify(
         (await h.as('servant').get('/territories/member-homes')).body,
       ).includes('Тихий');
+    const without = async () =>
+      (await h.as('servant').get('/territories/member-homes')).body
+        .withoutAddress;
     expect(await seen()).toBe(true);
+    const before = await without();
     const r = await h
       .as('admin')
       .patch(`/publishers/${quiet}`, { homeOffMap: true });
     expect(r.status).toBe(200);
     expect(await seen()).toBe(false);
+    // The count does not tell who asked.
+    expect(await without()).toBe(before + 1);
+    const lines = await h.sql<{ detail: unknown }>(
+      `SELECT * FROM audit_logs WHERE entity_type = 'publisher' AND entity_id = $1`,
+      [quiet],
+    );
+    expect(JSON.stringify(lines)).toMatch(/homeOffMap/);
   });
 
   it('writes every look in the journal', async () => {

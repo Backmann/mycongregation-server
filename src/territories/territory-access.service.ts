@@ -118,11 +118,12 @@ export class TerritoryAccessService {
     const keeps = types.some((t) => TERRITORY_KEEPERS.includes(t));
     const committee = types.some((t) => TERRITORY_COMMITTEE.includes(t));
     // The servant himself (Lionel, 25 December 2026: «только для
-    // ответственного»), and an elder who keeps them: he reads the addresses
-    // on the cards anyway. The assistant does not get them by this door.
+    // ответственного»), and the service overseer who is an elder: he reads the
+    // addresses on the cards anyway. The assistant does not, elder or not.
     const homes =
       types.includes(ResponsibilityType.TERRITORY_SERVANT) ||
-      (keeps && user.role === UserRole.ELDER);
+      (types.includes(ResponsibilityType.SERVICE_OVERSEER) &&
+        user.role === UserRole.ELDER);
     return {
       seesAll: keeps || (committee && verified),
       keeps,

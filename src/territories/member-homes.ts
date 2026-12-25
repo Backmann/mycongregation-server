@@ -1,27 +1,30 @@
 import { metresToOutline } from './geometry';
 import type { TerritoryGeometry } from '../entities/territory.entity';
-import { addressNumber, dist, streetKey, type Pt } from './split';
+import { dist, type Pt } from './split';
 
 /**
  * Where a person's written address stands on the congregation's map
  * (25 December 2026). The official registry (`map_addresses`) gives street,
  * number and point but NO town, and one street name stands in several towns:
- * «Hauptstr. 5» of a far town must never land on ours. So a point is taken
- * only when its town is confirmed by the territories around it, or when the
- * address names no town and the registry knows it in one place alone.
- * Rather no point than a wrong one.
+ * «Hauptstr. 5» of a far town must never land on ours.
+ *
+ * So the rule is certainty, and everything else is «not found»:
+ *  - the whole address is understood; one word left over and it is not;
+ *  - it names a town, and its postcode is of that town's region;
+ *  - the house stands in (or at the very edge of) a territory of that town;
+ *  - street and number are spelled as in the registry, and lead to one place.
  */
 
 /** Two entries this close are one house (12, 12a, a corner house). */
 const SAME_PLACE_M = 150;
-/** A place of the town: a village of it may bear its own territory name. */
-const NEAR_TOWN_M = 6000;
+/** Outside every territory (a street of shops): this near to the town's own. */
+const EDGE_M = 300;
 
 export interface ParsedAddress {
   street: string;
   number: string;
-  /** The first word of the town, compared; null when not written. */
-  town: string | null;
+  town: string;
+  code: string | null;
 }
 
 export interface RegistryAddress {
@@ -37,39 +40,101 @@ export interface TownOutline {
   geometry: TerritoryGeometry;
 }
 
-const word = (s: string) =>
-  streetKey(s.trim().split(/[\s,/]+|-/)[0] ?? '') || null;
+/** ä and ae are one spelling, ä and a are not: Buchenweg is not Büchenweg. */
+const plain = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize('NFC')
+    .replace(/ä/g, 'ae')
+    .replace(/ö/g, 'oe')
+    .replace(/ü/g, 'ue')
+    .replace(/ß/g, 'ss');
+
+/** «Haupt-Str.», «Hauptstraße», «Hauptstrasse» — one key; digits stay in it. */
+export const streetName = (s: string) =>
+  plain(s)
+    .replace(/str(?:\.|(?=\s|$))/g, 'strasse')
+    .replace(/[^\p{L}\d]/gu, '');
+
+const houseNumber = (s: string) => s.replace(/\s+/g, '').toLowerCase();
+
+/** «Hamm (Westf.)» → «hamm»; «Hamm - Heessen» → «hamm-heessen». */
+const townName = (s: string) =>
+  plain(s)
+    .replace(/\s*\(?\s*westf(?:\.|alen)?\s*\)?\s*$/, '')
+    .replace(/\s*-\s*/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const CODE = String.raw`(?:DE?\s?-\s?)?(\d{5})`;
+const TOWN = String.raw`(\p{L}[\p{L}\s.()-]*)`;
+const STREET = String.raw`(\p{L}.*?)\s*(\d{1,4}(?:\s?[a-z])?)`;
+const forms = {
+  codeTown: new RegExp(`^${CODE}\\s+${TOWN}$`, 'iu'),
+  code: new RegExp(`^${CODE}$`, 'iu'),
+  street: new RegExp(`^${STREET}$`, 'iu'),
+  streetCodeTown: new RegExp(`^${STREET}\\s+${CODE}\\s+${TOWN}$`, 'iu'),
+  streetTown: new RegExp(`^${STREET}\\s+${TOWN}$`, 'iu'),
+  town: new RegExp(`^${TOWN}$`, 'iu'),
+  /** Says which door, not which house. */
+  door: /^(?:(?:\d{1,2}\.\s?)?(?:og|eg|dg|ug|etage|stock)|(?:whg|wohnung|app|apartment)\.?\s?\d+|hinterhaus|deutschland|germany)$/i,
+};
 
 /** «Musterstr. 5a, 59227 Ahlen», «59071 Hamm, Musterweg 6», «Musterstr. 5 Hamm». */
 export function parseAddress(raw: string): ParsedAddress | null {
-  let text = raw.replace(/\s+/g, ' ').trim();
-  let town: string | null = null;
-  const withCode = /(?:\bD-?)?\b\d{5}\b\s*([^\d,;]*)/i.exec(text);
-  if (withCode) {
-    town = word(withCode[1]);
-    text = `${text.slice(0, withCode.index)},${text.slice(withCode.index + withCode[0].length)}`;
-  }
-  const pieces = text
+  const pieces = raw
+    .normalize('NFC')
     .split(/[,;\n]/)
-    .map((p) => p.trim())
+    .map((p) =>
+      p
+        .replace(/\s+/g, ' ')
+        .replace(/\bnr\.?\s*(?=\d)/i, '')
+        .trim(),
+    )
     .filter(Boolean);
-  for (const [i, piece] of pieces.entries()) {
-    // Street, number, and perhaps a letter, a range, a flat or the town after.
-    const m = /^(\D*?\p{L}[^\d]*?)\s*(\d+\s?[a-z]?)(?![\p{L}\d])(.*)$/iu.exec(
-      piece,
-    );
-    if (!m) continue;
-    const number = addressNumber(`x ${m[2]}`);
-    const street = streetKey(m[1]);
-    if (!number || !street) continue;
-    if (!town) {
-      const rest = /^[\s-]*(\p{L}{3,})/u.exec(m[3])?.[1];
-      const next = pieces.slice(i + 1).find((p) => /^\p{L}{3,}/u.test(p));
-      town = word(rest ?? next ?? '');
-    }
-    return { street, number, town };
+  const streets: [string, string][] = [];
+  const towns: string[] = [];
+  const codes: string[] = [];
+  for (const p of pieces) {
+    let m: RegExpExecArray | null;
+    if (forms.door.test(p)) continue;
+    if ((m = forms.codeTown.exec(p))) {
+      codes.push(m[1]);
+      towns.push(m[2]);
+    } else if ((m = forms.code.exec(p))) {
+      codes.push(m[1]);
+    } else if ((m = forms.streetCodeTown.exec(p))) {
+      streets.push([m[1], m[2]]);
+      codes.push(m[3]);
+      towns.push(m[4]);
+    } else if ((m = forms.street.exec(p))) {
+      streets.push([m[1], m[2]]);
+    } else if ((m = forms.streetTown.exec(p))) {
+      streets.push([m[1], m[2]]);
+      towns.push(m[3]);
+    } else if ((m = forms.town.exec(p))) {
+      towns.push(m[1]);
+    } else return null;
   }
-  return null;
+  if (streets.length !== 1 || towns.length !== 1 || codes.length > 1)
+    return null;
+  const [street, number] = streets[0];
+  return {
+    street: streetName(street),
+    number: houseNumber(number),
+    town: townName(towns[0]),
+    code: codes[0] ?? null,
+  };
+}
+
+/** Is the territory of that town: «Hamm», «Hamm-Heessen» and «Heessen» are all «Hamm - Heessen». */
+function isOf(label: string, town: string): boolean {
+  const parts = label.split(/\s+-\s+/).map(townName);
+  return (
+    parts.includes(town) ||
+    // «Hamm-Süd» is a part of Hamm; «Hamm Sieg» is another town.
+    town.startsWith(`${parts[0]}-`)
+  );
 }
 
 /** The registry by street and number, for a list of addresses. */
@@ -78,7 +143,7 @@ export function registryIndex(
 ): Map<string, RegistryAddress[]> {
   const out = new Map<string, RegistryAddress[]>();
   for (const r of rows) {
-    const key = `${streetKey(r.street)}|${r.number.replace(/\s+/g, '').toLowerCase()}`;
+    const key = `${streetName(r.street)}|${houseNumber(r.number)}`;
     const list = out.get(key);
     if (list) list.push(r);
     else out.set(key, [r]);
@@ -86,12 +151,28 @@ export function registryIndex(
   return out;
 }
 
-/** All of them within one place? Then that place. */
-function onePlace(points: Pt[]): Pt | null {
-  if (!points.length) return null;
-  return points.every((p) => dist(p, points[0]) <= SAME_PLACE_M)
-    ? points[0]
-    : null;
+/**
+ * Addresses whose postcode is not of the region the others of the same town
+ * have («57577 Hamm» among «59…»): another town of that name.
+ */
+export function strangers(addresses: ParsedAddress[]): Set<ParsedAddress> {
+  const byTown = new Map<string, Map<string, ParsedAddress[]>>();
+  for (const a of addresses) {
+    if (!a.code) continue;
+    const town = a.town.split('-')[0];
+    const regions = byTown.get(town) ?? new Map<string, ParsedAddress[]>();
+    byTown.set(town, regions);
+    const region = a.code.slice(0, 2);
+    regions.set(region, [...(regions.get(region) ?? []), a]);
+  }
+  const out = new Set<ParsedAddress>();
+  for (const regions of byTown.values()) {
+    const all = [...regions.values()].reduce((n, l) => n + l.length, 0);
+    for (const list of regions.values()) {
+      if (list.length * 2 <= all) list.forEach((a) => out.add(a));
+    }
+  }
+  return out;
 }
 
 export function locate(
@@ -99,31 +180,18 @@ export function locate(
   registry: Map<string, RegistryAddress[]>,
   outlines: TownOutline[],
 ): Pt | null {
-  const points = (
-    registry.get(`${address.street}|${address.number}`) ?? []
-  ).map((r): Pt => [r.lon, r.lat]);
-  if (!points.length) return null;
-  if (!address.town) return onePlace(points);
-  const ofTown = outlines.filter((o) => word(o.label) === address.town);
-  // First: the territory round (or nearest to) the point is that town's own.
-  const own = points.filter((p) => {
-    let best = Infinity;
-    let label: string | null = null;
-    for (const o of outlines) {
-      const m = metresToOutline(p, o.geometry);
-      if (m < best) {
-        best = m;
-        label = word(o.label);
-      }
-      if (best === 0) break;
-    }
-    return label === address.town && best <= NEAR_TOWN_M;
-  });
-  if (own.length) return onePlace(own);
-  // Then: near that town, and in one place only.
-  return onePlace(
-    points.filter((p) =>
-      ofTown.some((o) => metresToOutline(p, o.geometry) <= NEAR_TOWN_M),
-    ),
-  );
+  const own = (registry.get(`${address.street}|${address.number}`) ?? [])
+    .map((r): Pt => [r.lon, r.lat])
+    .filter((p) => {
+      const near = outlines.map((o) => ({
+        of: isOf(o.label, address.town),
+        m: metresToOutline(p, o.geometry),
+      }));
+      const least = Math.min(...near.map((n) => n.m));
+      return (
+        least <= EDGE_M && near.filter((n) => n.m === least).every((n) => n.of)
+      );
+    });
+  if (!own.length) return null;
+  return own.every((p) => dist(p, own[0]) <= SAME_PLACE_M) ? own[0] : null;
 }
