@@ -138,6 +138,7 @@ describe('member homes (real database)', () => {
       (x: { people: { name: string }[] }) => x.people[0].name === 'Южный Тест',
     );
     expect(south).toMatchObject({ lon: 7.81, lat: 51.51 });
+    expect(body.notFound[0].why).toBe('place');
     expect(body.notFound.map((p: { name: string }) => p.name)).toEqual([
       'Далёкий Тест',
     ]);

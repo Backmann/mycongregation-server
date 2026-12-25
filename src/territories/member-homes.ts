@@ -23,9 +23,18 @@ const EDGE_M = 300;
 export interface ParsedAddress {
   street: string;
   number: string;
-  town: string;
+  /** Null: a street and a number, but no town written. */
+  town: string | null;
   code: string | null;
 }
+
+/**
+ * Why a home is not on the map, for whoever can put the card right:
+ * `address` — not understood; `town` — no town written; `house` — the
+ * registry has no such street and number; `place` — there is one, but in no
+ * territory of that town (or in two places, or the postcode is another's).
+ */
+export type NotPlaced = 'address' | 'town' | 'house' | 'place';
 
 export interface RegistryAddress {
   lon: number;
@@ -68,9 +77,13 @@ const townName = (s: string) =>
 
 const CODE = String.raw`(?:DE?\s?-\s?)?(\d{5})`;
 const TOWN = String.raw`(\p{L}[\p{L}\s.()-]*)`;
-const STREET = String.raw`(\p{L}.*?)\s*(\d{1,4}(?:\s?[a-z])?)`;
+// The number whole: «59071» is no house 9071 of a street «… 5».
+const STREET = String.raw`(\p{L}.*?)(?<!\d)\s*(\d{1,4}(?:\s?[a-z])?)`;
 const forms = {
   codeTown: new RegExp(`^${CODE}\\s+${TOWN}$`, 'iu'),
+  /** «Hamm 59071», and «Hamm 59071 Musterweg 6»: the code parts them. */
+  townCode: new RegExp(`^${TOWN}\\s+${CODE}$`, 'iu'),
+  townCodeStreet: new RegExp(`^${TOWN}\\s+${CODE}\\s+${STREET}$`, 'iu'),
   code: new RegExp(`^${CODE}$`, 'iu'),
   street: new RegExp(`^${STREET}$`, 'iu'),
   streetCodeTown: new RegExp(`^${STREET}\\s+${CODE}\\s+${TOWN}$`, 'iu'),
@@ -101,6 +114,13 @@ export function parseAddress(raw: string): ParsedAddress | null {
     if ((m = forms.codeTown.exec(p))) {
       codes.push(m[1]);
       towns.push(m[2]);
+    } else if ((m = forms.townCode.exec(p))) {
+      towns.push(m[1]);
+      codes.push(m[2]);
+    } else if ((m = forms.townCodeStreet.exec(p))) {
+      towns.push(m[1]);
+      codes.push(m[2]);
+      streets.push([m[3], m[4]]);
     } else if ((m = forms.code.exec(p))) {
       codes.push(m[1]);
     } else if ((m = forms.streetCodeTown.exec(p))) {
@@ -116,13 +136,12 @@ export function parseAddress(raw: string): ParsedAddress | null {
       towns.push(m[1]);
     } else return null;
   }
-  if (streets.length !== 1 || towns.length !== 1 || codes.length > 1)
-    return null;
+  if (streets.length !== 1 || towns.length > 1 || codes.length > 1) return null;
   const [street, number] = streets[0];
   return {
     street: streetName(street),
     number: houseNumber(number),
-    town: townName(towns[0]),
+    town: towns.length ? townName(towns[0]) : null,
     code: codes[0] ?? null,
   };
 }
@@ -158,7 +177,7 @@ export function registryIndex(
 export function strangers(addresses: ParsedAddress[]): Set<ParsedAddress> {
   const byTown = new Map<string, Map<string, ParsedAddress[]>>();
   for (const a of addresses) {
-    if (!a.code) continue;
+    if (!a.code || !a.town) continue;
     const town = a.town.split('-')[0];
     const regions = byTown.get(town) ?? new Map<string, ParsedAddress[]>();
     byTown.set(town, regions);
@@ -179,12 +198,16 @@ export function locate(
   address: ParsedAddress,
   registry: Map<string, RegistryAddress[]>,
   outlines: TownOutline[],
-): Pt | null {
-  const own = (registry.get(`${address.street}|${address.number}`) ?? [])
+): Pt | NotPlaced {
+  const town = address.town;
+  if (!town) return 'town';
+  const known = registry.get(`${address.street}|${address.number}`) ?? [];
+  if (!known.length) return 'house';
+  const own = known
     .map((r): Pt => [r.lon, r.lat])
     .filter((p) => {
       const near = outlines.map((o) => ({
-        of: isOf(o.label, address.town),
+        of: isOf(o.label, town),
         m: metresToOutline(p, o.geometry),
       }));
       const least = Math.min(...near.map((n) => n.m));
@@ -192,6 +215,6 @@ export function locate(
         least <= EDGE_M && near.filter((n) => n.m === least).every((n) => n.of)
       );
     });
-  if (!own.length) return null;
-  return own.every((p) => dist(p, own[0]) <= SAME_PLACE_M) ? own[0] : null;
+  if (!own.length) return 'place';
+  return own.every((p) => dist(p, own[0]) <= SAME_PLACE_M) ? own[0] : 'place';
 }
