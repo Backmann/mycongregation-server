@@ -35,20 +35,23 @@ describe('parseAddress', () => {
     ['Am Weg 6\n59000\nNordheim', 'amweg', '6', 'nordheim'],
     ['Am Weg 12 Südstadt', 'amweg', '12', 'suedstadt'],
     ['Am Weg 12, 2. OG, Südstadt', 'amweg', '12', 'suedstadt'],
+    ['Am Weg 12, Nordheim 59000', 'amweg', '12', 'nordheim'],
+    ['Nordheim 59000 Am Weg 12', 'amweg', '12', 'nordheim'],
+    ['59000 Nordheim / Am Weg 12', 'amweg', '12', 'nordheim'],
+    ['Am Weg 12', 'amweg', '12', null],
     ['Straße des 17. Juni 5, Dorf', 'strassedes17juni', '5', 'dorf'],
   ])('%s', (raw, street, number, town) => {
     expect(parseAddress(raw)).toMatchObject({ street, number, town });
   });
 
-  it('gives nothing unless street, number and town are all there', () => {
+  it('gives nothing unless a street and a number are there, and nothing else is left over', () => {
     for (const raw of [
       '',
       'Nordheim',
       '59000 Nordheim',
       'Am Weg',
       '12',
-      'Am Weg 12',
-      'Am Weg 12, 59000',
+      'Weg 59000',
       'Am Weg 12, 59000 Nordheim, 44000 Weitweg',
     ]) {
       expect([raw, parseAddress(raw)]).toEqual([raw, null]);
@@ -75,7 +78,8 @@ describe('locate', () => {
   ]);
   const where = (raw: string) => {
     const a = parseAddress(raw);
-    return a && locate(a, registry, outlines);
+    const at = a && locate(a, registry, outlines);
+    return typeof at === 'string' ? null : at;
   };
 
   it('takes the house of the town written', () => {
@@ -119,6 +123,14 @@ describe('locate', () => {
     'Einzige Str. 7, Nordheim Sieg',
   ])('never ours for: %s', (raw) => {
     expect(where(raw)).toBeNull();
+  });
+
+  it('says why there is none', () => {
+    const why = (raw: string) => locate(parseAddress(raw)!, registry, outlines);
+    expect(why('Einzige Str. 7')).toBe('town');
+    expect(why('Hauptstr. 6, 59000 Nordheim')).toBe('house');
+    expect(why('Einzige Str. 7, 44135 Weitweg')).toBe('place');
+    expect(why('Doppelweg 1, Nordheim')).toBe('place');
   });
 
   it('a house in or by another town is not this town’s', () => {

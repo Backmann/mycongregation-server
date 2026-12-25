@@ -14,6 +14,7 @@ import {
   registryIndex,
   strangers,
   streetName,
+  type NotPlaced,
   type ParsedAddress,
   type RegistryAddress,
 } from './member-homes';
@@ -22,7 +23,7 @@ export interface MemberHomes {
   /** One point per house; the people of it together. */
   homes: { lon: number; lat: number; people: { id: string; name: string }[] }[];
   /** An address is written, but no house was found for it with certainty. */
-  notFound: { id: string; name: string }[];
+  notFound: { id: string; name: string; why: NotPlaced }[];
   /** How many have no address on the card, or asked not to be shown. */
   withoutAddress: number;
 }
@@ -120,12 +121,13 @@ export class MemberHomesService {
     const homes = new Map<string, MemberHomes['homes'][number]>();
     const notFound: MemberHomes['notFound'] = [];
     for (const { id, name, address } of written) {
-      const at =
-        address && !strange.has(address)
-          ? locate(address, registry, towns)
-          : null;
-      if (!at) {
-        notFound.push({ id, name });
+      const at = !address
+        ? 'address'
+        : strange.has(address)
+          ? 'place'
+          : locate(address, registry, towns);
+      if (typeof at === 'string') {
+        notFound.push({ id, name, why: at });
         continue;
       }
       const home = homes.get(at.join());
