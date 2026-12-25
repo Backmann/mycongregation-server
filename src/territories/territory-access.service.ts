@@ -30,6 +30,12 @@ export const TERRITORY_COMMITTEE: ResponsibilityType[] = [
   ResponsibilityType.SERVICE_OVERSEER,
 ];
 
+/** Who sees where the congregation's people live (R-75), beside the admins. */
+export const HOMES_READERS: ResponsibilityType[] = [
+  ResponsibilityType.TERRITORY_SERVANT,
+  ...TERRITORY_COMMITTEE,
+];
+
 /**
  * Who the user is to the territories outside the whole section: his own card,
  * the groups he oversees, the group he belongs to.
@@ -117,13 +123,10 @@ export class TerritoryAccessService {
     const types = held.map((r) => r.type as ResponsibilityType);
     const keeps = types.some((t) => TERRITORY_KEEPERS.includes(t));
     const committee = types.some((t) => TERRITORY_COMMITTEE.includes(t));
-    // The servant himself (Lionel, 25 December 2026: «только для
-    // ответственного»), and the service overseer who is an elder: he reads the
-    // addresses on the cards anyway. The assistant does not, elder or not.
-    const homes =
-      types.includes(ResponsibilityType.TERRITORY_SERVANT) ||
-      (types.includes(ResponsibilityType.SERVICE_OVERSEER) &&
-        user.role === UserRole.ELDER);
+    // Names and homes: the servant himself, the service committee and the
+    // admins (Lionel, 25 December 2026). Nobody else — not the assistant, not
+    // the other elders, not whoever holds a territory.
+    const homes = types.some((t) => HOMES_READERS.includes(t));
     return {
       seesAll: keeps || (committee && verified),
       keeps,
@@ -150,8 +153,8 @@ export class TerritoryAccessService {
     const access = await this.of(user);
     if (!access.homes) {
       throw new ForbiddenException(
-        refusal('NEEDS_RESPONSIBILITY', 'Requires the territory servant.', {
-          responsibilities: [ResponsibilityType.TERRITORY_SERVANT],
+        refusal('NEEDS_RESPONSIBILITY', 'Requires the service committee.', {
+          responsibilities: HOMES_READERS,
         }),
       );
     }

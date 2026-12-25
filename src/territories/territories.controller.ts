@@ -400,6 +400,16 @@ export class TerritoriesController {
 
   // ---- giving out and taking back ----
 
+  /** Who lives in this territory: for the same readers as «Где живут» (R-75). */
+  @Get(':id/member-homes')
+  @Header('Cache-Control', 'no-store')
+  whoLivesHere(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.memberHomes.homesIn(user, id);
+  }
+
   @Get(':id/candidates')
   candidates(
     @CurrentUser() user: AuthenticatedUser,

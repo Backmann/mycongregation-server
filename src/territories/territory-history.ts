@@ -63,6 +63,9 @@ export function historyKind(
   action: string,
   d: Detail | null,
 ): HistoryKind {
+  // A look is no event of a territory, and the feed has more readers than
+  // what was looked at (R-75, the review of 25 December 2026).
+  if (action === 'VIEW') return 'quiet';
   if (entityType !== 'territory_assignment') {
     // «Не посещать» addresses, imports and settings are not the life of a
     // territory; the territory's own card, boundary and holds are.

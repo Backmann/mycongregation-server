@@ -72,7 +72,12 @@ describe('member homes (real database)', () => {
       'territory_servant_assistant',
     );
     await user('overseer', 'elder', 'service_overseer');
+    await user('coordinator', 'elder', 'body_coordinator');
+    await user('secretary', 'elder', 'secretary');
+    await user('overseerassistant', 'elder', 'service_overseer_assistant');
     await user('elder', 'elder');
+    await user('helper', 'ministerial_servant');
+    await user('holder', 'publisher');
     await user('elderassistant', 'elder', 'territory_servant_assistant');
     await user('plain', 'publisher');
 
@@ -106,11 +111,16 @@ describe('member homes (real database)', () => {
   const names = (body: { homes: { people: { name: string }[] }[] }) =>
     body.homes.flatMap((x) => x.people.map((p) => p.name));
 
-  it('is the servant’s, and the keepers’ who read addresses anyway', async () => {
+  it('is for the servant, the service committee and the admins, nobody else', async () => {
     const may: Record<string, boolean> = {
       servant: true,
       admin: true,
       overseer: true,
+      coordinator: true,
+      secretary: true,
+      overseerassistant: false,
+      helper: false,
+      holder: false,
       assistant: false,
       elder: false,
       elderassistant: false,
@@ -173,6 +183,126 @@ describe('member homes (real database)', () => {
       [quiet],
     );
     expect(JSON.stringify(lines)).toMatch(/homeOffMap/);
+  });
+
+  it('shows on a territory’s card who lives inside it, and to the same readers', async () => {
+    const [{ id: south }] = await h.sql<{ id: string }>(
+      `SELECT id FROM territories WHERE number = 'S1'`,
+    );
+    const url = `/territories/${south}/member-homes`;
+    for (const login of ['overseerassistant', 'assistant', 'elder', 'plain']) {
+      expect([login, (await h.as(login).get(url)).status]).toEqual([
+        login,
+        403,
+      ]);
+    }
+    const r = await h.as('servant').get(url);
+    expect(r.status).toBe(200);
+    expect(names(r.body)).toEqual(['Южный Тест']);
+    expect(r.body.unknown).toBeGreaterThan(0);
+    expect(JSON.stringify(r.body)).not.toMatch(/Haupt|59001|Далёкий/);
+    // Opened again: no second line; another reader: his own line.
+    const lines = async () =>
+      (
+        await h.sql(
+          `SELECT 1 FROM audit_logs WHERE action = 'VIEW' AND entity_type = 'territory'`,
+        )
+      ).length;
+    const before = await lines();
+    await h.as('servant').get(url);
+    expect(await lines()).toBe(before);
+    await h.as('admin').get(url);
+    expect(await lines()).toBe(before + 1);
+    expect(
+      (
+        await h
+          .as('servant')
+          .get('/territories/00000000-0000-4000-8000-000000000000/member-homes')
+      ).status,
+    ).toBe(404);
+  });
+
+  it('says who lives by the edge, once, and tells the feed nothing', async () => {
+    await h.sql(
+      `INSERT INTO map_addresses (congregation_id, oid, lon, lat, number, street)
+       VALUES ($1, 'e', 7.8215, 51.71, '1', 'Randweg')`,
+      [congregationId],
+    );
+    const edge = await h.addPublisher({
+      firstName: 'Крайний',
+      lastName: 'Тест',
+    });
+    await h
+      .as('admin')
+      .patch(`/publishers/${edge}`, { address: 'Randweg 1, 59000 Nordheim' });
+    const [{ id: north }] = await h.sql<{ id: string }>(
+      `SELECT id FROM territories WHERE number = 'N1'`,
+    );
+    const { body } = await h
+      .as('servant')
+      .get(`/territories/${north}/member-homes`);
+    expect(
+      body.homes.map((x: { near?: true; people: { name: string }[] }) => [
+        x.people[0].name,
+        !!x.near,
+      ]),
+    ).toContainEqual(['Крайний Тест', true]);
+    const feed = await h.as('assistant').get('/territories/history');
+    expect(feed.status).toBe(200);
+    expect(JSON.stringify(feed.body)).not.toMatch(
+      /member-homes|territory-homes/,
+    );
+  });
+
+  it('an ordinary publisher finds no name by any door of the section', async () => {
+    const [{ id: north }] = await h.sql<{ id: string }>(
+      `SELECT id FROM territories WHERE number = 'N1'`,
+    );
+    await h.sql(
+      `INSERT INTO territory_settings (congregation_id, verified_at) VALUES ($1, now())
+       ON CONFLICT (congregation_id) DO UPDATE SET verified_at = now()`,
+      [congregationId],
+    );
+    // He even holds that territory: his own page must not name who lives there.
+    const [{ publisher_id: holder }] = await h.sql<{ publisher_id: string }>(
+      `SELECT p.id AS publisher_id FROM publishers p WHERE p.first_name = 'holder'`,
+    );
+    const given = await h.as('admin').post(`/territories/${north}/assign`, {
+      publisherId: holder,
+      assignedOn: new Date().toISOString().slice(0, 10),
+    });
+    expect([given.status, given.body?.code]).toEqual([201, undefined]);
+    const mine = await h.as('holder').get('/territories/mine');
+    expect(mine.status).toBe(200);
+    expect(JSON.stringify(mine.body)).toMatch(/N1/);
+    const doors = [
+      '/territories/mine',
+      '/territories/access',
+      '/territories/member-homes',
+      `/territories/${north}/member-homes`,
+      '/territories',
+      `/territories/${north}`,
+      '/territories/history',
+      '/territories/checks',
+      '/territories/gaps',
+      '/territories/houses',
+      `/territories/${north}/candidates`,
+      `/territories/${north}/homes`,
+    ];
+    for (const login of ['holder', 'plain', 'helper', 'elder']) {
+      for (const url of doors) {
+        const r = await h.as(login).get(url);
+        expect([login, url, r.status < 500]).toEqual([login, url, true]);
+        expect([
+          login,
+          url,
+          /Муж|Жена|Южный|Далёкий|Тихий|Крайний/.test(JSON.stringify(r.body)),
+        ]).toEqual([login, url, false]);
+      }
+      for (const url of doors.slice(2, 4)) {
+        expect((await h.as(login).get(url)).status).toBe(403);
+      }
+    }
   });
 
   it('writes every look in the journal', async () => {
