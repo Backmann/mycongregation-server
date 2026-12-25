@@ -9,6 +9,11 @@ describe('member homes (real database)', () => {
   let h: Harness;
   let congregationId = '';
   let quiet = '';
+  let user: (
+    login: string,
+    role: 'publisher' | 'ministerial_servant' | 'elder',
+    duty?: string,
+  ) => Promise<void>;
 
   const square = (x: number, y: number) =>
     JSON.stringify({
@@ -48,7 +53,7 @@ describe('member homes (real database)', () => {
       }
       return id;
     };
-    const user = async (
+    user = async (
       login: string,
       role: 'publisher' | 'ministerial_servant' | 'elder',
       duty?: string,
@@ -303,6 +308,41 @@ describe('member homes (real database)', () => {
         expect((await h.as(login).get(url)).status).toBe(403);
       }
     }
+  });
+
+  it('a person takes his own home off the map, and puts it back', async () => {
+    await user('himself', 'publisher');
+    const me = async () => (await h.as('himself').get('/me/publisher')).body;
+    const { publisher } = await me();
+    expect(publisher.homeOffMap).toBe(false);
+    await h.as('himself').patch('/me/publisher/contacts', {
+      address: 'Hauptstr. 7, 59000 Nordheim',
+    });
+    const seen = async () =>
+      JSON.stringify(
+        (await h.as('servant').get('/territories/member-homes')).body,
+      ).includes('himself');
+    expect(await seen()).toBe(true);
+    const set = (homeOffMap: unknown) =>
+      h.as('himself').patch('/me/publisher/contacts', { homeOffMap });
+    const off = await set(true);
+    expect([off.status, off.body.publisher.homeOffMap]).toEqual([200, true]);
+    // Nothing else of the card moved.
+    expect(off.body.publisher.address).toBe('Hauptstr. 7, 59000 Nordheim');
+    expect(await seen()).toBe(false);
+    // Contacts saved by an app that does not know the wish leave it alone.
+    await h.as('himself').patch('/me/publisher/contacts', { mobilePhone: '1' });
+    expect((await me()).publisher.homeOffMap).toBe(true);
+    expect((await set(null)).status).toBe(400);
+    expect((await set('no')).status).toBe(400);
+    expect((await set(false)).status).toBe(200);
+    expect(await seen()).toBe(true);
+    const lines = await h.sql(
+      `SELECT 1 FROM audit_logs WHERE entity_type = 'publisher' AND entity_id = $1
+         AND 'homeOffMap' = ANY(changed_fields)`,
+      [publisher.id],
+    );
+    expect(lines).toHaveLength(2);
   });
 
   it('writes every look in the journal', async () => {
