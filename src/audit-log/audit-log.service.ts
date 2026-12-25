@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, LessThan, Repository } from 'typeorm';
+import { EntityManager, In, LessThan, MoreThan, Repository } from 'typeorm';
 import { AuditLog } from '../entities/audit-log.entity';
 import { Publisher } from '../entities/publisher.entity';
 import { requestContext } from '../common/request-context';
@@ -329,6 +329,33 @@ export class AuditLogService {
         changedFields: [],
       }),
     );
+  }
+
+  /**
+   * A look at what a screen shows by itself: one line for the same reader and
+   * the same thing in twelve hours. A line for every opening would bury the
+   * rest of the journal.
+   */
+  async logViewOnce(opts: {
+    tenantId: string;
+    entityType: string;
+    entityId: string;
+    actorUserId: string;
+    detail: Record<string, string>;
+  }): Promise<void> {
+    const recent = await this.auditRepo.find({
+      where: {
+        congregationId: opts.tenantId,
+        entityType: opts.entityType,
+        entityId: opts.entityId,
+        actorUserId: opts.actorUserId,
+        action: 'VIEW',
+        createdAt: MoreThan(new Date(Date.now() - 12 * 60 * 60 * 1000)),
+      },
+    });
+    const said = JSON.stringify(opts.detail);
+    if (recent.some((r) => r.afterJson === said)) return;
+    await this.logEvent({ ...opts, action: 'VIEW' });
   }
 
   /**

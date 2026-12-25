@@ -18,7 +18,7 @@ import { dist, type Pt } from './split';
 /** Two entries this close are one house (12, 12a, a corner house). */
 const SAME_PLACE_M = 150;
 /** Outside every territory (a street of shops): this near to the town's own. */
-const EDGE_M = 300;
+export const EDGE_M = 300;
 
 export interface ParsedAddress {
   street: string;
