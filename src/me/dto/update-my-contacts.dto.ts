@@ -1,4 +1,11 @@
-import { IsEmail, IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  IsBoolean,
+  IsEmail,
+  IsOptional,
+  IsString,
+  MaxLength,
+  ValidateIf,
+} from 'class-validator';
 
 /**
  * What a publisher may change in their own card. Deliberately only contacts:
@@ -20,4 +27,9 @@ export class UpdateMyContactsDto {
   @IsString()
   @MaxLength(255)
   address?: string | null;
+
+  /** His own wish: not on the map «where people live» (R-75). Never null. */
+  @ValidateIf((_, v) => v !== undefined)
+  @IsBoolean()
+  homeOffMap?: boolean;
 }

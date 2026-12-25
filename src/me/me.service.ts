@@ -140,6 +140,7 @@ export interface MyContactsInput {
   mobilePhone?: string | null;
   email?: string | null;
   address?: string | null;
+  homeOffMap?: boolean;
 }
 
 export interface MyPublisherResponse {
@@ -157,6 +158,8 @@ export interface MyPublisherResponse {
     mobilePhone: string | null;
     email: string | null;
     address: string | null;
+    /** Own wish: the home is not on the map «where people live» (R-75). */
+    homeOffMap: boolean;
     /** Yearly check: when the contacts were last confirmed, and by whom. */
     contactsConfirmedAt: string | null;
     contactsConfirmedByUserId: string | null;
@@ -279,6 +282,7 @@ export class MeService {
         mobilePhone: me.mobilePhone ?? null,
         email: me.email ?? null,
         address: me.address ?? null,
+        homeOffMap: me.homeOffMap,
         contactsConfirmedAt: me.contactsConfirmedAt
           ? me.contactsConfirmedAt.toISOString()
           : null,
@@ -333,6 +337,8 @@ export class MeService {
     if (dto.mobilePhone !== undefined) me.mobilePhone = dto.mobilePhone || null;
     if (dto.email !== undefined) me.email = dto.email || null;
     if (dto.address !== undefined) me.address = dto.address || null;
+    const offMapBefore = me.homeOffMap;
+    if (dto.homeOffMap !== undefined) me.homeOffMap = dto.homeOffMap;
     me.contactsConfirmedAt = new Date();
     me.contactsConfirmedByUserId = userId;
     await this.publishersRepo.save(me);
@@ -351,6 +357,18 @@ export class MeService {
       actorUserId: userId,
       subjectId: me.userId ?? null,
       fields: [...changed],
+    });
+    // The wish is journaled with its values, as on the card (R-75): which way
+    // it went is the whole of what there is to know.
+    await this.auditLogService.logUpdate({
+      tenantId,
+      entityType: 'publisher',
+      entityId: me.id,
+      actorUserId: userId,
+      subjectId: me.userId ?? null,
+      before: { homeOffMap: offMapBefore },
+      after: { homeOffMap: me.homeOffMap },
+      fields: ['homeOffMap'],
     });
 
     return this.myPublisher(tenantId, userId);
