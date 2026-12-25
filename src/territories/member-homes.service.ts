@@ -46,8 +46,7 @@ export interface TerritoryPeople {
  * map of the territories, so that the territory servant can give out what is
  * near a man's home.
  *
- * - For the territory servant, and for keepers who read addresses anyway;
- *   nobody else (TerritoryAccessService.mustSeeHomes).
+ * - For the territory servant and the admins; nobody else (TerritoryAccessService.mustSeeHomes).
  * - Worked out anew each time and kept nowhere: no coordinates in the
  *   database, no address leaves this server — neither for the look-up (the
  *   registry is ours) nor in the answer, which has the point and the names.

@@ -106,11 +106,11 @@ describe('member homes (real database)', () => {
   const names = (body: { homes: { people: { name: string }[] }[] }) =>
     body.homes.flatMap((x) => x.people.map((p) => p.name));
 
-  it('is the servant’s, and the keepers’ who read addresses anyway', async () => {
+  it('is the servant’s and the admins’, nobody else’s', async () => {
     const may: Record<string, boolean> = {
       servant: true,
       admin: true,
-      overseer: true,
+      overseer: false,
       assistant: false,
       elder: false,
       elderassistant: false,
@@ -180,7 +180,7 @@ describe('member homes (real database)', () => {
       `SELECT id FROM territories WHERE number = 'S1'`,
     );
     const url = `/territories/${south}/member-homes`;
-    for (const login of ['assistant', 'elder', 'plain']) {
+    for (const login of ['overseer', 'assistant', 'elder', 'plain']) {
       expect([login, (await h.as(login).get(url)).status]).toEqual([
         login,
         403,
