@@ -790,6 +790,7 @@ column publishers.display_name
 column publishers.email
 column publishers.first_name
 column publishers.gender
+column publishers.home_off_map
 column publishers.id
 column publishers.is_active
 column publishers.is_blind

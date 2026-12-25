@@ -86,6 +86,10 @@ export class Publisher {
   @Column({ type: 'text', nullable: true, transformer: encryptedTransformer })
   address!: string | null;
 
+  /** He does not want his home on the territory servant's map (R-75). */
+  @Column({ type: 'boolean', default: false })
+  homeOffMap!: boolean;
+
   // ---- Circumstances the annual report (S-10) asks about ----
   //
   // Pastoral information: plain columns, but stripped from any response that

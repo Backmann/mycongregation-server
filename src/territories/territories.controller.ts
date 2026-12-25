@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   NotFoundException,
@@ -56,6 +57,7 @@ import { TerritoryAssignmentsService } from './territory-assignments.service';
 import { TerritoryHistoryService } from './territory-history.service';
 import { TerritoryDutyService } from './territory-duty.service';
 import { HomesSurveyService } from './homes-survey.service';
+import { MemberHomesService } from './member-homes.service';
 import { HomeMarksService } from './home-marks.service';
 import { HomeMarkDto } from './dto/home-mark.dto';
 import {
@@ -102,6 +104,7 @@ export class TerritoriesController {
     private readonly splits: TerritorySplitsService,
     private readonly homesSurveyService: HomesSurveyService,
     private readonly homeMarks: HomeMarksService,
+    private readonly memberHomes: MemberHomesService,
   ) {}
 
   /** The door: what the user may open, and the territories he has a part in. */
@@ -131,6 +134,13 @@ export class TerritoriesController {
   @Get('mine')
   mine(@CurrentUser() user: AuthenticatedUser) {
     return this.given.mine(user);
+  }
+
+  /** Where the congregation's people live: the servant's alone (R-75). */
+  @Get('member-homes')
+  @Header('Cache-Control', 'no-store')
+  whereTheyLive(@CurrentUser() user: AuthenticatedUser) {
+    return this.memberHomes.homes(user);
   }
 
   @Get()

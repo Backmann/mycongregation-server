@@ -19,6 +19,8 @@ export const PRIVATE_PUBLISHER_FIELDS = [
   'mobilePhone',
   'email',
   'address',
+  // His wish to be left off the territory servant's map (R-75).
+  'homeOffMap',
   'notes',
   'removedNote',
   'birthDate',

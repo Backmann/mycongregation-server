@@ -77,6 +77,8 @@ const CONTACT_FIELDS: Field[] = ['mobilePhone', 'email', 'address'];
 const KEPT_PROPS = [
   ...FIELDS,
   'memberSince',
+  // R-75: a wish either card holds is kept; an undone merge gives it back.
+  'homeOffMap',
   // R-41: an undone merge gives back the check and the day.
   'memberSinceCheckedAt',
   'unbaptizedSince',
@@ -1269,6 +1271,8 @@ export class CardMergeService {
       kept!.contactsConfirmedByUserId =
         merged.contactsConfirmedByUserId ?? null;
     }
+    // «Not on the map» on either card stays said (R-75).
+    kept!.homeOffMap = kept!.homeOffMap || merged.homeOffMap;
     // Here since the earlier of the two; «as long as our records go» wins.
     if (
       kept!.memberSince &&
