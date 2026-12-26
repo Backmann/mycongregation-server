@@ -35,8 +35,12 @@
 # the schema.
 #
 # That there is no way back outlives this script: .no-way-back is written
-# before a marked migration and goes when its rollback is certain or a new
-# server answers. While it is there, no release brings an old server back.
+# before a marked migration, with the migration's name and the commits that
+# know the new schema. It goes when one of those commits answers, however it
+# came up, or when the migration turns out to be still pending. While it is
+# there, no release brings an old server back.
+#
+# What was printed last is in release-last.log as well.
 #
 # Which migrations need the mark is held by
 # src/common/migrations-old-server.spec.ts.
@@ -72,17 +76,14 @@ SERVER="mycongregation-server"
 
 if [ -z "${RELEASE_DETACHED:-}" ]; then
   RELAY=$(mktemp)
-  RELEASE_DETACHED=$$ setsid --wait bash "$0" "$@" > "$RELAY" 2>&1 </dev/null &
+  RELEASE_DETACHED=$$ RELEASE_RELAY="$RELAY" setsid --wait bash "$0" "$@" > "$RELAY" 2>&1 </dev/null &
   WORK=$!
   tail -n +1 -s 0.3 -f --pid="$WORK" "$RELAY" &
   # The tail gone before the work: nobody reads any more (a cut ssh closes
   # the pipe and sends no signal). This leaves too, and the work sees it.
   RC=0
   wait -n "$WORK" "$!" || RC=$?
-  if kill -0 "$WORK" 2>/dev/null; then
-    rm -f "$RELAY"
-    exit 1
-  fi
+  if kill -0 "$WORK" 2>/dev/null; then exit 1; fi
   RC=0
   wait "$WORK" || RC=$?
   wait || true
@@ -108,6 +109,19 @@ REPLACED=0 # the new server took the place
 NO_WAY_BACK="$COMPOSE_DIR/.no-way-back"
 SAFE_BACK=1
 [ ! -e "$NO_WAY_BACK" ] || SAFE_BACK=0
+reopen() {
+  SAFE_BACK=1
+  rm -f "$NO_WAY_BACK"
+}
+# Open again if every migration that closed it is among those still pending.
+reopen_if_pending() {
+  local name
+  [ -e "$NO_WAY_BACK" ] || return 0
+  while read -r name; do
+    grep -qx "$name" <<< "$1" || return 0
+  done < <(sed -n 's/^migration //p' "$NO_WAY_BACK")
+  reopen
+}
 
 # The commit the running server names; nothing if it does not answer.
 answers() {
@@ -157,13 +171,24 @@ if [ -z "$IMAGE_NAME" ]; then
   KEPT=""
   echo "None. If the new one does not answer, there is nothing to come back to."
 elif [[ "$IMAGE_NAME" == sha256:* ]] || ! docker tag "$(about '{{.Image}}')" "$KEPT" </dev/null; then
-  # Not a reason to stop: the release may be the one that repairs the site.
+  if [ -n "$OLD_COMMIT" ]; then
+    echo "The image of the running server cannot be kept, there would be no way back. Nothing was changed."
+    echo "Most likely an image was built by hand and never started: «docker compose up -d server» on the server starts it."
+    exit 1
+  fi
+  # The site is down as it is: this release may be the one that repairs it.
   KEPT=""
   echo "WARNING: its image cannot be kept. If the new one does not answer, there is nothing to come back to."
 else
   echo "${OLD_COMMIT:-It does not answer}, kept as $KEPT"
 fi
-[ "$SAFE_BACK" = 1 ] || echo "WARNING: an earlier release took away what the old server needs and did not come up. No way back."
+if [ "$SAFE_BACK" = 0 ]; then
+  if [ -n "$OLD_COMMIT" ] && grep -qx "commit $OLD_COMMIT" "$NO_WAY_BACK"; then
+    reopen # it knows the new schema, and it answers
+  else
+    echo "WARNING: an earlier release took away what the old server needs. No way back ($NO_WAY_BACK)."
+  fi
+fi
 
 at_the_end() {
   RC=$?
@@ -172,9 +197,9 @@ at_the_end() {
     # The old server goes on; its image takes its name back, so that whatever
     # starts the server later (a restart, a hand) does not start the new code
     # on the old schema.
-    if [ "$BUILT" = 1 ] && [ -n "$KEPT" ] && [ "$SAFE_BACK" = 1 ]; then
-      docker tag "$KEPT" "$IMAGE_NAME" </dev/null ||
-        echo "WARNING: the image's name still belongs to the NEW code. Do not run «docker compose up» by hand."
+    if [ "$BUILT" = 1 ] && [ "$MIGRATED" = 0 ]; then
+      { [ -n "$KEPT" ] && [ "$SAFE_BACK" = 1 ] && docker tag "$KEPT" "$IMAGE_NAME" </dev/null; } ||
+        echo "WARNING: the image's name belongs to the NEW code. Do not run «docker compose up» by hand."
     fi
     if [ "$STOPPED" = 1 ]; then
       if [ "$MIGRATED" = 1 ]; then
@@ -188,6 +213,11 @@ at_the_end() {
       fi
     fi
   fi
+  # For whoever lost the connection; the relay removes its file itself, if
+  # it is still there.
+  sleep 0.2
+  cp "$RELEASE_RELAY" "$COMPOSE_DIR/release-last.log" 2>/dev/null
+  [ -d "/proc/$RELEASE_DETACHED" ] || rm -f "$RELEASE_RELAY"
   exit "$RC"
 }
 trap at_the_end EXIT
@@ -234,7 +264,9 @@ PENDING=$(pending) || {
   echo "The new image cannot tell what is pending. Nothing was changed."
   exit 1
 }
+reopen_if_pending "$PENDING"
 
+MARKED=""
 for name in $PENDING; do
   file=$(grep -lE "class $name( |$)" "$MIGRATIONS_DIR"/*.ts | head -n 1 || true)
   [ -n "$file" ] || {
@@ -243,6 +275,7 @@ for name in $PENDING; do
   }
   if grep -qE '^[[:space:]]*(/\*\*|\*|//)[[:space:]]*@stops-old-server:' "$file"; then
     STOP=1
+    MARKED="$MARKED $name"
     echo "  $name — the old server is stopped for it"
   else
     echo "  $name"
@@ -258,9 +291,8 @@ if [ -n "$PENDING" ]; then
   fi
   echo "=== Running migrations ==="
   FULL="$COMPOSE_DIR/release-migration.log"
-  WAS_SAFE=$SAFE_BACK
   if [ "$STOP" = 1 ]; then
-    : > "$NO_WAY_BACK"
+    { echo "commit $COMMIT"; printf 'migration %s\n' $MARKED; } >> "$NO_WAY_BACK"
     SAFE_BACK=0
   fi
   if aside npm run --silent migration:run:prod > "$FULL" 2>&1; then
@@ -289,8 +321,7 @@ if [ -n "$PENDING" ]; then
       echo "  the whole text: $FULL on the server"
       if [ "$LEFT" = "$PENDING" ]; then
         echo "All of them were rolled back: the old server, the old schema."
-        SAFE_BACK=$WAS_SAFE
-        [ "$SAFE_BACK" = 0 ] || rm -f "$NO_WAY_BACK"
+        reopen_if_pending "$LEFT"
       else
         echo "THE STATE OF THE DATABASE IS NOT CERTAIN. Look at it before anything else."
       fi
@@ -306,13 +337,15 @@ fi
 set +e
 echo "=== Replacing the server ==="
 REPLACED=1
+# This one, too, knows the schema that closed the way back.
+[ "$SAFE_BACK" = 1 ] || echo "commit $COMMIT" >> "$NO_WAY_BACK"
 # --no-deps: with a database that is «unhealthy» for a moment compose removes
 # the old container and then does not start the new one.
 docker compose up -d --no-deps server </dev/null
 
 echo "=== Waiting until it answers as ${COMMIT:0:7} ==="
 if wait_for "$COMMIT"; then
-  rm -f "$NO_WAY_BACK"
+  reopen
   exit 0
 fi
 

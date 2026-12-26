@@ -310,17 +310,25 @@ describe('release-container.sh', () => {
     expect(r.did.filter(Boolean)).toEqual(did);
   });
 
-  it.each([
+  describe.each([
     ['cannot be kept', { KEEP_RC: '1' }],
     ['has no name', { NAME: 'sha256:abc' }],
-  ])('goes on, and says so, when the old image %s', (_, over) => {
-    const good = release(over);
-    expect(good.code).toBe(0);
-    expect(good.out).toMatch(/WARNING: its image cannot be kept/);
-    rmSync(join(dir, 'log'));
-    const bad = release({ ...over, ANSWERS: '' });
-    expect(bad.code).toBe(1);
-    expect(bad.out).toMatch(/SITE IS DOWN\. There is no old server/);
+  ])('the old image %s', (_, over) => {
+    it('a server that answers is not given up for that', () => {
+      const r = release(over);
+      expect(r.code).toBe(1);
+      expect(r.did).not.toContain('build');
+      expect(r.out).toMatch(/Nothing was changed/);
+    });
+
+    it('a silent one is: the release may be the repair', () => {
+      const good = release({ ...over, OLD: '' });
+      expect(good.code).toBe(0);
+      expect(good.out).toMatch(/WARNING: its image cannot be kept/);
+      rmSync(join(dir, 'log'));
+      const bad = release({ ...over, OLD: '', ANSWERS: '' });
+      expect(bad.out).toMatch(/SITE IS DOWN\. There is no old server/);
+    });
   });
 
   describe('no way back outlives the release that closed it', () => {
@@ -341,6 +349,25 @@ describe('release-container.sh', () => {
       // A new server that answers opens it again.
       expect(again({ OLD: '' }).code).toBe(0);
       expect(again({ ANSWERS: '' }).did).toContain('old-image');
+    });
+
+    // The third review: closed for ever by a server that was only slow.
+    it('opens by itself when that new server came up after all', () => {
+      expect(release({ ...marked, ANSWERS: '' }).code).toBe(1);
+      const r = again({ OLD: COMMIT, OLD_AGAIN: COMMIT, ANSWERS: '' });
+      expect(r.did).toContain('old-image');
+      expect(r.out).toMatch(/THE OLD SERVER IS BACK/);
+    });
+
+    it('not when the old one was started by hand', () => {
+      release({ ...marked, ANSWERS: '' });
+      expect(again({ ANSWERS: '' }).did).not.toContain('old-image');
+    });
+
+    it('opens when the migration turns out to be still pending', () => {
+      release({ ...marked, RUN_RC: '1', AFTER: 'nothing\\n' });
+      const r = again({ ...marked, OLD: '', RUN_RC: '1' });
+      expect(r.did.slice(-2)).toEqual(['old-image', 'start']);
     });
 
     it('a rollback that is certain leaves it open', () => {
@@ -381,6 +408,10 @@ describe('release-container.sh', () => {
     child.stderr.destroy();
     await until(() => done().includes('old-image'));
     expect(done()).toEqual([KEPT, 'build', 'old-image']);
+    // What nobody saw is on the server.
+    const last = join(dir, 'release-last.log');
+    await until(() => existsSync(last));
+    expect(readFileSync(last, 'utf8')).toMatch(/connection was cut/);
   }, 20_000);
 
   it('refuses a commit it could never recognise, before touching anything', () => {
