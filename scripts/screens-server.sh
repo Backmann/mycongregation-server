@@ -55,7 +55,7 @@ admin_sql_on() {
 }
 
 start() {
-  MAIN="$(find dist -name main.js -type f | head -1)"
+  MAIN=dist/src/main.js # what the Dockerfile starts
   [ -n "$MAIN" ] || { echo "No main.js under dist — build first."; exit 1; }
   node "$MAIN" >> server.log 2>&1 &
   echo $! > .screens-server.pid

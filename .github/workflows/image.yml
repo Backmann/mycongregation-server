@@ -37,7 +37,9 @@ jobs:
             set -e
             echo "node $(node -v)"
             [ "$(node -v)" = "$EXPECTED" ] || { echo "expected Node $EXPECTED"; exit 1; }
-            test -f dist/src/main.js && echo "entry point: dist/src/main.js"
+            # Not «test && echo»: set -e does not stop at a failed left side.
+            [ -f dist/src/main.js ] || { echo "no dist/src/main.js, which the image starts"; exit 1; }
+            echo "entry point: dist/src/main.js"
             echo "user: $(id -un)"
             node -e "const b=require(\"bcrypt\");const h=b.hashSync(\"check\",4);if(!b.compareSync(\"check\",h)||b.compareSync(\"wrong\",h))process.exit(1);console.log(\"bcrypt: ok\")"
           '

@@ -96,7 +96,8 @@ fi
 step "The image itself"
 docker run --rm --entrypoint sh "$IMG" -c '
   echo "  node  $(node -v)"
-  test -f dist/src/main.js && echo "  ok    entry point dist/src/main.js"
+  [ -f dist/src/main.js ] || { echo "  no dist/src/main.js, which the image starts"; exit 1; }
+  echo "  ok    entry point dist/src/main.js"
   echo "  user  $(id -un)"
   node -e "const b=require(\"bcrypt\");const h=b.hashSync(\"check\",4);if(!b.compareSync(\"check\",h)||b.compareSync(\"wrong\",h))process.exit(1)" && echo "  ok    bcrypt loads, hashes and verifies"
 ' || bad "the image cannot run its own basics"
