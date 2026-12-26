@@ -45,4 +45,7 @@ names, no personal data, no secrets.
   `@stops-old-server: why` or `@old-server-safe: why`
   (`src/common/migrations-old-server.spec.ts`). Prefer two releases: add
   first, remove when nothing uses it.
+- A new server that does not answer within a minute is replaced by the old one
+  again and the deploy is red — not after a `@stops-old-server` migration:
+  such a release is rehearsed first (`scripts/rehearse-release.sh`).
 - Feature specs: `docs/ROADMAP.md`, `docs/BACKLOG.md`.

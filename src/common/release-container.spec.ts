@@ -19,6 +19,7 @@ import { join } from 'node:path';
 
 const SCRIPT = join(__dirname, '..', '..', 'scripts', 'release-container.sh');
 const COMMIT = 'a'.repeat(40);
+const OLD_COMMIT = '0'.repeat(40);
 let dir: string;
 
 beforeEach(() => {
@@ -47,8 +48,24 @@ case "$*" in
     exit "$SHOW_RC" ;;
   *migration:run:prod*) echo migrate >> "$LOG"; echo "$*" >> "$LOG.args"; sleep "$SLOW"; printf "$RAN"; exit "$RUN_RC" ;;
   "ps "*) ;; # no container of a migration is left
+  "compose ps -a -q server"*) echo container ;;
+  "compose ps "*) echo "running" ;;
+  *"{{.Image}}"*) echo sha256:old ;;
+  *"{{.Config.Image}}"*) echo the-name ;;
+  *"{{.RestartCount}}"*) echo "$FELL" ;;
+  "tag sha256:old the-name") echo old-image >> "$LOG" ;;
+  tag\\ *|rmi\\ *) ;;
   *" logs "*) printf "$LOGS" ;;
-  *"exec -T server wget"*) echo "{\\"commit\\":\\"$ANSWERS\\"}" ;;
+  *"exec -T server wget"*)
+    # Who answers: the old one until the first «up», and after its image has
+    # its name back; the new one in between.
+    echo asked >> "$LOG.asked"
+    if ! grep -q '^up' "$LOG" 2>/dev/null; then who="$OLD"
+    elif grep -q old-image "$LOG"; then who="$OLD_AGAIN"
+    else who="$ANSWERS"; fi
+    [ -n "$who" ] || exit 1
+    echo "{\\"commit\\":\\"$who\\"}" ;;
+  "compose up "*) echo up >> "$LOG"; [ "$UP_RC" = 0 ] || [ -e "$LOG.up" ] || { touch "$LOG.up"; exit "$UP_RC"; } ;;
   *) echo "$2" >> "$LOG" ;;
 esac
 `,
@@ -63,8 +80,8 @@ function env(over: Record<string, string>): Record<string, string> {
     LOG: join(dir, 'log'),
     COMPOSE_DIR: dir,
     MIGRATIONS_DIR: join(dir, 'migrations'),
-    HEALTH_TRIES: '2',
-    HEALTH_PAUSE: '0',
+    HEALTH_SECONDS: '1',
+    HEALTH_PAUSE: '0.1',
     SHOWN: '[X] 1 Old0\\n',
     AFTER: '',
     SHOW_RC: '0',
@@ -73,6 +90,10 @@ function env(over: Record<string, string>): Record<string, string> {
     SLOW: '0',
     LOGS: '',
     ANSWERS: COMMIT,
+    OLD: OLD_COMMIT,
+    OLD_AGAIN: OLD_COMMIT,
+    FELL: '0',
+    UP_RC: '0',
     ...over,
   };
 }
@@ -160,6 +181,66 @@ describe('release-container.sh', () => {
     expect(r.code).toBe(1);
     expect(r.out).toMatch(/DOES NOT ANSWER[\s\S]*1 QueryFailedError/);
     expect(r.out).not.toMatch(/anna/);
+  });
+
+  describe('the new server does not answer', () => {
+    const silent = { ANSWERS: '' };
+
+    it('the old one comes back, and the deploy is red all the same', () => {
+      const r = release(silent);
+      expect(r).toMatchObject({
+        code: 1,
+        did: ['show', 'up', 'old-image', 'up'],
+      });
+      expect(r.out).toMatch(/THE OLD SERVER IS BACK/);
+    });
+
+    it('also after a migration it can live with', () => {
+      expect(
+        release({ ...silent, SHOWN: '[X] 1 Old0\\n[ ] Plain1\\n' }),
+      ).toMatchObject({
+        code: 1,
+        did: ['show', 'migrate', 'up', 'old-image', 'up'],
+      });
+    });
+
+    it('never after a marked one: the old code cannot live with that schema', () => {
+      const r = release({ ...silent, SHOWN: '[X] 1 Old0\\n[ ] Drops2\\n' });
+      expect(r).toMatchObject({
+        code: 1,
+        did: ['show', 'stop', 'migrate', 'up'],
+      });
+      expect(r.out).toMatch(
+        /SITE IS DOWN\. The old server is not brought back/,
+      );
+    });
+
+    it('nothing to come back to: it did not answer before either', () => {
+      const r = release({ ...silent, OLD: '' });
+      expect(r).toMatchObject({ code: 1, did: ['show', 'up'] });
+      expect(r.out).toMatch(/SITE IS DOWN\. There is no old server/);
+    });
+
+    it('the container could not even be made', () => {
+      expect(release({ UP_RC: '1' })).toMatchObject({
+        code: 1,
+        did: ['show', 'up', 'old-image', 'up'],
+      });
+    });
+
+    it('says so when the old one does not answer either', () => {
+      const r = release({ ...silent, OLD_AGAIN: '' });
+      expect(r.code).toBe(1);
+      expect(r.out).toMatch(/SITE IS DOWN\. The old server does not answer/);
+      expect(r.out).not.toMatch(/IS BACK/);
+    });
+
+    it('is not waited for to the end when it keeps falling over', () => {
+      const r = release({ ...silent, FELL: '3', HEALTH_SECONDS: '500' });
+      expect(r.out).toMatch(/fallen over 3 times/);
+      const asked = readFileSync(join(dir, 'log.asked'), 'utf8');
+      expect(asked.trim().split('\\n').length).toBeLessThan(6);
+    });
   });
 
   it('refuses a commit it could never recognise, before touching anything', () => {
