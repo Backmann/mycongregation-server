@@ -60,6 +60,7 @@ OWN_SECRETS=(-e "JWT_SECRET=$(rand)" -e "JWT_REFRESH_SECRET=$(rand)")
 
 SRC=$(mktemp -d)
 ENVF=$(mktemp -p /dev/shm 2>/dev/null || mktemp)
+MIGLOG=$(mktemp -p /dev/shm 2>/dev/null || mktemp)
 chmod 600 "$ENVF"
 FAILED=0
 
@@ -67,7 +68,7 @@ cleanup() {
   docker rm -f "$SWEEP" "$APP" "$OLD" "$DB" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   docker image rm "$IMG" >/dev/null 2>&1 || true
-  rm -rf "$SRC" "$ENVF"
+  rm -rf "$SRC" "$ENVF" "$MIGLOG"
 }
 trap cleanup EXIT
 
@@ -170,16 +171,19 @@ one_off() {
   docker run --rm --network "$NET" --env-file "$ENVF" --memory 512m "${OWN_SECRETS[@]}" \
     -e POSTGRES_HOST="$DB" -e POSTGRES_PORT=5432 -e POSTGRES_SSL=false "$IMG" "$@" </dev/null
 }
-PENDING_NAMES=$(one_off npm run --silent migration:show:prod 2>&1 | sed -n 's/^.*\[ \] *\([A-Za-z0-9_]*\).*$/\1/p')
+SHOWN=$(one_off npm run --silent migration:show:prod 2>/dev/null) || SHOWN=""
+grep -q '\[X\]' <<< "$SHOWN" || { echo "  FAIL  the new image cannot tell what is pending on the copy"; exit 1; }
+PENDING_NAMES=$(sed -n 's/^.*\[ \] *\([A-Za-z0-9_]*\).*$/\1/p' <<< "$SHOWN")
 if [ -z "$PENDING_NAMES" ]; then
   ok "nothing pending"
 else
   MIG_START=$(date +%s)
-  if one_off npm run --silent migration:run:prod > "$SRC/migrate.log" 2>&1; then
+  # In RAM: an error of the database quotes the row it met.
+  if one_off npm run --silent migration:run:prod > "$MIGLOG" 2>&1; then
     ok "applied in $(( $(date +%s) - MIG_START ))s: $(echo $PENDING_NAMES)"
   else
     # The class of the error only: its message may quote a row.
-    bad "a migration failed on the copy: $(grep -oE '(QueryFailedError|[A-Za-z]*Error)' "$SRC/migrate.log" | sort -u | tr '\n' ' ')"
+    bad "a migration failed on the copy: $(grep -oE '[A-Za-z]*Error|code: .[A-Z0-9]{5}' "$MIGLOG" | sort -u | tr '\n' ' ' || true)"
     exit 1
   fi
 fi
@@ -189,7 +193,8 @@ fi
 # image, unless the release says it stops it first (@stops-old-server).
 STOPS=0
 for n in $PENDING_NAMES; do
-  grep -lE "class $n " "$SRC"/src/migrations/*.ts | xargs -r grep -q '@stops-old-server' && STOPS=1
+  F=$(grep -lE "class $n( |$)" "$SRC"/src/migrations/*.ts | head -n 1 || true)
+  if [ -n "$F" ] && grep -qE '^[[:space:]]*(/\*\*|\*|//)[[:space:]]*@stops-old-server:' "$F"; then STOPS=1; fi
 done
 if [ -n "$PENDING_NAMES" ] && [ "$STOPS" = 0 ] && [ "${REHEARSAL_SWEEP:-1}" != 0 ]; then
   step "The server that is live now, on the new schema"
@@ -197,8 +202,9 @@ if [ -n "$PENDING_NAMES" ] && [ "$STOPS" = 0 ] && [ "${REHEARSAL_SWEEP:-1}" != 0
     -e POSTGRES_HOST="$DB" -e POSTGRES_PORT=5432 -e POSTGRES_SSL=false \
     -e SMTP_HOST=smtp.rehearsal.invalid \
     "$(docker inspect -f '{{.Image}}' "$LIVE_APP")" >/dev/null
+  OLD_UP=0
   for i in $(seq 1 90); do
-    docker exec "$OLD" node -e 'require("http").get("http://127.0.0.1:3000/api/health",r=>process.exit(r.statusCode===200?0:1)).on("error",()=>process.exit(1))' 2>/dev/null && break
+    docker exec "$OLD" node -e 'require("http").get("http://127.0.0.1:3000/api/health",r=>process.exit(r.statusCode===200?0:1)).on("error",()=>process.exit(1))' 2>/dev/null && { OLD_UP=1; break; }
     sleep 1
   done
   set +e
@@ -209,8 +215,10 @@ if [ -n "$PENDING_NAMES" ] && [ "$STOPS" = 0 ] && [ "${REHEARSAL_SWEEP:-1}" != 0
     --entrypoint node "$IMG" /sweep/rehearsal-sweep.cjs
   OLD_RC=$?
   set -e
-  [ "$OLD_RC" = 0 ] && ok "the old server lives with the new schema" \
-    || bad "the old server does not live with the new schema (exit $OLD_RC): mark the migration @stops-old-server"
+  if [ "$OLD_UP" = 0 ]; then bad "the old server does not start on the new schema: mark the migration @stops-old-server"
+  elif [ "$OLD_RC" = 0 ]; then ok "the old server lives with the new schema"
+  elif [ "$OLD_RC" = 1 ]; then bad "the old server fails on the new schema (listed above): mark the migration @stops-old-server"
+  else bad "the old server could not be tried on the new schema: the sweep stopped with exit $OLD_RC"; fi
   docker rm -f "$OLD" >/dev/null 2>&1 || true
 fi
 

@@ -21,84 +21,149 @@
 # Which migrations need the mark is held by
 # src/common/migrations-old-server.spec.ts.
 #
-# Every docker command gets </dev/null: this may run from a script that ssh
-# feeds on standard input, and `docker compose exec` would swallow the rest.
+# IT FINISHES WHAT IT BEGAN. The work runs detached, writing to a file that
+# is only relayed here: a connection cut in the middle (the deploy runs over
+# ssh) ends the relay, not the work — or a server stopped for a migration
+# would stay stopped.
 #
-# What a migration prints is not shown: this log is public, and an error of
-# the database quotes the row it met. Shown are names of migrations, the
-# error's code and the table, column and rule; the whole text stays on the
-# server, in $COMPOSE_DIR/migration-failed.log, for root alone.
+# WHAT IS SHOWN IS PUBLIC (the log of the deploy). An error of the database
+# quotes the row it met, and the server's own log names who signs in. So only
+# names of migrations, codes, tables, columns, rules and error classes are
+# printed; whole texts stay on the server in $COMPOSE_DIR/release-*.log, for
+# root alone.
 #
 # Test hooks: COMPOSE_DIR, MIGRATIONS_DIR, HEALTH_TRIES, HEALTH_PAUSE.
 set -euo pipefail
 
-COMMIT="${1:?usage: release-container.sh <commit>}"
+COMMIT="${1:-}"
+[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || {
+  echo "usage: release-container.sh <the full commit>. Nothing was changed."
+  exit 1
+}
 COMPOSE_DIR="${COMPOSE_DIR:-/root/mycongregation}"
 MIGRATIONS_DIR="${MIGRATIONS_DIR:-$COMPOSE_DIR/server/src/migrations}"
 HEALTH_TRIES="${HEALTH_TRIES:-60}"
 HEALTH_PAUSE="${HEALTH_PAUSE:-1}"
-cd "$COMPOSE_DIR"
 
-# The new image beside the running server: no ports, not its name, gone after.
-aside() { docker compose run --rm --no-deps -T server "$@" </dev/null; }
+if [ -z "${RELEASE_DETACHED:-}" ]; then
+  RELAY=$(mktemp)
+  RELEASE_DETACHED=1 setsid --wait bash "$0" "$@" > "$RELAY" 2>&1 </dev/null &
+  WORK=$!
+  tail -n +1 -s 0.3 -f --pid="$WORK" "$RELAY" &
+  RC=0
+  wait "$WORK" || RC=$?
+  wait || true
+  rm -f "$RELAY"
+  exit "$RC"
+fi
+
+cd "$COMPOSE_DIR"
+umask 077
+# One at a time, also when an earlier one lost its connection.
+exec 9> "$COMPOSE_DIR/.release.lock"
+flock -n 9 || {
+  echo "Another release is still at work. Nothing was changed."
+  exit 1
+}
+
+STOPPED=0  # the old server was stopped by this script and nothing runs yet
+MIGRATED=0 # the schema is the new one
+bring_back() {
+  RC=$?
+  if [ "$STOPPED" = 1 ]; then
+    if [ "$MIGRATED" = 1 ]; then
+      docker compose up -d server </dev/null || true
+    else
+      # start, not up: the old container, with the old image.
+      docker compose start server </dev/null || true
+    fi
+  fi
+  exit "$RC"
+}
+trap bring_back EXIT
+
+# The new image beside the running server: no ports, not its name, gone
+# after. A lock that is not given within five seconds fails the migration:
+# while it waits, every request to that table waits behind it.
+aside() {
+  docker compose run --rm --no-deps -T -e PGOPTIONS='-c lock_timeout=5s' server "$@" </dev/null
+}
+# The names still pending; fails unless at least one applied is listed too:
+# «nothing pending» from an empty answer would be a guess.
+pending() {
+  local shown
+  shown=$(aside npm run --silent migration:show:prod 2> release-show.log) || return 1
+  grep -q '\[X\]' <<< "$shown" || return 1
+  sed -n 's/^.*\[ \] *\([A-Za-z0-9_]*\).*$/\1/p' <<< "$shown"
+}
+# Error classes only, with how many of each.
+kinds() { grep -oE '\b[A-Z][A-Za-z]*(Error|Exception)\b' "$1" | sort | uniq -c || true; }
 
 echo "=== Pending migrations ==="
-SHOWN=$(aside npm run --silent migration:show:prod) || {
-  echo "The new image cannot read the database. The old server keeps running."
+PENDING=$(pending) || {
+  echo "The new image cannot tell what is pending. Nothing was changed."
   exit 1
 }
-# An answer without a single applied one is no answer: «nothing pending»
-# would then be a guess.
-APPLIED=$(printf '%s\n' "$SHOWN" | grep -c '\[X\]' || true)
-[ "$APPLIED" -gt 0 ] || {
-  echo "No applied migration listed — cannot tell what is pending. The old server keeps running."
-  exit 1
-}
-PENDING=$(printf '%s\n' "$SHOWN" | sed -n 's/^.*\[ \] *\([A-Za-z0-9_]*\).*$/\1/p')
-echo "$APPLIED applied, $(printf '%s' "$PENDING" | grep -c . || true) pending"
 
 STOP=0
 for name in $PENDING; do
-  file=$(grep -lE "class $name |name = '$name'" "$MIGRATIONS_DIR"/*.ts | head -n 1 || true)
+  file=$(grep -lE "class $name( |$)" "$MIGRATIONS_DIR"/*.ts | head -n 1 || true)
   [ -n "$file" ] || {
-    echo "$name is in the image but not in $MIGRATIONS_DIR. The old server keeps running."
+    echo "$name is in the image but not in $MIGRATIONS_DIR. Nothing was changed."
     exit 1
   }
-  if grep -q '@stops-old-server' "$file"; then
+  if grep -qE '^[[:space:]]*(/\*\*|\*|//)[[:space:]]*@stops-old-server:' "$file"; then
     STOP=1
     echo "  $name — the old server is stopped for it"
   else
     echo "  $name"
   fi
 done
+[ -n "$PENDING" ] || echo "  none"
 
 if [ -n "$PENDING" ]; then
   if [ "$STOP" = 1 ]; then
     echo "=== Stopping the old server ==="
+    STOPPED=1
     docker compose stop server </dev/null
   fi
   echo "=== Running migrations ==="
-  FULL="$COMPOSE_DIR/migration-failed.log"
-  (umask 077 && : > "$FULL") && chmod 600 "$FULL"
+  FULL="$COMPOSE_DIR/release-migration.log"
   if aside npm run --silent migration:run:prod > "$FULL" 2>&1; then
-    sed -n 's/^.*\(Migration [A-Za-z0-9_]* has been executed successfully\).*$/\1/p' "$FULL"
-    rm -f "$FULL"
+    MIGRATED=1
   else
-    echo "A MIGRATION FAILED. All of them were rolled back."
-    sed -n 's/^.*\(Migration "[A-Za-z0-9_]*" failed\).*$/  \1/p' "$FULL"
-    sed -nE "s/^ *((code|table|column|constraint): '[A-Za-z0-9_]+').*$/  \\1/p" "$FULL" | sort -u
-    echo "  the whole text: $FULL on the server"
-    if [ "$STOP" = 1 ]; then
-      # start, not up: the old container, with the old image.
-      docker compose start server </dev/null
+    # Failed — or only the docker client was lost while the work went on. The
+    # container is waited for, and the database asked what it has.
+    for i in $(seq 1 60); do
+      [ -n "$(docker ps -q --filter label=com.docker.compose.oneoff=True --filter label=com.docker.compose.service=server </dev/null)" ] || break
+      sleep "$HEALTH_PAUSE"
+    done
+    if LEFT=$(pending); then
+      [ -n "$LEFT" ] || MIGRATED=1
+    else
+      LEFT="unknown"
     fi
-    echo "The old server keeps running on the old schema."
-    exit 1
+    if [ "$MIGRATED" = 0 ]; then
+      echo "A MIGRATION FAILED."
+      sed -n 's/^.*\(Migration "[A-Za-z0-9_]*" failed\).*$/  \1/p' "$FULL"
+      sed -nE "s/^ *((code|table|column|constraint): '[A-Za-z0-9_]+').*$/  \1/p" "$FULL" | sort -u
+      grep -q 'lock timeout' "$FULL" && echo "  a table was busy for five seconds: try again"
+      echo "  the whole text: $FULL on the server"
+      if [ "$LEFT" = "$PENDING" ]; then
+        echo "All of them were rolled back: the old server, the old schema."
+      else
+        echo "THE STATE OF THE DATABASE IS NOT CERTAIN. Look at it before anything else."
+      fi
+      exit 1
+    fi
   fi
+  rm -f "$FULL"
+  echo "applied: $(echo $PENDING)"
 fi
 
 echo "=== Replacing the server ==="
 docker compose up -d server </dev/null
+STOPPED=0
 
 echo "=== Waiting until it answers as ${COMMIT:0:7} ==="
 for i in $(seq 1 "$HEALTH_TRIES"); do
@@ -109,6 +174,9 @@ for i in $(seq 1 "$HEALTH_TRIES"); do
   fi
   sleep "$HEALTH_PAUSE"
 done
-echo "THE NEW SERVER DOES NOT ANSWER as ${COMMIT:0:7}. Its last lines:"
-docker compose logs --tail=40 server </dev/null || true
+docker compose logs --tail=300 server > "$COMPOSE_DIR/release-server.log" 2>&1 </dev/null || true
+echo "THE NEW SERVER DOES NOT ANSWER as ${COMMIT:0:7}."
+docker compose ps server --format '{{.State}} {{.Status}}' </dev/null || true
+echo "Kinds of errors in its last lines (the whole text: release-server.log on the server):"
+kinds "$COMPOSE_DIR/release-server.log"
 exit 1

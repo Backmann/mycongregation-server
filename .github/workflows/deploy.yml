@@ -296,7 +296,7 @@ jobs:
   deploy:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    needs: [test, boot, db]
+    needs: [test, boot, db, seed]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -385,7 +385,9 @@ jobs:
 
           echo "=== Status ==="
           docker compose ps server </dev/null
-          docker compose logs --tail=15 server </dev/null
+          # Kinds of errors only: this log is public, and the server's own
+          # names who signs in.
+          docker compose logs --tail=200 server </dev/null 2>&1 | grep -oE '\b[A-Z][A-Za-z]*(Error|Exception)\b' | sort | uniq -c || echo "no errors in the log"
 
           echo "=== Cleanup ==="
           rm /tmp/server-src.tar.gz
