@@ -260,6 +260,28 @@ jobs:
           POSTGRES_DB: ci
         run: scripts/screens-server.sh
 
+      # Every GET route under every role and every scheduled job, on the
+      # invented congregation (26 December 2026). The same sweep the release
+      # rehearsal runs on the server: here it cannot go stale unseen — from
+      # 6 December its tokens were refused and nobody knew.
+      - name: Sweep every route and job
+        env:
+          POSTGRES_HOST: localhost
+          POSTGRES_PORT: 5432
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+          REDIS_HOST: localhost
+          REDIS_PORT: 6379
+          REDIS_PASSWORD: ci
+          NODE_ENV: test
+          TZ: UTC
+          JWT_SECRET: screens-only-secret-that-is-long-enough
+          JWT_REFRESH_SECRET: screens-only-refresh-secret-long-enough
+          APP_ROOT: ${{ github.workspace }}
+          SWEEP_TARGET: http://localhost:3000
+        run: KEK_BASE64="$(cat .screens-kek)" node scripts/rehearsal-sweep.cjs
+
       - name: The data set refuses a database that is not empty
         run: |
           set +e
@@ -274,7 +296,7 @@ jobs:
   deploy:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    needs: [test, boot, db]
+    needs: [test, boot, db, seed]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -352,20 +374,20 @@ jobs:
           COMMIT=$(sed -n "s/.*'\([0-9a-f]\{40\}\)'.*/\1/p" /root/mycongregation/server/src/build-stamp.ts)
           bash /root/mycongregation/server/scripts/pre-deploy-backup.sh "${COMMIT:-unknown}" </dev/null
 
-          echo "=== Restarting container ==="
-          docker compose up -d server </dev/null
+          # The database first, then the server (26 December 2026): the
+          # migrations run in a container of their own while the old server
+          # still serves; if one fails, the deploy ends there and nothing has
+          # changed. The whole order is in the script, with its tests.
+          bash /root/mycongregation/server/scripts/release-container.sh "${COMMIT:-unknown}" </dev/null
 
-          echo "=== Waiting for container ==="
-          sleep 8
-
-          echo "=== Running migrations ==="
-          docker compose exec -T server npm run migration:run:prod </dev/null
           echo "=== Verifying migrations applied ==="
           docker compose exec -T server npm run migration:show:prod </dev/null
 
           echo "=== Status ==="
           docker compose ps server </dev/null
-          docker compose logs --tail=15 server </dev/null
+          # Kinds of errors only: this log is public, and the server's own
+          # names who signs in.
+          docker compose logs --tail=200 server </dev/null 2>&1 | grep -oE '\b[A-Z][A-Za-z]*(Error|Exception)\b' | sort | uniq -c || echo "no errors in the log"
 
           echo "=== Cleanup ==="
           rm /tmp/server-src.tar.gz
