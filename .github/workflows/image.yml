@@ -40,6 +40,8 @@ jobs:
             # Not «test && echo»: set -e does not stop at a failed left side.
             [ -f dist/src/main.js ] || { echo "no dist/src/main.js, which the image starts"; exit 1; }
             echo "entry point: dist/src/main.js"
+            # The deploy asks the server for its commit with it.
+            command -v wget > /dev/null || { echo "no wget in the image"; exit 1; }
             echo "user: $(id -un)"
             node -e "const b=require(\"bcrypt\");const h=b.hashSync(\"check\",4);if(!b.compareSync(\"check\",h)||b.compareSync(\"wrong\",h))process.exit(1);console.log(\"bcrypt: ok\")"
           '

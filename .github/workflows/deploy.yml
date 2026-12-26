@@ -353,6 +353,12 @@ jobs:
           ssh myserver bash << 'ENDSSH' | tee /tmp/deploy-out.txt
           set -euo pipefail
 
+          # A release whose connection was cut may still be at work here.
+          flock -n /root/mycongregation/.release.lock true || {
+            echo "Another release is still at work. Nothing was changed."
+            exit 1
+          }
+
           echo "=== Extracting source ==="
           cd /root/mycongregation/server
           # Remove everything except .env and .git, so files deleted from the
@@ -363,21 +369,13 @@ jobs:
           find . -mindepth 1 -maxdepth 1 ! -name Dockerfile ! -name .dockerignore ! -name .env ! -name .git -exec rm -rf {} +
           tar -xzf /tmp/server-src.tar.gz
 
-          echo "=== Rebuilding Docker image ==="
+          # One script and one lock for the rest (26 December 2026): the old
+          # server is remembered before the build takes its image's name, the
+          # database is copied (no copy, no release), migrated while the old
+          # server still serves, and only then the server is replaced. If the
+          # new one does not answer, the old one comes back.
           cd /root/mycongregation
-          docker compose build server </dev/null
-
-          # Last moment at which nothing has changed: the new image is built,
-          # the old server still runs. A copy that cannot be made and
-          # verified stops the deploy here, old server untouched.
-          echo "=== Database copy before deploy ==="
           COMMIT=$(sed -n "s/.*'\([0-9a-f]\{40\}\)'.*/\1/p" /root/mycongregation/server/src/build-stamp.ts)
-          bash /root/mycongregation/server/scripts/pre-deploy-backup.sh "${COMMIT:-unknown}" </dev/null
-
-          # The database first, then the server (26 December 2026): the
-          # migrations run in a container of their own while the old server
-          # still serves; if one fails, the deploy ends there and nothing has
-          # changed. The whole order is in the script, with its tests.
           bash /root/mycongregation/server/scripts/release-container.sh "${COMMIT:-unknown}" </dev/null
 
           echo "=== Verifying migrations applied ==="

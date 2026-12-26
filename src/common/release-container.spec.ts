@@ -19,6 +19,9 @@ import { join } from 'node:path';
 
 const SCRIPT = join(__dirname, '..', '..', 'scripts', 'release-container.sh');
 const COMMIT = 'a'.repeat(40);
+/** Every release begins so: the old image kept, built, the database copied. */
+const KEPT = 'keep mycongregation-server:before-release';
+const BEGUN = [KEPT, 'build', 'copy'];
 const OLD_COMMIT = '0'.repeat(40);
 let dir: string;
 
@@ -48,13 +51,14 @@ case "$*" in
     exit "$SHOW_RC" ;;
   *migration:run:prod*) echo migrate >> "$LOG"; echo "$*" >> "$LOG.args"; sleep "$SLOW"; printf "$RAN"; exit "$RUN_RC" ;;
   "ps "*) ;; # no container of a migration is left
-  "compose ps -a -q server"*) echo container ;;
-  "compose ps "*) echo "running" ;;
-  *"{{.Image}}"*) echo sha256:old ;;
-  *"{{.Config.Image}}"*) echo the-name ;;
-  *"{{.RestartCount}}"*) echo "$FELL" ;;
-  "tag sha256:old the-name") echo old-image >> "$LOG" ;;
-  tag\\ *|rmi\\ *) ;;
+  "compose build "*) echo build >> "$LOG"; exit "$BUILD_RC" ;;
+  "inspect -f {{.Image}} mycongregation-server") echo sha256:old ;;
+  "inspect -f {{.Config.Image}} mycongregation-server") echo "$NAME" ;;
+  *"{{.State.Status}}, "*) echo "running" ;;
+  "inspect -f {{.RestartCount}} mycongregation-server") echo "$FELL" ;;
+  "inspect -f {{.State.Status}} mycongregation-server") echo running ;;
+  "tag sha256:old "*) echo "keep $3" >> "$LOG"; exit "$KEEP_RC" ;;
+  "tag mycongregation-server:before-release"*" the-name") echo old-image >> "$LOG" ;;
   *" logs "*) printf "$LOGS" ;;
   *"exec -T server wget"*)
     # Who answers: the old one until the first «up», and after its image has
@@ -63,14 +67,17 @@ case "$*" in
     if ! grep -q '^up' "$LOG" 2>/dev/null; then who="$OLD"
     elif grep -q old-image "$LOG"; then who="$OLD_AGAIN"
     else who="$ANSWERS"; fi
+    # The first BUSY questions find the server busy.
+    [ "$(wc -l < "$LOG.asked")" -gt "$BUSY" ] || exit 1
     [ -n "$who" ] || exit 1
     echo "{\\"commit\\":\\"$who\\"}" ;;
-  "compose up "*) echo up >> "$LOG"; [ "$UP_RC" = 0 ] || [ -e "$LOG.up" ] || { touch "$LOG.up"; exit "$UP_RC"; } ;;
+  "compose up "*) echo up >> "$LOG"; echo "$*" >> "$LOG.args"; [ "$UP_RC" = 0 ] || [ -e "$LOG.up" ] || { touch "$LOG.up"; exit "$UP_RC"; } ;;
   *) echo "$2" >> "$LOG" ;;
 esac
 `,
   );
   chmodSync(docker, 0o755);
+  writeFileSync(join(dir, 'backup'), 'echo copy >> "$LOG"; exit "$COPY_RC"\n');
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -94,6 +101,12 @@ function env(over: Record<string, string>): Record<string, string> {
     OLD_AGAIN: OLD_COMMIT,
     FELL: '0',
     UP_RC: '0',
+    BUILD_RC: '0',
+    COPY_RC: '0',
+    KEEP_RC: '0',
+    NAME: 'the-name',
+    BUSY: '0',
+    BACKUP: join(dir, 'backup'),
     ...over,
   };
 }
@@ -113,19 +126,22 @@ function release(over: Record<string, string> = {}) {
 
 describe('release-container.sh', () => {
   it('nothing pending: only the server is replaced', () => {
-    expect(release()).toMatchObject({ code: 0, did: ['show', 'up'] });
+    expect(release()).toMatchObject({ code: 0, did: [...BEGUN, 'show', 'up'] });
   });
 
   it('pending: the database first, the old server serving meanwhile', () => {
     expect(release({ SHOWN: '[X] 1 Old0\\n[ ] Plain1\\n' })).toMatchObject({
       code: 0,
-      did: ['show', 'migrate', 'up'],
+      did: [...BEGUN, 'show', 'migrate', 'up'],
     });
   });
 
   it('a failed migration: the old server is not touched', () => {
     const r = release({ SHOWN: '[X] 1 Old0\\n[ ] Plain1\\n', RUN_RC: '1' });
-    expect(r).toMatchObject({ code: 1, did: ['show', 'migrate', 'show'] });
+    expect(r).toMatchObject({
+      code: 1,
+      did: [...BEGUN, 'show', 'migrate', 'show', 'old-image'],
+    });
     expect(r.out).toMatch(/rolled back: the old server, the old schema/);
   });
 
@@ -153,7 +169,10 @@ describe('release-container.sh', () => {
   it('a marked one: stopped first, for all that are pending', () => {
     expect(
       release({ SHOWN: '[X] 1 Old0\\n[ ] Plain1\\n[ ] Drops2\\n' }),
-    ).toMatchObject({ code: 0, did: ['show', 'stop', 'migrate', 'up'] });
+    ).toMatchObject({
+      code: 0,
+      did: [...BEGUN, 'show', 'stop', 'migrate', 'up'],
+    });
   });
 
   it('a marked one that fails: the old server is started again', () => {
@@ -161,7 +180,7 @@ describe('release-container.sh', () => {
       release({ SHOWN: '[X] 1 Old0\\n[ ] Drops2\\n', RUN_RC: '1' }),
     ).toMatchObject({
       code: 1,
-      did: ['show', 'stop', 'migrate', 'show', 'start'],
+      did: [...BEGUN, 'show', 'stop', 'migrate', 'show', 'old-image', 'start'],
     });
   });
 
@@ -170,7 +189,10 @@ describe('release-container.sh', () => {
     ['no applied one is listed', { SHOWN: 'nothing\\n' }],
     ['its file is not there', { SHOWN: '[X] 1 Old0\\n[ ] Ghost9\\n' }],
   ])('stops with the old server untouched when %s', (_, over) => {
-    expect(release(over)).toMatchObject({ code: 1, did: ['show'] });
+    expect(release(over)).toMatchObject({
+      code: 1,
+      did: [...BEGUN, 'show', 'old-image'],
+    });
   });
 
   it('a server that answers as another commit is a failed deploy, and its log is not printed', () => {
@@ -190,7 +212,7 @@ describe('release-container.sh', () => {
       const r = release(silent);
       expect(r).toMatchObject({
         code: 1,
-        did: ['show', 'up', 'old-image', 'up'],
+        did: [...BEGUN, 'show', 'up', 'old-image', 'up'],
       });
       expect(r.out).toMatch(/THE OLD SERVER IS BACK/);
     });
@@ -200,7 +222,7 @@ describe('release-container.sh', () => {
         release({ ...silent, SHOWN: '[X] 1 Old0\\n[ ] Plain1\\n' }),
       ).toMatchObject({
         code: 1,
-        did: ['show', 'migrate', 'up', 'old-image', 'up'],
+        did: [...BEGUN, 'show', 'migrate', 'up', 'old-image', 'up'],
       });
     });
 
@@ -208,24 +230,54 @@ describe('release-container.sh', () => {
       const r = release({ ...silent, SHOWN: '[X] 1 Old0\\n[ ] Drops2\\n' });
       expect(r).toMatchObject({
         code: 1,
-        did: ['show', 'stop', 'migrate', 'up'],
+        did: [...BEGUN, 'show', 'stop', 'migrate', 'up'],
       });
       expect(r.out).toMatch(
         /SITE IS DOWN\. The old server is not brought back/,
       );
     });
 
-    it('nothing to come back to: it did not answer before either', () => {
+    it('one that was silent before comes back too, and does not push out the last good one', () => {
       const r = release({ ...silent, OLD: '' });
-      expect(r).toMatchObject({ code: 1, did: ['show', 'up'] });
-      expect(r.out).toMatch(/SITE IS DOWN\. There is no old server/);
+      expect(r).toMatchObject({
+        code: 1,
+        did: [
+          `${KEPT}-silent`,
+          'build',
+          'copy',
+          'show',
+          'up',
+          'old-image',
+          'up',
+        ],
+      });
+      expect(r.out).toMatch(/THE OLD SERVER IS BACK/);
+    });
+
+    it('the old one was only busy for a moment: its commit is known', () => {
+      const r = release({ ...silent, BUSY: '3' });
+      expect(r.did[0]).toBe(KEPT);
+      expect(r.out).toMatch(/Bringing the old server back \(0{40}\)/);
     });
 
     it('the container could not even be made', () => {
-      expect(release({ UP_RC: '1' })).toMatchObject({
+      expect(release({ ...silent, UP_RC: '1' })).toMatchObject({
         code: 1,
-        did: ['show', 'up', 'old-image', 'up'],
+        did: [...BEGUN, 'show', 'up', 'old-image', 'up'],
       });
+    });
+
+    it('but if it answers after all, it stays', () => {
+      expect(release({ UP_RC: '1' })).toMatchObject({ code: 0 });
+    });
+
+    it('starts neither through the health of the database', () => {
+      release(silent);
+      const ups = readFileSync(join(dir, 'log.args'), 'utf8')
+        .split('\n')
+        .filter((l) => l.startsWith('compose up'));
+      expect(ups).toHaveLength(2);
+      for (const l of ups) expect(l).toContain('--no-deps');
     });
 
     it('says so when the old one does not answer either', () => {
@@ -243,6 +295,21 @@ describe('release-container.sh', () => {
     });
   });
 
+  it.each([
+    ['the build fails', { BUILD_RC: '1' }, [KEPT, 'build', 'old-image']],
+    [
+      'the database cannot be copied',
+      { COPY_RC: '1' },
+      [...BEGUN, 'old-image'],
+    ],
+    ['the old image cannot be kept', { KEEP_RC: '1' }, [KEPT]],
+    ['the old image has no name', { NAME: 'sha256:abc' }, []],
+  ])('ends before anything has changed when %s', (_, over, did) => {
+    const r = release(over);
+    expect(r.code).toBe(1);
+    expect(r.did.filter(Boolean)).toEqual(did);
+  });
+
   it('refuses a commit it could never recognise, before touching anything', () => {
     const r = spawnSync('bash', [SCRIPT, 'unknown'], { encoding: 'utf8' });
     expect(r.status).toBe(1);
@@ -258,7 +325,7 @@ describe('release-container.sh', () => {
       }),
     ).toMatchObject({
       code: 0,
-      did: ['show', 'stop', 'migrate', 'show', 'up'],
+      did: [...BEGUN, 'show', 'stop', 'migrate', 'show', 'up'],
     });
   });
 
@@ -271,8 +338,12 @@ describe('release-container.sh', () => {
 
   // The review's worst case: ssh gone while the old server is stopped.
   it.each([
-    ['goes through', '0', ['show', 'stop', 'migrate', 'up']],
-    ['fails', '1', ['show', 'stop', 'migrate', 'show', 'start']],
+    ['goes through', '0', [...BEGUN, 'show', 'stop', 'migrate', 'up']],
+    [
+      'fails',
+      '1',
+      [...BEGUN, 'show', 'stop', 'migrate', 'show', 'old-image', 'start'],
+    ],
   ])(
     'the connection is cut and the migration %s: a server runs in the end',
     async (_, RUN_RC, did) => {

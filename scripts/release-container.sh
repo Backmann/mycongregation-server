@@ -3,7 +3,9 @@
 #
 #   release-container.sh <commit>
 #
-# Called by the deploy when the new image is built and the database copied.
+# Called by the deploy when the new source is in place. Under one lock: the
+# old server is remembered, the image built, the database copied, migrated,
+# the server replaced.
 # THE DATABASE FIRST, THEN THE SERVER. Until this script the order was the
 # other way round: for ten seconds of every deploy with a migration the new
 # code ran on the old schema (measured on 25 December: 106 of 660 requests
@@ -19,12 +21,16 @@
 #     fails, the old server is started again.
 #
 # IF THE NEW SERVER DOES NOT ANSWER, THE OLD ONE COMES BACK, by its own image,
-# and the deploy is red all the same. Not when
-#   - it did not answer before the release either: nothing to come back to;
-#   - a migration marked @stops-old-server went through: the old code cannot
-#     live with the schema there is now, and would do harm, not good.
-# With other migrations it can: that is what the mark is for, and the release
-# rehearsal tries it.
+# and the deploy is red all the same. Not after a migration marked
+# @stops-old-server went through: the old code cannot live with the schema
+# there is now, and would do harm, not good. With other migrations it can:
+# that is what the mark is for, and the release rehearsal tries it.
+#
+# The old image gets a name of its own BEFORE the build. The build takes its
+# name away, and one of docker's two image stores deletes an image without a
+# name at once, though its container runs: there would be nothing to come back
+# to (found by the review of 26 December). It keeps the name
+# (mycongregation-server:before-release) until the next release.
 #
 # Which migrations need the mark is held by
 # src/common/migrations-old-server.spec.ts.
@@ -40,7 +46,7 @@
 # printed; whole texts stay on the server in $COMPOSE_DIR/release-*.log, for
 # root alone.
 #
-# Test hooks: COMPOSE_DIR, MIGRATIONS_DIR, HEALTH_SECONDS, HEALTH_PAUSE.
+# Test hooks: COMPOSE_DIR, MIGRATIONS_DIR, BACKUP, HEALTH_SECONDS, HEALTH_PAUSE.
 set -euo pipefail
 
 COMMIT="${1:-}"
@@ -50,13 +56,17 @@ COMMIT="${1:-}"
 }
 COMPOSE_DIR="${COMPOSE_DIR:-/root/mycongregation}"
 MIGRATIONS_DIR="${MIGRATIONS_DIR:-$COMPOSE_DIR/server/src/migrations}"
+BACKUP="${BACKUP:-$COMPOSE_DIR/server/scripts/pre-deploy-backup.sh}"
 # In all, however long each question takes: a server that hangs, too.
 HEALTH_SECONDS="${HEALTH_SECONDS:-60}"
 HEALTH_PAUSE="${HEALTH_PAUSE:-1}"
+# The name of the container, not «the first of the service»: a container left
+# over from a `compose run` belongs to the service as well.
+SERVER="mycongregation-server"
 
 if [ -z "${RELEASE_DETACHED:-}" ]; then
   RELAY=$(mktemp)
-  RELEASE_DETACHED=1 setsid --wait bash "$0" "$@" > "$RELAY" 2>&1 </dev/null &
+  RELEASE_DETACHED=$$ setsid --wait bash "$0" "$@" > "$RELAY" 2>&1 </dev/null &
   WORK=$!
   tail -n +1 -s 0.3 -f --pid="$WORK" "$RELAY" &
   RC=0
@@ -78,41 +88,104 @@ flock -n 9 || {
 STOPPED=0  # the old server was stopped by this script and nothing runs yet
 MIGRATED=0 # the schema is the new one
 STOP=0     # a pending migration is marked: the old server cannot live with it
+BUILT=0    # the image's name belongs to the new one
+REPLACED=0 # the new server took the place
 
 # The commit the running server names; nothing if it does not answer.
 answers() {
-  docker compose exec -T server wget -qO- -T 3 http://127.0.0.1:3000/api/health </dev/null 2>/dev/null \
+  timeout 10 docker compose exec -T server wget -qO- -T 3 http://127.0.0.1:3000/api/health </dev/null 2>/dev/null \
     | sed -n 's/.*"commit":"\([0-9a-f]\{40\}\)".*/\1/p' || true
 }
-container() { docker compose ps -a -q server </dev/null 2>/dev/null | head -n 1 || true; }
-about() { docker inspect -f "$1" "$2" </dev/null 2>/dev/null || true; }
+about() { docker inspect -f "$1" "$SERVER" </dev/null 2>/dev/null || true; }
 
-# The old server, while it is still there. The build has already given its
-# image's name to the new one, so it gets a name of its own: an image without
-# one is what a cleaning of the disk takes first.
-OLD_CONTAINER=$(container)
-OLD_IMAGE="" IMAGE_NAME=""
-if [ -n "$OLD_CONTAINER" ]; then
-  OLD_IMAGE=$(about '{{.Image}}' "$OLD_CONTAINER")
-  IMAGE_NAME=$(about '{{.Config.Image}}' "$OLD_CONTAINER")
+# Waits until the server answers as the commit given («any» — as whatever).
+# Gives up early when it keeps falling over or was never started: nobody is
+# helped by a minute more.
+wait_for() {
+  local said fell since=$SECONDS
+  while :; do
+    said=$(answers)
+    if [ "$said" = "$1" ] || { [ "$1" = any ] && [ -n "$said" ]; }; then
+      echo "Answers after $((SECONDS - since))s."
+      return 0
+    fi
+    # After the question: the last one is asked when the time is up.
+    [ $((SECONDS - since)) -lt "$HEALTH_SECONDS" ] || return 1
+    fell=$(about '{{.RestartCount}}')
+    if [[ "$fell" =~ ^[0-9]+$ ]] && [ "$fell" -ge 3 ]; then
+      echo "It has fallen over $fell times."
+      return 1
+    fi
+    case "$(about '{{.State.Status}}')" in
+      "" | created) [ $((SECONDS - since)) -lt 10 ] || { echo "It was never started."; return 1; } ;;
+    esac
+    sleep "$HEALTH_PAUSE"
+  done
+}
+
+echo "=== The server there is now ==="
+IMAGE_NAME=$(about '{{.Config.Image}}')
+OLD_COMMIT=""
+for i in 1 2 3 4 5; do
+  OLD_COMMIT=$(answers)
+  [ -z "$OLD_COMMIT" ] || break
+  sleep "$HEALTH_PAUSE"
+done
+# One that is silent is kept aside, but does not push out the last good one.
+KEPT="$SERVER:before-release"
+[ -n "$OLD_COMMIT" ] || KEPT="$SERVER:before-release-silent"
+if [ -z "$IMAGE_NAME" ]; then
+  KEPT=""
+  echo "None. If the new one does not answer, there is nothing to come back to."
+elif [[ "$IMAGE_NAME" == sha256:* ]] || ! docker tag "$(about '{{.Image}}')" "$KEPT" </dev/null; then
+  KEPT=""
+  echo "Its image cannot be kept by name. Nothing was changed: a release without a way back is not begun."
+  exit 1
+else
+  echo "${OLD_COMMIT:-It does not answer}, kept as $KEPT"
 fi
-OLD_COMMIT=$(answers)
-PREVIOUS="mycongregation-server:before-release"
-[ -z "$OLD_IMAGE" ] || docker tag "$OLD_IMAGE" "$PREVIOUS" </dev/null || OLD_IMAGE=""
 
-bring_back() {
+at_the_end() {
   RC=$?
-  if [ "$STOPPED" = 1 ]; then
-    if [ "$MIGRATED" = 1 ]; then
-      docker compose up -d server </dev/null || true
-    else
-      # start, not up: the old container, with the old image.
-      docker compose start server </dev/null || true
+  set +e
+  if [ "$REPLACED" = 0 ]; then
+    # The old server goes on; its image takes its name back, so that whatever
+    # starts the server later (a restart, a hand) does not start the new code
+    # on the old schema.
+    if [ "$BUILT" = 1 ] && [ -n "$KEPT" ] && [ "$MIGRATED" = 0 ]; then
+      docker tag "$KEPT" "$IMAGE_NAME" </dev/null
+    fi
+    if [ "$STOPPED" = 1 ]; then
+      if [ "$MIGRATED" = 1 ]; then
+        docker compose up -d --no-deps server </dev/null
+      else
+        # start, not up: the old container, with the old image.
+        docker compose start server </dev/null
+        wait_for "${OLD_COMMIT:-any}" || echo "THE SITE IS DOWN. The old server does not answer."
+      fi
     fi
   fi
   exit "$RC"
 }
-trap bring_back EXIT
+trap at_the_end EXIT
+
+# Up to here and through the build nothing is lost by stopping, and nobody
+# would see the end of it.
+still_watched() {
+  [ -d "/proc/$RELEASE_DETACHED" ] || {
+    echo "The connection was cut. Nothing was changed."
+    exit 1
+  }
+}
+
+echo "=== Building the image ==="
+BUILT=1
+docker compose build server </dev/null
+still_watched
+
+echo "=== Database copy before the release ==="
+bash "$BACKUP" "$COMMIT" </dev/null
+still_watched
 
 # The new image beside the running server: no ports, not its name, gone
 # after. A lock that is not given within five seconds fails the migration:
@@ -192,44 +265,26 @@ if [ -n "$PENDING" ]; then
   echo "applied: $(echo $PENDING)"
 fi
 
-# Waits until the server answers as the commit given. Gives up early when it
-# keeps falling over: nobody is helped by a minute more.
-wait_for() {
-  local fell since=$SECONDS
-  while [ $((SECONDS - since)) -lt "$HEALTH_SECONDS" ]; do
-    if [ "$(answers)" = "$1" ]; then
-      echo "Answers after $((SECONDS - since))s."
-      return 0
-    fi
-    fell=$(about '{{.RestartCount}}' "$(container)")
-    if [ "${fell:-0}" -ge 3 ] 2>/dev/null; then
-      echo "It has fallen over ${fell} times."
-      return 1
-    fi
-    sleep "$HEALTH_PAUSE"
-  done
-  return 1
-}
-
+# From here on nothing ends the script before its end: a disk that is full
+# must not stand between a dead server and the old one.
+set +e
 echo "=== Replacing the server ==="
-UP=1
-docker compose up -d server </dev/null || UP=0
-STOPPED=0
+REPLACED=1
+# --no-deps: with a database that is «unhealthy» for a moment compose removes
+# the old container and then does not start the new one.
+docker compose up -d --no-deps server </dev/null
 
 echo "=== Waiting until it answers as ${COMMIT:0:7} ==="
-if [ "$UP" = 1 ] && wait_for "$COMMIT"; then
-  docker rmi "$PREVIOUS" </dev/null >/dev/null 2>&1 || true
-  exit 0
-fi
+if wait_for "$COMMIT"; then exit 0; fi
 
-docker compose logs --tail=300 server > "$COMPOSE_DIR/release-server.log" 2>&1 </dev/null || true
+docker compose logs --tail=300 server > "$COMPOSE_DIR/release-server.log" 2>&1 </dev/null
 echo "THE NEW SERVER DOES NOT ANSWER as ${COMMIT:0:7}."
-docker compose ps -a server --format '{{.State}} {{.Status}}' </dev/null || true
+about '{{.State.Status}}, restarts {{.RestartCount}}, out of memory {{.State.OOMKilled}}'
 echo "Kinds of errors in its last lines (the whole text: release-server.log on the server):"
 kinds "$COMPOSE_DIR/release-server.log"
 
-if [ -z "$OLD_IMAGE" ] || [ -z "$IMAGE_NAME" ] || [ -z "$OLD_COMMIT" ]; then
-  echo "THE SITE IS DOWN. There is no old server to come back to: it did not answer before this release either."
+if [ -z "$KEPT" ]; then
+  echo "THE SITE IS DOWN. There was no server before this release to come back to."
   exit 1
 fi
 if [ "$MIGRATED" = 1 ] && [ "$STOP" = 1 ]; then
@@ -237,17 +292,17 @@ if [ "$MIGRATED" = 1 ] && [ "$STOP" = 1 ]; then
   exit 1
 fi
 
-echo "=== Bringing the old server back (${OLD_COMMIT:0:7}) ==="
-# Its image takes the name back, so that whatever starts the server later —
-# a restart of the machine, a hand — starts this one.
-docker tag "$OLD_IMAGE" "$IMAGE_NAME" </dev/null || {
-  echo "THE SITE IS DOWN. The old image is gone."
+echo "=== Bringing the old server back (${OLD_COMMIT:-it did not answer before either}) ==="
+docker tag "$KEPT" "$IMAGE_NAME" </dev/null || {
+  echo "THE SITE IS DOWN. The old image could not take its name back."
   exit 1
 }
-docker compose up -d --no-build --force-recreate server </dev/null || true
-if wait_for "$OLD_COMMIT"; then
-  echo "THE OLD SERVER IS BACK: the site runs as before the release, which has failed."
+docker compose up -d --no-build --no-deps --force-recreate server </dev/null
+if wait_for "${OLD_COMMIT:-any}"; then
+  echo "THE OLD SERVER IS BACK. The release has failed."
+  [ "$MIGRATED" = 0 ] || echo "The migrations stay: the old server lives with them, and the next release goes on from there."
 else
-  echo "THE SITE IS DOWN. The old server does not answer either."
+  docker compose logs --tail=300 server > "$COMPOSE_DIR/release-old-server.log" 2>&1 </dev/null
+  echo "THE SITE IS DOWN. The old server does not answer either (release-old-server.log on the server)."
 fi
 exit 1
