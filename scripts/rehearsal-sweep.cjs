@@ -5,8 +5,10 @@
 //
 //   1. Every GET route without a path parameter, once per role of every
 //      congregation (one active user of each role), against the rehearsal
-//      app. Tokens are signed here with the app's own JwtService; they are
-//      only ever sent to the rehearsal app on the isolated network.
+//      app. Each is let in by the app's own AuthService, session and all
+//      (a token that names no living sign-in is refused since 6 December);
+//      the tokens are only ever sent to the rehearsal app on the isolated
+//      network.
 //   2. Every @Cron method, called once in this process's own copy of the
 //      app (its scheduler stopped first, so nothing fires twice).
 //
@@ -15,6 +17,7 @@
 // id or a token: the copy holds real people.
 //
 //   node rehearsal-sweep.cjs        (SWEEP_TARGET, APP_ROOT to override)
+//   SWEEP_JOBS=0                    the routes only
 'use strict';
 const http = require('http');
 
@@ -122,7 +125,6 @@ async function main() {
   const { SCHEDULE_CRON_OPTIONS } = req(
     '@nestjs/schedule/dist/schedule.constants',
   );
-  const { JwtService } = req('@nestjs/jwt');
   const { DataSource } = req('typeorm');
   const { AppModule } = require(APP_ROOT + '/dist/src/app.module');
 
@@ -228,7 +230,9 @@ async function main() {
       ORDER BY congregation_id, role,
                NOT EXISTS (SELECT 1 FROM publishers p WHERE p.user_id = users.id), created_at`,
   );
-  const jwt = app.get(JwtService, { strict: false });
+  const { AuthService } = require(APP_ROOT + '/dist/src/auth/auth.service');
+  const auth = app.get(AuthService, { strict: false });
+  const accounts = ds.getRepository('User');
   const list = [...routes].sort();
   if (process.env.SWEEP_ROUTES_OUT)
     require('fs').writeFileSync(process.env.SWEEP_ROUTES_OUT, list.join('\n'));
@@ -248,14 +252,10 @@ async function main() {
     // Signed again every five minutes: a token lives fifteen.
     let token = '';
     let signedAt = 0;
-    const fresh = () => {
+    const account = await accounts.findOneOrFail({ where: { id: u.id } });
+    const fresh = async () => {
       if (Date.now() - signedAt > 5 * 60_000) {
-        token = jwt.sign({
-          sub: u.id,
-          email: u.email,
-          role: u.role,
-          congregationId: u.congregation_id,
-        });
+        token = (await auth.issueTokens(account)).accessToken;
         signedAt = Date.now();
       }
       return token;
@@ -263,10 +263,10 @@ async function main() {
     let answeredForUser = 0;
     for (const route of list) {
       const ask = async (path) => {
-        let r = await get(path, fresh());
+        let r = await get(path, await fresh());
         if (r.status === 429) {
           await sleep(11_000);
-          r = await get(path, fresh());
+          r = await get(path, await fresh());
         }
         await sleep(220); // under 300 a minute per account
         return r;
@@ -315,9 +315,10 @@ async function main() {
     console.log(`  FAIL  ${k}  [${[...roles].sort().join(', ')}]`);
 
   // ---- 2. every scheduled job, once ----
-  console.log(`\n== Scheduled jobs: ${jobs.length}, each called once`);
   let jobFails = 0;
-  if (jobs.length !== registered) {
+  if (process.env.SWEEP_JOBS === '0') jobs.length = 0;
+  else console.log(`\n== Scheduled jobs: ${jobs.length}, each called once`);
+  if (process.env.SWEEP_JOBS !== '0' && jobs.length !== registered) {
     jobFails++;
     console.log(
       `  FAIL  found ${jobs.length} job methods, the scheduler has ${registered}`,
