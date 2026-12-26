@@ -50,8 +50,8 @@ case "$*" in
     if grep -q migrate "$LOG" && [ -n "$AFTER" ]; then printf "$AFTER"; else printf "$SHOWN"; fi
     exit "$SHOW_RC" ;;
   *migration:run:prod*) echo migrate >> "$LOG"; echo "$*" >> "$LOG.args"; sleep "$SLOW"; printf "$RAN"; exit "$RUN_RC" ;;
-  "ps "*) ;; # no container of a migration is left
-  "compose build "*) echo build >> "$LOG"; exit "$BUILD_RC" ;;
+  "ps "*) printf "$STILL_THERE" ;;
+  "compose build "*) echo build >> "$LOG"; sleep "$SLOW_BUILD"; exit "$BUILD_RC" ;;
   "inspect -f {{.Image}} mycongregation-server") echo sha256:old ;;
   "inspect -f {{.Config.Image}} mycongregation-server") echo "$NAME" ;;
   *"{{.State.Status}}, "*) echo "running" ;;
@@ -60,7 +60,7 @@ case "$*" in
   "tag sha256:old "*) echo "keep $3" >> "$LOG"; exit "$KEEP_RC" ;;
   "tag mycongregation-server:before-release"*" the-name") echo old-image >> "$LOG" ;;
   *" logs "*) printf "$LOGS" ;;
-  *"exec -T server wget"*)
+  *"exec -T server timeout 5 wget"*)
     # Who answers: the old one until the first «up», and after its image has
     # its name back; the new one in between.
     echo asked >> "$LOG.asked"
@@ -102,6 +102,8 @@ function env(over: Record<string, string>): Record<string, string> {
     FELL: '0',
     UP_RC: '0',
     BUILD_RC: '0',
+    SLOW_BUILD: '0',
+    STILL_THERE: '',
     COPY_RC: '0',
     KEEP_RC: '0',
     NAME: 'the-name',
@@ -302,13 +304,84 @@ describe('release-container.sh', () => {
       { COPY_RC: '1' },
       [...BEGUN, 'old-image'],
     ],
-    ['the old image cannot be kept', { KEEP_RC: '1' }, [KEPT]],
-    ['the old image has no name', { NAME: 'sha256:abc' }, []],
   ])('ends before anything has changed when %s', (_, over, did) => {
     const r = release(over);
     expect(r.code).toBe(1);
     expect(r.did.filter(Boolean)).toEqual(did);
   });
+
+  it.each([
+    ['cannot be kept', { KEEP_RC: '1' }],
+    ['has no name', { NAME: 'sha256:abc' }],
+  ])('goes on, and says so, when the old image %s', (_, over) => {
+    const good = release(over);
+    expect(good.code).toBe(0);
+    expect(good.out).toMatch(/WARNING: its image cannot be kept/);
+    rmSync(join(dir, 'log'));
+    const bad = release({ ...over, ANSWERS: '' });
+    expect(bad.code).toBe(1);
+    expect(bad.out).toMatch(/SITE IS DOWN\. There is no old server/);
+  });
+
+  describe('no way back outlives the release that closed it', () => {
+    const marked = { SHOWN: '[X] 1 Old0\\n[ ] Drops2\\n' };
+    const again = (over: Record<string, string>) => {
+      rmSync(join(dir, 'log'));
+      return release(over);
+    };
+
+    it('a second release that fails does not start the old code either', () => {
+      expect(release({ ...marked, ANSWERS: '' }).code).toBe(1);
+      const r = again({ ANSWERS: '', OLD: '' });
+      expect(r.did).not.toContain('old-image');
+      expect(r.out).toMatch(/No way back/);
+      expect(r.out).toMatch(/SITE IS DOWN\. The old server is not brought/);
+      // Nor does one that ends early give the old code its name back.
+      expect(again({ COPY_RC: '1', OLD: '' }).did).not.toContain('old-image');
+      // A new server that answers opens it again.
+      expect(again({ OLD: '' }).code).toBe(0);
+      expect(again({ ANSWERS: '' }).did).toContain('old-image');
+    });
+
+    it('a rollback that is certain leaves it open', () => {
+      release({ ...marked, RUN_RC: '1' });
+      expect(again({ ANSWERS: '' }).did).toContain('old-image');
+    });
+
+    it.each([
+      ['the database does not say', { AFTER: 'nothing\\n' }],
+      [
+        'the migration is still at work',
+        { STILL_THERE: 'x', HEALTH_PAUSE: '0' },
+      ],
+    ])('is closed when %s: the old server is not started', (_, over) => {
+      const r = release({ ...marked, RUN_RC: '1', ...over });
+      expect(r.code).toBe(1);
+      expect(r.did).not.toContain('start');
+      expect(r.did).not.toContain('old-image');
+      expect(r.out).toMatch(/NOT CERTAIN[\s\S]*SITE IS DOWN/);
+      expect(r.out).not.toMatch(/rolled back/);
+    });
+  });
+
+  it('the reader is gone during the build, without a signal: nothing is changed', async () => {
+    const log = join(dir, 'log');
+    const child = spawn('bash', [SCRIPT, COMMIT], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: env({ SLOW_BUILD: '2' }),
+    });
+    const done = () =>
+      existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
+    const until = async (what: () => boolean) => {
+      for (let i = 0; i < 150 && !what(); i++)
+        await new Promise((r) => setTimeout(r, 100));
+    };
+    await until(() => done().includes('build'));
+    child.stdout.destroy();
+    child.stderr.destroy();
+    await until(() => done().includes('old-image'));
+    expect(done()).toEqual([KEPT, 'build', 'old-image']);
+  }, 20_000);
 
   it('refuses a commit it could never recognise, before touching anything', () => {
     const r = spawnSync('bash', [SCRIPT, 'unknown'], { encoding: 'utf8' });

@@ -30,7 +30,13 @@
 # name away, and one of docker's two image stores deletes an image without a
 # name at once, though its container runs: there would be nothing to come back
 # to (found by the review of 26 December). It keeps the name
-# (mycongregation-server:before-release) until the next release.
+# (mycongregation-server:before-release) until the next release. After a
+# @stops-old-server migration do not start it by hand: it cannot live with
+# the schema.
+#
+# That there is no way back outlives this script: .no-way-back is written
+# before a marked migration and goes when its rollback is certain or a new
+# server answers. While it is there, no release brings an old server back.
 #
 # Which migrations need the mark is held by
 # src/common/migrations-old-server.spec.ts.
@@ -69,6 +75,14 @@ if [ -z "${RELEASE_DETACHED:-}" ]; then
   RELEASE_DETACHED=$$ setsid --wait bash "$0" "$@" > "$RELAY" 2>&1 </dev/null &
   WORK=$!
   tail -n +1 -s 0.3 -f --pid="$WORK" "$RELAY" &
+  # The tail gone before the work: nobody reads any more (a cut ssh closes
+  # the pipe and sends no signal). This leaves too, and the work sees it.
+  RC=0
+  wait -n "$WORK" "$!" || RC=$?
+  if kill -0 "$WORK" 2>/dev/null; then
+    rm -f "$RELAY"
+    exit 1
+  fi
   RC=0
   wait "$WORK" || RC=$?
   wait || true
@@ -90,10 +104,14 @@ MIGRATED=0 # the schema is the new one
 STOP=0     # a pending migration is marked: the old server cannot live with it
 BUILT=0    # the image's name belongs to the new one
 REPLACED=0 # the new server took the place
+# 1 while the old server can live with the schema there is.
+NO_WAY_BACK="$COMPOSE_DIR/.no-way-back"
+SAFE_BACK=1
+[ ! -e "$NO_WAY_BACK" ] || SAFE_BACK=0
 
 # The commit the running server names; nothing if it does not answer.
 answers() {
-  timeout 10 docker compose exec -T server wget -qO- -T 3 http://127.0.0.1:3000/api/health </dev/null 2>/dev/null \
+  timeout 10 docker compose exec -T server timeout 5 wget -qO- -T 3 http://127.0.0.1:3000/api/health </dev/null 2>/dev/null \
     | sed -n 's/.*"commit":"\([0-9a-f]\{40\}\)".*/\1/p' || true
 }
 about() { docker inspect -f "$1" "$SERVER" </dev/null 2>/dev/null || true; }
@@ -112,7 +130,8 @@ wait_for() {
     # After the question: the last one is asked when the time is up.
     [ $((SECONDS - since)) -lt "$HEALTH_SECONDS" ] || return 1
     fell=$(about '{{.RestartCount}}')
-    if [[ "$fell" =~ ^[0-9]+$ ]] && [ "$fell" -ge 3 ]; then
+    # Where there is no way back, it is given its whole minute.
+    if [ "$SAFE_BACK" = 1 ] && [[ "$fell" =~ ^[0-9]+$ ]] && [ "$fell" -ge 3 ]; then
       echo "It has fallen over $fell times."
       return 1
     fi
@@ -138,12 +157,13 @@ if [ -z "$IMAGE_NAME" ]; then
   KEPT=""
   echo "None. If the new one does not answer, there is nothing to come back to."
 elif [[ "$IMAGE_NAME" == sha256:* ]] || ! docker tag "$(about '{{.Image}}')" "$KEPT" </dev/null; then
+  # Not a reason to stop: the release may be the one that repairs the site.
   KEPT=""
-  echo "Its image cannot be kept by name. Nothing was changed: a release without a way back is not begun."
-  exit 1
+  echo "WARNING: its image cannot be kept. If the new one does not answer, there is nothing to come back to."
 else
   echo "${OLD_COMMIT:-It does not answer}, kept as $KEPT"
 fi
+[ "$SAFE_BACK" = 1 ] || echo "WARNING: an earlier release took away what the old server needs and did not come up. No way back."
 
 at_the_end() {
   RC=$?
@@ -152,12 +172,15 @@ at_the_end() {
     # The old server goes on; its image takes its name back, so that whatever
     # starts the server later (a restart, a hand) does not start the new code
     # on the old schema.
-    if [ "$BUILT" = 1 ] && [ -n "$KEPT" ] && [ "$MIGRATED" = 0 ]; then
-      docker tag "$KEPT" "$IMAGE_NAME" </dev/null
+    if [ "$BUILT" = 1 ] && [ -n "$KEPT" ] && [ "$SAFE_BACK" = 1 ]; then
+      docker tag "$KEPT" "$IMAGE_NAME" </dev/null ||
+        echo "WARNING: the image's name still belongs to the NEW code. Do not run «docker compose up» by hand."
     fi
     if [ "$STOPPED" = 1 ]; then
       if [ "$MIGRATED" = 1 ]; then
         docker compose up -d --no-deps server </dev/null
+      elif [ "$SAFE_BACK" = 0 ]; then
+        echo "THE SITE IS DOWN. The old server is not started: it is not certain that it can live with the database."
       else
         # start, not up: the old container, with the old image.
         docker compose start server </dev/null
@@ -172,6 +195,8 @@ trap at_the_end EXIT
 # Up to here and through the build nothing is lost by stopping, and nobody
 # would see the end of it.
 still_watched() {
+  echo "done"
+  sleep 1 # a relay whose reader is gone falls over that line
   [ -d "/proc/$RELEASE_DETACHED" ] || {
     echo "The connection was cut. Nothing was changed."
     exit 1
@@ -233,16 +258,25 @@ if [ -n "$PENDING" ]; then
   fi
   echo "=== Running migrations ==="
   FULL="$COMPOSE_DIR/release-migration.log"
+  WAS_SAFE=$SAFE_BACK
+  if [ "$STOP" = 1 ]; then
+    : > "$NO_WAY_BACK"
+    SAFE_BACK=0
+  fi
   if aside npm run --silent migration:run:prod > "$FULL" 2>&1; then
     MIGRATED=1
   else
     # Failed — or only the docker client was lost while the work went on. The
     # container is waited for, and the database asked what it has.
+    AT_WORK=yes
     for i in $(seq 1 60); do
-      [ -n "$(docker ps -q --filter label=com.docker.compose.oneoff=True --filter label=com.docker.compose.service=server </dev/null)" ] || break
+      AT_WORK=$(docker ps -q --filter label=com.docker.compose.oneoff=True --filter label=com.docker.compose.service=server </dev/null) || AT_WORK=unknown
+      [ -n "$AT_WORK" ] || break
       sleep "$HEALTH_PAUSE"
     done
-    if LEFT=$(pending); then
+    if [ -n "$AT_WORK" ]; then
+      LEFT="unknown"
+    elif LEFT=$(pending); then
       [ -n "$LEFT" ] || MIGRATED=1
     else
       LEFT="unknown"
@@ -255,6 +289,8 @@ if [ -n "$PENDING" ]; then
       echo "  the whole text: $FULL on the server"
       if [ "$LEFT" = "$PENDING" ]; then
         echo "All of them were rolled back: the old server, the old schema."
+        SAFE_BACK=$WAS_SAFE
+        [ "$SAFE_BACK" = 0 ] || rm -f "$NO_WAY_BACK"
       else
         echo "THE STATE OF THE DATABASE IS NOT CERTAIN. Look at it before anything else."
       fi
@@ -275,7 +311,10 @@ REPLACED=1
 docker compose up -d --no-deps server </dev/null
 
 echo "=== Waiting until it answers as ${COMMIT:0:7} ==="
-if wait_for "$COMMIT"; then exit 0; fi
+if wait_for "$COMMIT"; then
+  rm -f "$NO_WAY_BACK"
+  exit 0
+fi
 
 docker compose logs --tail=300 server > "$COMPOSE_DIR/release-server.log" 2>&1 </dev/null
 echo "THE NEW SERVER DOES NOT ANSWER as ${COMMIT:0:7}."
@@ -284,11 +323,11 @@ echo "Kinds of errors in its last lines (the whole text: release-server.log on t
 kinds "$COMPOSE_DIR/release-server.log"
 
 if [ -z "$KEPT" ]; then
-  echo "THE SITE IS DOWN. There was no server before this release to come back to."
+  echo "THE SITE IS DOWN. There is no old server to come back to."
   exit 1
 fi
-if [ "$MIGRATED" = 1 ] && [ "$STOP" = 1 ]; then
-  echo "THE SITE IS DOWN. The old server is not brought back: it cannot live with the migration that went through."
+if [ "$SAFE_BACK" = 0 ]; then
+  echo "THE SITE IS DOWN. The old server is not brought back: it cannot live with a migration that went through."
   exit 1
 fi
 

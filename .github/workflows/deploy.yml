@@ -355,7 +355,7 @@ jobs:
 
           # A release whose connection was cut may still be at work here.
           flock -n /root/mycongregation/.release.lock true || {
-            echo "Another release is still at work. Nothing was changed."
+            echo "The release lock cannot be taken: another release is still at work. Nothing was changed."
             exit 1
           }
 
