@@ -33,6 +33,12 @@ export interface MemberHomes {
 /** A house on the drawn line itself is of both territories. */
 const ON_LINE_M = 2;
 
+/** How far from his home a territory is, for whoever gives it out (R-76). */
+export interface TerritoryNear {
+  /** Kilometres to its nearest edge, in a straight line; 0 — he lives in it. */
+  people: { publisherId: string; km: number }[];
+}
+
 /** The same for one territory: who lives inside its outline. */
 export interface TerritoryPeople {
   /** `near`: not inside, but this is the nearest territory (a gap in the lines). */
@@ -135,6 +141,38 @@ export class MemberHomesService {
       detail: { document: 'territory-homes', number: territory.number },
     });
     return { homes, unknown: all.notFound.length + all.withoutAddress };
+  }
+
+  /**
+   * «Живут рядом» in the giving-out window (R-76, 27 December 2026). Only
+   * those whose home is known; whoever is not here is not «far», his home is
+   * unknown — or he asked not to be shown, which the answer does not tell
+   * apart. To the edge, not the middle: that is where the walk begins, and
+   * on the congregation's records it goes with a shorter time in hand.
+   */
+  async near(user: AuthenticatedUser, id: string): Promise<TerritoryNear> {
+    await this.access.mustSeeHomes(user);
+    const tenantId = user.congregationId;
+    const territory = await this.territories.findOne({
+      where: { id, congregationId: tenantId },
+    });
+    if (!territory) throw new NotFoundException('Territory not found');
+    const { homes } = await this.placed(tenantId);
+    await this.audit.logViewOnce({
+      tenantId,
+      entityType: 'territory',
+      entityId: territory.id,
+      actorUserId: user.id,
+      detail: { document: 'territory-near', number: territory.number },
+    });
+    return {
+      people: homes.flatMap((h) => {
+        const m = metresToOutline([h.lon, h.lat], territory.geometry);
+        // A house on the line itself is of the territory, as on its card.
+        const km = m <= ON_LINE_M ? 0 : Math.max(0.1, Math.round(m / 100) / 10);
+        return h.people.map((p) => ({ publisherId: p.id, km }));
+      }),
+    };
   }
 
   private async placed(tenantId: string): Promise<MemberHomes> {

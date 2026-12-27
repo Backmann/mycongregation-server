@@ -410,6 +410,16 @@ export class TerritoriesController {
     return this.memberHomes.homesIn(user, id);
   }
 
+  /** How far their homes are from it: the same readers, the same journal (R-76). */
+  @Get(':id/near')
+  @Header('Cache-Control', 'no-store')
+  near(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.memberHomes.near(user, id);
+  }
+
   @Get(':id/candidates')
   candidates(
     @CurrentUser() user: AuthenticatedUser,
