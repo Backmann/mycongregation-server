@@ -321,6 +321,12 @@ describe('member homes (real database)', () => {
         )
       )[0].id;
     const url = async (n: string) => `/territories/near-home/${await idOf(n)}`;
+    const feed = async () => {
+      const f = await h.as('elder').get('/activity-feed?limit=100');
+      expect(f.status).toBe(200);
+      return f.body.items.map((x: { id: string }) => x.id);
+    };
+    const feedBefore = await feed();
     for (const login of ['assistant', 'elderassistant', 'elder', 'plain']) {
       expect([
         login,
@@ -374,16 +380,10 @@ describe('member homes (real database)', () => {
       await h.as('servant').get(await url(n));
       expect([n, await views(n)]).toEqual([n, 1]);
     }
-    // The elders' feed of changes says nothing of it: a look is no change,
-    // and most of its readers may not know what was looked at.
-    const feed = await h.as('elder').get('/activity-feed?limit=100');
-    expect(feed.status).toBe(200);
-    const looked = [me, await idOf('Далёкий'), await idOf('Тихий')];
-    expect(
-      feed.body.items.filter((x: { targetId: string }) =>
-        looked.includes(x.targetId),
-      ),
-    ).toEqual([]);
+    // The elders' feed of changes says nothing of all these looks: a look is
+    // no change, and most of its readers may not know what was looked at.
+    expect(await feed()).toEqual(feedBefore);
+
     // Somebody of another congregation is not there at all.
     const [{ id: foreign }] = await h.sql<{ id: string }>(
       `INSERT INTO congregations (name, country, language) VALUES ('Чужое', 'DE', 'de') RETURNING id`,
