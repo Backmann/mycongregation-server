@@ -227,6 +227,76 @@ describe('member homes (real database)', () => {
     ).toBe(404);
   });
 
+  it('tells whoever gives it out how far the homes are, and nobody else', async () => {
+    const id = async (n: string) =>
+      (
+        await h.sql<{ id: string }>(
+          `SELECT id FROM territories WHERE number = $1`,
+          [n],
+        )
+      )[0].id;
+    const south = await id('S1');
+    const url = `/territories/${south}/near`;
+    // Giving out begins once the brought-over records are confirmed.
+    await h.sql(
+      `INSERT INTO territory_settings (congregation_id, verified_at) VALUES ($1, now())
+       ON CONFLICT (congregation_id) DO UPDATE SET verified_at = now()`,
+      [congregationId],
+    );
+    // The assistant gives out territories, but sees no homes and no distances.
+    for (const login of ['assistant', 'elderassistant', 'elder', 'plain']) {
+      expect([login, (await h.as(login).get(url)).status]).toEqual([
+        login,
+        403,
+      ]);
+    }
+    const list = await h
+      .as('assistant')
+      .get(`/territories/${south}/candidates`);
+    expect(list.status).toBe(200);
+    expect(JSON.stringify(list.body)).not.toMatch(/"km"|"lon"|address/);
+
+    const r = await h.as('servant').get(url);
+    expect(r.status).toBe(200);
+    const idOf = async (firstName: string) =>
+      (
+        await h.sql<{ id: string }>(
+          `SELECT id FROM publishers WHERE first_name = $1`,
+          [firstName],
+        )
+      )[0].id;
+    const km = async (firstName: string) => {
+      const who = await idOf(firstName);
+      return r.body.people.find(
+        (p: { publisherId: string }) => p.publisherId === who,
+      )?.km;
+    };
+    expect(await km('Южный')).toBe(0);
+    // 51.71 to the upper edge at 51.52: 0.19 of a degree, some 21 km.
+    expect(await km('Муж')).toBeGreaterThan(20.5);
+    expect(await km('Муж')).toBeLessThan(21.5);
+    expect(await km('Жена')).toBe(await km('Муж'));
+    // Not placed, inactive, or off the map by his own wish: not «far», absent.
+    for (const n of ['Далёкий', 'Неактивный', 'Тихий']) {
+      expect([n, await km(n)]).toEqual([n, undefined]);
+    }
+    expect(JSON.stringify(r.body)).not.toMatch(/Haupt|59001|name|lon|lat/);
+    // Opened again: no second line; another reader: his own line.
+    const lines = async () =>
+      (
+        await h.sql(
+          `SELECT 1 FROM audit_logs
+            WHERE action = 'VIEW' AND entity_type = 'territory' AND entity_id = $1`,
+          [south],
+        )
+      ).length;
+    const before = await lines();
+    await h.as('servant').get(url);
+    expect(await lines()).toBe(before);
+    await h.as('coordinator').get(url);
+    expect(await lines()).toBe(before + 1);
+  });
+
   it('says who lives by the edge, once, and tells the feed nothing', async () => {
     await h.sql(
       `INSERT INTO map_addresses (congregation_id, oid, lon, lat, number, street)
@@ -255,7 +325,7 @@ describe('member homes (real database)', () => {
     const feed = await h.as('assistant').get('/territories/history');
     expect(feed.status).toBe(200);
     expect(JSON.stringify(feed.body)).not.toMatch(
-      /member-homes|territory-homes/,
+      /member-homes|territory-homes|territory-near/,
     );
   });
 
@@ -292,6 +362,7 @@ describe('member homes (real database)', () => {
       '/territories/gaps',
       '/territories/houses',
       `/territories/${north}/candidates`,
+      `/territories/${north}/near`,
       `/territories/${north}/homes`,
     ];
     for (const login of ['holder', 'plain', 'helper', 'elder']) {

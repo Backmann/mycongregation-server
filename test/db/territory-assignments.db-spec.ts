@@ -235,6 +235,75 @@ describe('territory assignments (real database)', () => {
     expect(r.body.code).toBe('PERSON_NOT_ASSIGNABLE');
   });
 
+  it('says who has been without a territory, since when, and who asks for one (R-76)', async () => {
+    await verify();
+    const kept = serviceYearStart(serviceYearOf(today) - 1);
+    const line = (
+      who: string,
+      from: string,
+      ended: { completed?: string; returned?: string },
+      deleted = false,
+    ) =>
+      h.sql(
+        `INSERT INTO territory_assignments
+           (congregation_id, territory_id, publisher_id, holder_name, assigned_on, completed_on, returned_on, deleted_at)
+         VALUES ($1, $2, $3, 'x', $4, $5, $6, CASE WHEN $7 THEN now() END)`,
+        [
+          congregationId,
+          territoryId,
+          card[who],
+          from,
+          ended.completed ?? null,
+          ended.returned ?? null,
+          deleted,
+        ],
+      );
+    // Worked twice: the later end counts; a removed line does not.
+    await line('holder', addDays(today, -90), {
+      completed: addDays(today, -80),
+    });
+    await line('holder', addDays(today, -70), {
+      returned: addDays(today, -60),
+    });
+    await line(
+      'holder',
+      addDays(today, -30),
+      { completed: addDays(today, -20) },
+      true,
+    );
+    // Ended before the kept years: its name is past its time — no record.
+    await line('member', addDays(kept, -60), { completed: addDays(kept, -1) });
+    // On the very first kept day: a record.
+    await line('stranger', addDays(kept, -1), { completed: kept });
+    await h.sql(
+      `INSERT INTO territory_requests (congregation_id, publisher_id, created_at, closed_at)
+       VALUES ($1, $2, now() - interval '3 days', NULL),
+              ($1, $3, now() - interval '3 days', now())`,
+      [congregationId, card.stranger, card.member],
+    );
+    const { body } = await h
+      .as('keeper')
+      .get(`/territories/${territoryId}/candidates`);
+    expect(body.recordsFrom).toBe(kept);
+    const of = (who: string) => {
+      const p = (
+        body.people as {
+          publisherId: string;
+          lastEndedOn: string | null;
+          askedOn: string | null;
+        }[]
+      ).find((x) => x.publisherId === card[who])!;
+      return [p.lastEndedOn, p.askedOn];
+    };
+    expect(of('holder')).toEqual([addDays(today, -60), null]);
+    expect(of('member')).toEqual([null, null]);
+    expect(of('stranger')).toEqual([
+      kept,
+      todayIn(new Date(Date.now() - 3 * 86_400_000), 'Europe/Berlin'),
+    ]);
+    await h.sql(`DELETE FROM territory_requests`);
+  });
+
   it('given out on an earlier day (R-50): back to the kept years, not before it came back, never overdue at once', async () => {
     await verify();
     const kept = serviceYearStart(serviceYearOf(today) - 1);

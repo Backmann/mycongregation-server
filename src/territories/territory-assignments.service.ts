@@ -531,6 +531,11 @@ export class TerritoryAssignmentsService {
    * Who the territory may go to, with what each already holds and when he
    * last had this one (within the kept years). Inactive, removed and
    * departed cards are not offered.
+   *
+   * And who has been without one, and for how long (R-76, 27 December 2026):
+   * `lastEndedOn`, the day his last territory came back, whichever it was;
+   * null means no record since `recordsFrom` — not «never»: older names are
+   * not kept. `askedOn` — he asks for a territory («Попросить участок»).
    */
   async candidates(user: AuthenticatedUser, territoryId: string) {
     await this.mustKeepOpen(user);
@@ -610,6 +615,41 @@ export class TerritoryAssignmentsService {
       ],
       select: { id: true, publisherId: true, assignedOn: true },
     });
+    const lastEnded = new Map(
+      (
+        await this.assignments.manager.query<
+          { publisher_id: string; on: string }[]
+        >(
+          `SELECT publisher_id, max(ended)::text AS "on"
+             FROM (SELECT publisher_id,
+                          GREATEST(completed_on, returned_on) AS ended
+                     FROM territory_assignments
+                    WHERE congregation_id = $1 AND deleted_at IS NULL
+                      AND publisher_id IS NOT NULL) a
+            WHERE ended >= $2
+            GROUP BY publisher_id`,
+          [tenantId, namesFrom],
+        )
+      ).map((x) => [x.publisher_id, x.on]),
+    );
+    const zone = await this.congregations.findOne({
+      where: { id: tenantId },
+      select: { id: true, timezone: true },
+    });
+    const asked = new Map(
+      (
+        await this.assignments.manager.query<
+          { publisher_id: string; created_at: Date }[]
+        >(
+          `SELECT publisher_id, created_at FROM territory_requests
+            WHERE congregation_id = $1 AND closed_at IS NULL`,
+          [tenantId],
+        )
+      ).map((x) => [
+        x.publisher_id,
+        todayIn(new Date(x.created_at), zone?.timezone),
+      ]),
+    );
     const groups = await this.groups.find({
       where: { congregationId: tenantId },
       select: { id: true, name: true, overseerPublisherId: true },
@@ -621,6 +661,7 @@ export class TerritoryAssignmentsService {
     const from = (await this.giveFromOf(tenantId, [t.id], today)).get(t.id)!;
     return {
       today,
+      recordsFrom: namesFrom,
       territory: {
         id: t.id,
         number: t.number,
@@ -649,6 +690,8 @@ export class TerritoryAssignmentsService {
           overdue: mine.filter((a) => a.dueOn !== null && a.dueOn < today)
             .length,
           hadThisOn: last ?? null,
+          lastEndedOn: lastEnded.get(p.id) ?? null,
+          askedOn: asked.get(p.id) ?? null,
           // Whether he sees it in the app, or needs a link or paper.
           hasApp: !!p.userId,
         };
