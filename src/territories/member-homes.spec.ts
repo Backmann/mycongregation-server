@@ -201,6 +201,9 @@ describe('a shortened street (R-78)', () => {
     expect(where('An d. K. 3, 59000 Nordheim')).toBe('house');
     expect(where('Auf d. Berg 3, 44135 Weitweg')).toBe('place');
     expect(where('Auf d. Berg 3')).toBe('town');
+    // No such street here, and the town is another: no slip of anybody's.
+    expect(where('Fremde Gasse 3, 44135 Weitweg')).toBe('place');
+    expect(where('Fremde Gasse 3, 59000 Nordhiem')).toBe('house');
     // Without a dot a word is a word.
     expect(where('Auf d Berg 3, 59000 Nordheim')).toBe('house');
     expect(where('Auf d. hohen Berg 3, 59000 Nordheim')).toBe('house');

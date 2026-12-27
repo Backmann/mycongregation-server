@@ -206,6 +206,14 @@ export function registryIndex(
   return out;
 }
 
+/** A town of ours, or a slip of the pen away from one. */
+const anyOf = (outlines: TownOutline[], town: string) =>
+  outlines.some((o) => {
+    if (isOf(o.label, town)) return true;
+    const name = townName(o.label.split(/\s+-\s+/)[0]);
+    return apart(town, name, allowedTown(name)) <= allowedTown(name);
+  });
+
 /**
  * Addresses whose postcode is not of the region the others of the same town
  * have («57577 Hamm» among «59…»): another town of that name.
@@ -240,7 +248,9 @@ export function locate(
   const known = (address.streets ?? [address.street]).flatMap(
     (s) => registry.get(`${s}|${address.number}`) ?? [],
   );
-  if (!known.length) return 'house';
+  // In a town of ours a house that is not there is a slip; in any other it is
+  // only somewhere else.
+  if (!known.length) return anyOf(outlines, town) ? 'house' : 'place';
   const ours = known.filter((r) => {
     const p: Pt = [r.lon, r.lat];
     const near = outlines.map((o) => ({
