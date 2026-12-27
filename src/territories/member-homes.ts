@@ -308,25 +308,47 @@ const streetWords = (s: string) =>
     .split(/[\s-]+/)
     .filter(Boolean);
 
-/** Words that say nothing of which street it is. */
-const FILLER = new Set(
-  'am an auf bei beim das dem den der des die hinter im in ober unter vom von vor zu zum zur'.split(
-    ' ',
-  ),
-);
+/**
+ * Do the words, run together, spell this key — anything standing where a dot
+ * is? By searching on from place to place, not by a regular expression: ten
+ * lone dots made one of those think for a second.
+ */
+function mayBe(words: string[], key: string): boolean {
+  let at = 0;
+  let gap = false;
+  for (const [n, w] of words.entries()) {
+    const said = w.replace(/\./g, '');
+    const open = w.endsWith('.');
+    // The last word, spelled out, has to end the key.
+    const found =
+      gap && n === words.length - 1 && !open
+        ? key.endsWith(said)
+          ? key.length - said.length
+          : -1
+        : key.indexOf(said, at);
+    if (found < at || (!gap && found !== at)) return false;
+    at = found + said.length;
+    gap = open;
+  }
+  return gap || at === key.length;
+}
 
 /**
  * Which of the registry's streets a written one means: the same key, or — if
  * a word is shortened with a dot («Auf d. Berg») — the one that says the same
  * word for word. None when another could be meant as well, whichever has a
- * house of that number, or when no telling word has three letters («Im H.»).
+ * house of that number, or when the word that tells the street has not even
+ * three letters («Im H.», «Am Alten H.»).
  */
 export function streetsOf(
   address: ParsedAddress,
   official: string[],
 ): string[] {
   const own = [address.street];
-  const words = streetWords(address.written);
+  const words = streetWords(address.written)
+    // «Bergweg.» is whole, and a dot by itself is nothing.
+    .map((w) => (KIND.test(w.slice(0, -1)) ? w.replace(/\.$/, '') : w))
+    .filter((w) => /[\p{L}\p{N}]/u.test(w));
   if (!words.some((w) => w.endsWith('.'))) return own;
   const exact = official.filter((s) => streetName(s) === address.street);
   // «Dr.-Muster-Straße» is spelled with its dot.
@@ -335,30 +357,17 @@ export function streetsOf(
     return own;
   }
   // However the words are run together: «Ham. Str.» may be Hammonstraße too.
-  const loose = new RegExp(
-    `^${words
-      .map((w) => {
-        const letters = w.replace(/[^\p{L}\p{N}]/gu, '');
-        return w.endsWith('.') ? `${letters}.*` : letters;
-      })
-      .join('')}$`,
-    'u',
-  );
-  const may = new Set(official.map(streetName).filter((k) => loose.test(k)));
+  const may = new Set(official.map(streetName).filter((k) => mayBe(words, k)));
   if (may.size > 1) return [];
   if (exact.length) return own;
+  const telling = words.filter((w) => !KIND.test(w)).at(-1) ?? '';
+  if (telling.replace(/\./g, '').length < 3) return own;
   const same = official.filter((s) => {
     const o = streetWords(s);
     return (
       o.length === words.length &&
       words.every((w, n) =>
         w.endsWith('.') ? o[n].startsWith(w.slice(0, -1)) : o[n] === w,
-      ) &&
-      words.some(
-        (w, n) =>
-          !FILLER.has(o[n]) &&
-          !KIND.test(w) &&
-          w.replace(/\./g, '').length >= 3,
       )
     );
   });

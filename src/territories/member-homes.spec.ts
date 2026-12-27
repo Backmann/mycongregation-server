@@ -198,6 +198,26 @@ describe('a shortened street (R-78)', () => {
       7.812, 51.712,
     ]);
   });
+  it('takes no longer for a line of dots', () => {
+    const many = Array.from(
+      { length: 4000 },
+      (_, i) => `Straße am langen Aaaaaaaaaaaaa ${i}q`,
+    );
+    for (const raw of [
+      `A${' .'.repeat(140)} q 5, Nordheim`,
+      `${'a. '.repeat(90)}q 5, Nordheim`,
+    ]) {
+      const a = parseAddress(raw);
+      if (!a) continue;
+      const from = performance.now();
+      streetsOf(a, many);
+      expect(performance.now() - from).toBeLessThan(500);
+    }
+    const stray = parseAddress('Bergweg. 5, Nordheim')!;
+    expect(streetsOf(stray, ['Bergweg', 'Bergwegsiedlung'])).toEqual([
+      'bergweg',
+    ]);
+  });
   it('is nothing when it may be two, or in no town of ours', () => {
     expect(where('An d. K. 3, 59000 Nordheim')).toBe('house');
     expect(where('Auf d. Berg 3, 44135 Weitweg')).toBe('place');
@@ -239,6 +259,9 @@ describe('a shortened street (R-78)', () => {
       ['In d. A. 8', 'In der Aue'],
       ['Auf d. B. 8', 'Auf dem Berg'],
       ['Unter d. L. 8', 'Unter den Linden'],
+      ['Unterm B. 8', 'Unterm Berg'],
+      ['Am Alten H. 8', 'Am Alten Hafen'],
+      ['Große H. 8', 'Große Heide'],
     ]) {
       expect([raw, only(`${raw}, Nordheim`, [street])]).toEqual([raw, 'house']);
     }
