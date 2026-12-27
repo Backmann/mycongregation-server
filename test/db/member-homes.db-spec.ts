@@ -312,6 +312,85 @@ describe('member homes (real database)', () => {
     expect(await lines()).toBe(before + 1);
   });
 
+  it('tells how far the territories are from one home, and nobody else', async () => {
+    const idOf = async (firstName: string) =>
+      (
+        await h.sql<{ id: string }>(
+          `SELECT id FROM publishers WHERE first_name = $1`,
+          [firstName],
+        )
+      )[0].id;
+    const url = async (n: string) => `/territories/near-home/${await idOf(n)}`;
+    for (const login of ['assistant', 'elderassistant', 'elder', 'plain']) {
+      expect([
+        login,
+        (await h.as(login).get(await url('Южный'))).status,
+      ]).toEqual([login, 403]);
+    }
+    await h.sql(
+      `INSERT INTO territories (congregation_id, number, geometry, archived_at)
+       VALUES ($1, 'GONE', $2, now())`,
+      [congregationId, square(7.8, 51.5)],
+    );
+    const r = await h.as('servant').get(await url('Южный'));
+    expect(r.status).toBe(200);
+    expect(JSON.stringify(r.body)).not.toMatch(/Haupt|59001|name|lon|lat/);
+    // Both directions say the same, and an archived territory is not offered.
+    const rows = await h.sql<{ id: string; number: string; gone: boolean }>(
+      `SELECT id, number, archived_at IS NOT NULL AS gone FROM territories`,
+    );
+    const got = new Map(
+      r.body.territories.map((x: { territoryId: string; km: number }) => [
+        x.territoryId,
+        x.km,
+      ]),
+    );
+    expect(got.size).toBe(rows.filter((x) => !x.gone).length);
+    await h.sql(`DELETE FROM territories WHERE number = 'GONE'`);
+    const me = await idOf('Южный');
+    for (const t of rows.filter((x) => !x.gone)) {
+      const back = await h.as('servant').get(`/territories/${t.id}/near`);
+      expect([t.number, got.get(t.id)]).toEqual([
+        t.number,
+        back.body.people.find(
+          (p: { publisherId: string }) => p.publisherId === me,
+        ).km,
+      ]);
+    }
+    expect(got.get(rows.find((x) => x.number === 'S1')!.id)).toBe(0);
+    // Not placed, inactive, off the map by his own wish: one and the same
+    // answer — and a line in the journal for each.
+    const views = async (n: string) =>
+      (
+        await h.sql(
+          `SELECT 1 FROM audit_logs
+            WHERE action = 'VIEW' AND entity_type = 'publisher' AND entity_id = $1`,
+          [await idOf(n)],
+        )
+      ).length;
+    for (const n of ['Далёкий', 'Неактивный', 'Тихий']) {
+      const x = await h.as('servant').get(await url(n));
+      expect([n, x.status, x.body]).toEqual([n, 200, { territories: [] }]);
+      await h.as('servant').get(await url(n));
+      expect([n, await views(n)]).toEqual([n, 1]);
+    }
+    // Somebody of another congregation is not there at all.
+    const [{ id: foreign }] = await h.sql<{ id: string }>(
+      `INSERT INTO congregations (name, country, language) VALUES ('Чужое', 'DE', 'de') RETURNING id`,
+    );
+    await h.sql(`UPDATE publishers SET congregation_id = $1 WHERE id = $2`, [
+      foreign,
+      me,
+    ]);
+    const away = await h.as('servant').get(`/territories/near-home/${me}`);
+    await h.sql(`UPDATE publishers SET congregation_id = $1 WHERE id = $2`, [
+      congregationId,
+      me,
+    ]);
+    await h.sql(`DELETE FROM congregations WHERE id = $1`, [foreign]);
+    expect(away.status).toBe(404);
+  });
+
   it('says who lives by the edge, once, and tells the feed nothing', async () => {
     await h.sql(
       `INSERT INTO map_addresses (congregation_id, oid, lon, lat, number, street)
