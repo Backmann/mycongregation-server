@@ -313,25 +313,28 @@ const streetWords = (s: string) =>
  * is? By searching on from place to place, not by a regular expression: ten
  * lone dots made one of those think for a second.
  */
-function mayBe(words: string[], key: string): boolean {
-  let at = 0;
-  let gap = false;
-  for (const [n, w] of words.entries()) {
-    const said = w.replace(/\./g, '');
-    const open = w.endsWith('.');
-    // The last word, spelled out, has to end the key.
-    const found =
-      gap && n === words.length - 1 && !open
-        ? key.endsWith(said)
-          ? key.length - said.length
-          : -1
-        : key.indexOf(said, at);
-    if (found < at || (!gap && found !== at)) return false;
-    at = found + said.length;
-    gap = open;
+export function mayBe(words: string[], key: string): boolean {
+  // What stands between the dots, in one piece.
+  const parts = [''];
+  for (const w of words) {
+    parts[parts.length - 1] += w.replace(/\./g, '');
+    if (w.endsWith('.')) parts.push('');
   }
-  return gap || at === key.length;
+  const last = parts.pop()!;
+  if (!parts.length) return key === last;
+  if (!key.startsWith(parts[0])) return false;
+  let at = parts[0].length;
+  for (const part of parts.slice(1)) {
+    const found = key.indexOf(part, at);
+    if (found < 0) return false;
+    at = found + part.length;
+  }
+  return key.length - last.length >= at && key.endsWith(last);
 }
+
+/** The small words of street names; one letter is enough to know them by. */
+const SMALL =
+  /^(?:am|an|auf|aus|bei|beim|dem|den|der|des|die|im|in|vom|von|vor|zu|zum|zur)$/;
 
 /**
  * Which of the registry's streets a written one means: the same key, or — if
@@ -347,8 +350,12 @@ export function streetsOf(
   const own = [address.street];
   const words = streetWords(address.written)
     // «Bergweg.» is whole, and a dot by itself is nothing.
-    .map((w) => (KIND.test(w.slice(0, -1)) ? w.replace(/\.$/, '') : w))
-    .filter((w) => /[\p{L}\p{N}]/u.test(w));
+    .filter((w) => /[\p{L}\p{N}]/u.test(w))
+    .map((w, n, all) =>
+      n === all.length - 1 && KIND.test(w.slice(0, -1))
+        ? w.replace(/\.$/, '')
+        : w,
+    );
   if (!words.some((w) => w.endsWith('.'))) return own;
   const exact = official.filter((s) => streetName(s) === address.street);
   // «Dr.-Muster-Straße» is spelled with its dot.
@@ -360,14 +367,21 @@ export function streetsOf(
   const may = new Set(official.map(streetName).filter((k) => mayBe(words, k)));
   if (may.size > 1) return [];
   if (exact.length) return own;
-  const telling = words.filter((w) => !KIND.test(w)).at(-1) ?? '';
-  if (telling.replace(/\./g, '').length < 3) return own;
+  const telling = (words.filter((w) => !KIND.test(w)).at(-1) ?? '').replace(
+    /\./g,
+    '',
+  ).length;
+  if (telling < 3) return own;
   const same = official.filter((s) => {
     const o = streetWords(s);
     return (
       o.length === words.length &&
       words.every((w, n) =>
-        w.endsWith('.') ? o[n].startsWith(w.slice(0, -1)) : o[n] === w,
+        w.endsWith('.')
+          ? o[n].startsWith(w.slice(0, -1)) &&
+            // «A. Schweitzer» is a name, «N. Markt» may be any market.
+            (w.length > 2 || SMALL.test(o[n]) || telling >= 7)
+          : o[n] === w,
       )
     );
   });

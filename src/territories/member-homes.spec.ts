@@ -1,6 +1,7 @@
 import {
   likelyStreets,
   locate,
+  mayBe,
   parseAddress,
   regionOf,
   registryIndex,
@@ -198,6 +199,26 @@ describe('a shortened street (R-78)', () => {
       7.812, 51.712,
     ]);
   });
+  it('reads dots as «anything» would be read', () => {
+    let x = 7;
+    const any = (n: number) => (x = (x * 48271) % 2147483647) % n;
+    const word = (n: number) =>
+      Array.from({ length: 1 + any(n) }, () => 'ab'[any(2)]).join('');
+    let yes = 0;
+    for (let i = 0; i < 20000; i++) {
+      const words = Array.from(
+        { length: 1 + any(4) },
+        () => word(2) + (any(2) ? '.' : ''),
+      );
+      const key = word(8);
+      const want = new RegExp(`^${words.join('').replace(/\./g, '.*')}$`).test(
+        key,
+      );
+      if (want) yes++;
+      expect([words, key, mayBe(words, key)]).toEqual([words, key, want]);
+    }
+    expect(yes).toBeGreaterThan(500);
+  });
   it('takes no longer for a line of dots', () => {
     const many = Array.from(
       { length: 4000 },
@@ -253,6 +274,15 @@ describe('a shortened street (R-78)', () => {
         'Dr.-A.-Muster-Straße',
       ]),
     ).toEqual([7.81, 51.71]);
+    expect(
+      only('Hof. Str. 8, Nordheim', ['Hofstraße', 'Hofheimer Straße']),
+    ).toBe('house');
+    expect(
+      only('Gr. Markt Weg 8, Nordheim', [
+        'Großer Markt Weg',
+        'Große-Markthallen-Markt-Weg',
+      ]),
+    ).toBe('house');
     // Too little to go by, even for one.
     for (const [raw, street] of [
       ['Im H. 8', 'Im Hagen'],
@@ -260,6 +290,8 @@ describe('a shortened street (R-78)', () => {
       ['Auf d. B. 8', 'Auf dem Berg'],
       ['Unter d. L. 8', 'Unter den Linden'],
       ['Unterm B. 8', 'Unterm Berg'],
+      ['N. Markt 8', 'Neuer Markt'],
+      ['K. Str. Nord 8', 'Kölner Straße Nord'],
       ['Am Alten H. 8', 'Am Alten Hafen'],
       ['Große H. 8', 'Große Heide'],
     ]) {
