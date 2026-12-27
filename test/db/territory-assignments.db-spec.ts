@@ -271,6 +271,13 @@ describe('territory assignments (real database)', () => {
       { completed: addDays(today, -20) },
       true,
     );
+    // Marked worked in a campaign: written on whoever pressed the button for
+    // that one day — he had no territory by it.
+    await line('holder', addDays(today, -5), { completed: addDays(today, -5) });
+    await h.sql(
+      `UPDATE territory_assignments SET method = 'campaign' WHERE assigned_on = $1 AND completed_on = $1`,
+      [addDays(today, -5)],
+    );
     // Ended before the kept years: its name is past its time — no record.
     await line('member', addDays(kept, -60), { completed: addDays(kept, -1) });
     // On the very first kept day: a record.

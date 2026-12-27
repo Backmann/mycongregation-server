@@ -535,7 +535,9 @@ export class TerritoryAssignmentsService {
    * And who has been without one, and for how long (R-76, 27 December 2026):
    * `lastEndedOn`, the day his last territory came back, whichever it was;
    * null means no record since `recordsFrom` — not «never»: older names are
-   * not kept. `askedOn` — he asks for a territory («Попросить участок»).
+   * not kept. Territories marked worked in a campaign stand for one day on
+   * the card of whoever pressed the button: he never had them, so they do
+   * not count. `askedOn` — he asks for a territory («Попросить участок»).
    */
   async candidates(user: AuthenticatedUser, territoryId: string) {
     await this.mustKeepOpen(user);
@@ -625,7 +627,9 @@ export class TerritoryAssignmentsService {
                           GREATEST(completed_on, returned_on) AS ended
                      FROM territory_assignments
                     WHERE congregation_id = $1 AND deleted_at IS NULL
-                      AND publisher_id IS NOT NULL) a
+                      AND publisher_id IS NOT NULL
+                      AND NOT (method IS NOT DISTINCT FROM 'campaign'
+                               AND assigned_on = completed_on)) a
             WHERE ended >= $2
             GROUP BY publisher_id`,
           [tenantId, namesFrom],

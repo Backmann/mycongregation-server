@@ -281,6 +281,21 @@ describe('member homes (real database)', () => {
       expect([n, await km(n)]).toEqual([n, undefined]);
     }
     expect(JSON.stringify(r.body)).not.toMatch(/Haupt|59001|name|lon|lat/);
+    // Another congregation's territory is not there for him at all.
+    const [{ id: foreign }] = await h.sql<{ id: string }>(
+      `INSERT INTO congregations (name, country, language) VALUES ('Чужое', 'DE', 'de') RETURNING id`,
+    );
+    const [{ id: theirs }] = await h.sql<{ id: string }>(
+      `INSERT INTO territories (congregation_id, number, geometry)
+       VALUES ($1, 'X1', $2) RETURNING id`,
+      [foreign, square(7.8, 51.7)],
+    );
+    for (const door of ['near', 'member-homes']) {
+      const x = await h.as('servant').get(`/territories/${theirs}/${door}`);
+      expect([door, x.status]).toEqual([door, 404]);
+    }
+    await h.sql(`DELETE FROM territories WHERE id = $1`, [theirs]);
+    await h.sql(`DELETE FROM congregations WHERE id = $1`, [foreign]);
     // Opened again: no second line; another reader: his own line.
     const lines = async () =>
       (
