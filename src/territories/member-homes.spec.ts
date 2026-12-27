@@ -364,6 +364,23 @@ describe('what is asked back (R-78)', () => {
   ])('%s', (_, raw, want) => {
     expect(asked(raw)).toEqual(want);
   });
+  it('asks after a street that sounds like it only when there is no such one', () => {
+    const near = at('Bahnhofstraße', '5', 7.81, 51.71);
+    const sounds = at('Baumhofstraße', '5', 7.812, 51.712);
+    const ask = (raw: string, list: typeof rows) =>
+      suggestAddresses(parseAddress(raw)!, list, outlines);
+    expect(ask('Bahnhofstr. 5', [near, sounds])).toEqual([
+      'Bahnhofstraße 5, Nordheim',
+    ]);
+    // The street as written has no such house, or none that would be found.
+    expect(ask('Bahnhofstr. 5', [sounds])).toEqual([
+      'Baumhofstraße 5, Nordheim',
+    ]);
+    const far = { ...near, lat: 51.9 };
+    expect(ask('Bahnhofstr. 5', [far, sounds])).toEqual([
+      'Baumhofstraße 5, Nordheim',
+    ]);
+  });
   it('asks back nothing that is not found when taken, and no house twice', () => {
     const ask = (raw: string, list: typeof rows, o = outlines) => {
       const a = parseAddress(raw)!;

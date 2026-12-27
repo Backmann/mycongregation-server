@@ -498,7 +498,8 @@ export function suggestAddresses(
   // Only what is found when taken; the same house once, however its letter
   // is written.
   const registry = registryIndex(rows);
-  const out = new Map<string, string>();
+  const out = new Map<string, { text: string; exact: boolean }>();
+  const written = address.streets ?? [address.street];
   for (const p of fits) {
     const number = p.r.number.replace(/\s+/g, '');
     const code =
@@ -506,9 +507,16 @@ export function suggestAddresses(
     const text = `${p.r.street} ${number}, ${code}${p.town}`;
     const again = parseAddress(text);
     if (again && typeof locate(again, registry, outlines) !== 'string') {
-      const key = `${streetName(p.r.street)}|${number.toLowerCase()}|${p.town}`;
-      if (!out.has(key)) out.set(key, text);
+      const street = streetName(p.r.street);
+      const key = `${street}|${number.toLowerCase()}|${p.town}`;
+      if (!out.has(key)) {
+        out.set(key, { text, exact: written.includes(street) });
+      }
     }
   }
-  return [...out.values()].slice(0, 3);
+  // Where the street as written has such a house, one that only sounds like
+  // it is no question.
+  const all = [...out.values()];
+  const exact = all.filter((s) => s.exact);
+  return (exact.length ? exact : all).slice(0, 3).map((s) => s.text);
 }
