@@ -328,7 +328,6 @@ describe('member homes (real database)', () => {
       await add('Дочь', 'Лесная', 'Hauptstraße 7'),
       await add('Сосед', 'Другой', 'Hauptstr. 7'),
       await add('Однофамилец', 'Лесной', 'Hauptstr. 5'),
-      await add('Дальний', 'Лесной', '44135, Hauptstr. 7'),
     ];
     const { body } = await h.as('servant').get('/territories/member-homes');
     const together = body.homes.find((x: { people: { name: string }[] }) =>
@@ -342,7 +341,23 @@ describe('member homes (real database)', () => {
     expect(why('Дочь Лесная')).toBeUndefined();
     expect(why('Сосед Другой')).toBe('town');
     expect(why('Однофамилец Лесной')).toBe('town');
-    expect(why('Дальний Лесной')).toBe('town');
+    // One of the name in another «Hauptstr. 7»: nobody knows which is hers.
+    const far = await add('Другой', 'Лесной', 'Hauptstr. 7, 44135 Weitweg');
+    const open = await h.as('servant').get('/territories/member-homes');
+    expect(
+      open.body.notFound.find((x: { name: string }) => x.name === 'Дочь Лесная')
+        ?.why,
+    ).toBe('town');
+    await h.sql(`DELETE FROM publishers WHERE id = $1`, [far]);
+    // Nor is one placed who has written another postcode, and no town.
+    const code = await add('Дальний', 'Лесной', '44135, Hauptstr. 7');
+    const third = await h.as('servant').get('/territories/member-homes');
+    expect(
+      third.body.notFound.find(
+        (x: { name: string }) => x.name === 'Дальний Лесной',
+      )?.why,
+    ).toBe('town');
+    await h.sql(`DELETE FROM publishers WHERE id = $1`, [code]);
     // The father off the map: she is not placed by what he does not show.
     await h.sql(`UPDATE publishers SET home_off_map = true WHERE id = $1`, [
       ids[0],
@@ -383,6 +398,20 @@ describe('member homes (real database)', () => {
     expect((await ask('plain', 'x'.repeat(301))).status).toBe(400);
     expect((await ask('plain', undefined)).status).toBe(400);
     expect(await journal()).toBe(before);
+    // What somebody else's card says changes nothing in the answer.
+    const probe = 'Hauptstr. 5, 99999 Südstadt';
+    const first = (await ask('plain', probe)).body;
+    expect(first).toEqual({ state: 'found' });
+    const id = await h.addPublisher({ firstName: 'Тайный', lastName: 'Сосед' });
+    await h
+      .as('admin')
+      .patch(`/publishers/${id}`, { address: 'Hauptstr. 5, 59001 Südstadt' });
+    expect((await ask('plain', probe)).body).toEqual(first);
+    await h.sql(`UPDATE publishers SET home_off_map = true WHERE id = $1`, [
+      id,
+    ]);
+    expect((await ask('plain', probe)).body).toEqual(first);
+    await h.sql(`DELETE FROM publishers WHERE id = $1`, [id]);
   });
 
   it('tells how far the territories are from one home, and nobody else', async () => {

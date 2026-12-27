@@ -15,6 +15,7 @@ import {
   likelyStreets,
   locate,
   parseAddress,
+  regionOf,
   registryIndex,
   strangers,
   streetName,
@@ -22,6 +23,7 @@ import {
   suggestAddresses,
   surnameStem,
   type NotPlaced,
+  type ParsedAddress,
   type RegistryAddress,
   type TownOutline,
 } from './member-homes';
@@ -127,6 +129,15 @@ export class MemberHomesService {
     ).map((t) => ({ label: t.locality ?? t.number, geometry: t.geometry }));
   }
 
+  /** What the map itself is drawn from: whoever asked to be left out is not in it. */
+  private async visibleAddresses(tenantId: string): Promise<ParsedAddress[]> {
+    return (await this.cards(tenantId)).flatMap((p) => {
+      const a =
+        !p.homeOffMap && p.address?.trim() ? parseAddress(p.address) : null;
+      return a ? [a] : [];
+    });
+  }
+
   /**
    * Is this address found, asked while it is being typed (R-78, 27 December
    * 2026) — on a card, and by the person himself in «Мои контакты». Any
@@ -142,14 +153,17 @@ export class MemberHomesService {
     if (!official.length || !towns.length) return { state: 'off' };
     const address = parseAddress(raw);
     if (!address) return { state: 'unknown', why: 'address', suggestions: [] };
-    const others = (await this.cards(tenantId)).flatMap((p) => {
-      const a = p.address?.trim() ? parseAddress(p.address) : null;
-      return a ? [a] : [];
-    });
+    // «57577 Hamm» is another town of that name; the postcode then goes out
+    // of the question asked back.
+    const region = address.code
+      ? regionOf(address.town, await this.visibleAddresses(tenantId))
+      : null;
+    const elsewhere = !!region && address.code!.slice(0, 2) !== region;
+    if (elsewhere) address.code = null;
     address.streets = streetsOf(address, official);
     const likely = likelyStreets(address, official);
     const rows = await this.housesOf(tenantId, [address.number], likely);
-    const why = strangers([...others, address]).has(address)
+    const why = elsewhere
       ? 'place'
       : locate(address, registryIndex(rows), towns);
     if (typeof why !== 'string') return { state: 'found' };
@@ -358,15 +372,22 @@ export class MemberHomesService {
     const familyAt = (w: (typeof found)[number]): Pt | null => {
       if (w.at !== 'town' || !w.address || w.address.code) return null;
       const { street, number } = w.address;
-      const homes = found.flatMap((o) =>
-        typeof o.at !== 'string' &&
-        o.surname === w.surname &&
-        o.address?.street === street &&
-        o.address.number === number
-          ? [o.at]
-          : [],
+      // Whoever of the name has it in a town, found or not: one who lives in
+      // another «Musterstr. 5» leaves it open which of the two is meant.
+      const kin = found.filter(
+        (o) =>
+          o !== w &&
+          o.surname === w.surname &&
+          o.address?.street === street &&
+          o.address.number === number &&
+          (o.address.town || o.address.code),
       );
-      return homes.length && homes.every((h) => h.join() === homes[0].join())
+      const homes = kin.flatMap((o) =>
+        typeof o.at === 'string' ? [] : [o.at],
+      );
+      return homes.length === kin.length &&
+        homes.length &&
+        homes.every((h) => h.join() === homes[0].join())
         ? homes[0]
         : null;
     };

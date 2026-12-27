@@ -2,6 +2,7 @@ import {
   likelyStreets,
   locate,
   parseAddress,
+  regionOf,
   registryIndex,
   strangers,
   streetsOf,
@@ -200,6 +201,25 @@ describe('a shortened street (R-78)', () => {
   it('is nothing when it may be two, or in no town of ours', () => {
     expect(where('An d. K. 3, 59000 Nordheim')).toBe('house');
     expect(where('Auf d. Berg 3, 44135 Weitweg')).toBe('place');
+    // Two streets say it, though only one has that house.
+    const only = (raw: string, streets: string[]) => {
+      const a = parseAddress(raw)!;
+      a.streets = streetsOf(a, streets);
+      return locate(
+        a,
+        registryIndex([at(streets[0], '8', 7.81, 51.71)]),
+        outlines,
+      );
+    };
+    expect(only('Hoh. Weg 8, Nordheim', ['Hoher Weg', 'Hohler Weg'])).toBe(
+      'house',
+    );
+    expect(only('Kirchw. 8, Nordheim', ['Kirchwiese', 'Kirchweg'])).toBe(
+      'house',
+    );
+    // Too little to go by, even for one.
+    expect(only('St. 8, Nordheim', ['Steinweg'])).toBe('house');
+    expect(only('H. Weg 8, Nordheim', ['Hoher Weg'])).toBe('house');
     expect(where('Auf d. Berg 3')).toBe('town');
     // No such street here, and the town is another: no slip of anybody's.
     expect(where('Fremde Gasse 3, 44135 Weitweg')).toBe('place');
@@ -264,6 +284,39 @@ describe('what is asked back (R-78)', () => {
     ['nothing like it', 'Kurze Gasse 5, Nordheim', []],
   ])('%s', (_, raw, want) => {
     expect(asked(raw)).toEqual(want);
+  });
+  it('asks back nothing that is not found when taken, and no house twice', () => {
+    const ask = (raw: string, list: typeof rows, o = outlines) => {
+      const a = parseAddress(raw)!;
+      return suggestAddresses(a, list, o);
+    };
+    // One number twice in a town, far apart.
+    const twice = [
+      at('Doppelweg', '1', 7.81, 51.71),
+      at('Doppelweg', '1', 7.812, 51.713),
+    ];
+    expect(ask('Doppelweg 1', twice)).toEqual([]);
+    const letters = [
+      at('Hauptstraße', '27a', 7.81, 51.71),
+      at('Hauptstraße', '27 A', 7.81, 51.71),
+    ];
+    expect(ask('Hauptstr. 27a', letters)).toEqual([
+      'Hauptstraße 27a, Nordheim',
+    ]);
+    // A territory with no town, only its number.
+    const numbered = [{ ...outlines[0], label: 'N-12' }];
+    expect(ask('Hauptstr. 5', [rows[0]], numbered)).toEqual([]);
+  });
+  it('knows the postcodes of a town by many of them only', () => {
+    const many = (n: number, code = '59000') =>
+      Array.from(
+        { length: n },
+        (_, i) => parseAddress(`Weg ${i + 1}, ${code} Nordheim`)!,
+      );
+    expect(regionOf('nordheim', many(4))).toBeNull();
+    expect(regionOf('nordheim', many(5))).toBe('59');
+    expect(regionOf('nordheim', [...many(5), ...many(5, '44000')])).toBeNull();
+    expect(regionOf('suedstadt', many(9))).toBeNull();
   });
   it('what it asks back is found when taken', () => {
     for (const s of [

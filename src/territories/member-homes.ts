@@ -238,6 +238,32 @@ export function strangers(addresses: ParsedAddress[]): Set<ParsedAddress> {
   return out;
 }
 
+/** People enough for what they have in common to tell of none of them. */
+const MANY = 5;
+
+/**
+ * The postcode region («59») of a town, by most of the addresses in it — for
+ * the check anybody may ask, so only from many: what one card says must not
+ * change the answer to somebody else.
+ */
+export function regionOf(
+  town: string | null,
+  addresses: ParsedAddress[],
+): string | null {
+  const count = new Map<string, number>();
+  let all = 0;
+  for (const a of addresses) {
+    if (!a.code || !town || a.town?.split('-')[0] !== town.split('-')[0]) {
+      continue;
+    }
+    all++;
+    const region = a.code.slice(0, 2);
+    count.set(region, (count.get(region) ?? 0) + 1);
+  }
+  const most = [...count].sort((a, b) => b[1] - a[1])[0];
+  return most && most[1] >= MANY && most[1] * 2 > all ? most[0] : null;
+}
+
 export function locate(
   address: ParsedAddress,
   registry: Map<string, RegistryAddress[]>,
@@ -269,6 +295,8 @@ export function locate(
   return own.every((p) => dist(p, own[0]) <= SAME_PLACE_M) ? own[0] : 'place';
 }
 
+const KIND = /(?:strasse|weg|platz|ring|allee|gasse|hof|damm|ufer)$/;
+
 /** «Auf d. Berg» → auf, d., berg: the words, a dot kept where one is shortened. */
 const streetWords = (s: string) =>
   plain(s)
@@ -279,7 +307,8 @@ const streetWords = (s: string) =>
 /**
  * Which of the registry's streets a written one means: the same key, or — if
  * a word is shortened with a dot («Auf d. Berg») — those that say the same
- * word for word. More than one is for `locate` to refuse.
+ * word for word. Two that do are none, whichever has a house of that number;
+ * so is too little written to go by («H. Weg», «St.»).
  */
 export function streetsOf(
   address: ParsedAddress,
@@ -290,6 +319,8 @@ export function streetsOf(
   }
   const words = streetWords(address.written);
   if (!words.some((w) => w.endsWith('.'))) return [address.street];
+  const said = words.filter((w) => !KIND.test(w)).join('');
+  if (said.replace(/\./g, '').length < 3) return [address.street];
   const same = official.filter((s) => {
     const o = streetWords(s);
     return (
@@ -299,7 +330,8 @@ export function streetsOf(
       )
     );
   });
-  return same.length ? [...new Set(same.map(streetName))] : [address.street];
+  const keys = [...new Set(same.map(streetName))];
+  return keys.length === 1 ? keys : [address.street];
 }
 
 /** «Мюллер» and «Мюллера», «Лесной» and «Лесная», «Ковальский» and «Ковальская». */
@@ -338,7 +370,6 @@ function apart(a: string, b: string, most: number): number {
 const allowed = (s: string) => (s.length >= 10 ? 2 : s.length >= 5 ? 1 : 0);
 /** Our towns are a handful, so a name may be further off and still be one of them. */
 const allowedTown = (s: string) => (s.length >= 5 ? 2 : 1);
-const KIND = /(?:strasse|weg|platz|ring|allee|gasse|hof|damm|ufer)$/;
 
 /**
  * Streets a mistyped one may mean, the likeliest first: the word «Straße»
@@ -409,10 +440,20 @@ export function suggestAddresses(
       return apart(town, name, allowedTown(name)) <= allowedTown(name);
     });
   }
-  const out = fits.map((p) => {
+  // Only what is found when taken; the same house once, however its letter
+  // is written.
+  const registry = registryIndex(rows);
+  const out = new Map<string, string>();
+  for (const p of fits) {
+    const number = p.r.number.replace(/\s+/g, '');
     const code =
       address.code && town && isOf(p.label, town) ? `${address.code} ` : '';
-    return `${p.r.street} ${p.r.number.replace(/\s+/g, '')}, ${code}${p.town}`;
-  });
-  return [...new Set(out)].slice(0, 3);
+    const text = `${p.r.street} ${number}, ${code}${p.town}`;
+    const again = parseAddress(text);
+    if (again && typeof locate(again, registry, outlines) !== 'string') {
+      const key = text.toLowerCase();
+      if (!out.has(key)) out.set(key, text);
+    }
+  }
+  return [...out.values()].slice(0, 3);
 }
