@@ -374,6 +374,16 @@ describe('member homes (real database)', () => {
       await h.as('servant').get(await url(n));
       expect([n, await views(n)]).toEqual([n, 1]);
     }
+    // The elders' feed of changes says nothing of it: a look is no change,
+    // and most of its readers may not know what was looked at.
+    const feed = await h.as('elder').get('/activity-feed?limit=100');
+    expect(feed.status).toBe(200);
+    const looked = [me, await idOf('Далёкий'), await idOf('Тихий')];
+    expect(
+      feed.body.items.filter((x: { targetId: string }) =>
+        looked.includes(x.targetId),
+      ),
+    ).toEqual([]);
     // Somebody of another congregation is not there at all.
     const [{ id: foreign }] = await h.sql<{ id: string }>(
       `INSERT INTO congregations (name, country, language) VALUES ('Чужое', 'DE', 'de') RETURNING id`,
