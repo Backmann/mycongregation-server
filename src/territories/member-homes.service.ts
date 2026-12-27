@@ -9,16 +9,21 @@ import type { AuthenticatedUser } from '../auth/decorators/current-user.decorato
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { TerritoryAccessService } from './territory-access.service';
 import { metresToOutline } from './geometry';
+import type { Pt } from './split';
 import {
   EDGE_M,
+  likelyStreets,
   locate,
   parseAddress,
   registryIndex,
   strangers,
   streetName,
+  streetsOf,
+  suggestAddresses,
+  surnameStem,
   type NotPlaced,
-  type ParsedAddress,
   type RegistryAddress,
+  type TownOutline,
 } from './member-homes';
 
 export interface MemberHomes {
@@ -29,6 +34,12 @@ export interface MemberHomes {
   /** How many have no address on the card, or asked not to be shown. */
   withoutAddress: number;
 }
+
+/** `off`: no registry here, nothing to say. */
+export type AddressCheck =
+  | { state: 'off' }
+  | { state: 'found' }
+  | { state: 'unknown'; why: NotPlaced; suggestions: string[] };
 
 /** A house on the drawn line itself is of both territories. */
 const ON_LINE_M = 2;
@@ -80,20 +91,92 @@ export class MemberHomesService {
   ) {}
 
   /**
-   * The registry's own spellings of the streets written. The registry has
-   * some hundred thousand houses but only a few thousand streets, so the
-   * comparing is done on those and the houses are picked by the database.
+   * The registry's own spellings of the streets. It has some hundred thousand
+   * houses but only a few thousand streets, so the comparing is done on those
+   * and the houses are picked by the database.
    */
-  private async streets(
-    tenantId: string,
-    written: { address: ParsedAddress | null }[],
-  ): Promise<string[]> {
-    const wanted = new Set(written.map((w) => w.address?.street));
+  private async officialStreets(tenantId: string): Promise<string[]> {
     const rows: { street: string }[] = await this.db.query(
       `SELECT DISTINCT street FROM map_addresses WHERE congregation_id = $1`,
       [tenantId],
     );
-    return rows.map((r) => r.street).filter((s) => wanted.has(streetName(s)));
+    return rows.map((r) => r.street);
+  }
+
+  private housesOf(
+    tenantId: string,
+    numbers: string[],
+    streets: string[],
+  ): Promise<RegistryAddress[]> {
+    if (!numbers.length || !streets.length) return Promise.resolve([]);
+    return this.db.query(
+      `SELECT lon, lat, number, street FROM map_addresses
+        WHERE congregation_id = $1 AND street = ANY($3)
+          AND lower(replace(number, ' ', '')) = ANY($2)
+        ORDER BY oid`,
+      [tenantId, numbers, streets],
+    );
+  }
+
+  /** The territories in use, by the town each is of. */
+  private async outlines(tenantId: string): Promise<TownOutline[]> {
+    return (
+      await this.territories.find({
+        where: { congregationId: tenantId, archivedAt: IsNull() },
+      })
+    ).map((t) => ({ label: t.locality ?? t.number, geometry: t.geometry }));
+  }
+
+  /**
+   * Is this address found, asked while it is being typed (R-78, 27 December
+   * 2026) — on a card, and by the person himself in «Мои контакты». Any
+   * address may be saved all the same. The registry is public and nothing is
+   * said of anybody: no names, no «somebody lives there». Nothing is written.
+   */
+  async check(user: AuthenticatedUser, raw: string): Promise<AddressCheck> {
+    const tenantId = user.congregationId;
+    const [official, towns] = await Promise.all([
+      this.officialStreets(tenantId),
+      this.outlines(tenantId),
+    ]);
+    if (!official.length || !towns.length) return { state: 'off' };
+    const address = parseAddress(raw);
+    if (!address) return { state: 'unknown', why: 'address', suggestions: [] };
+    const others = (await this.cards(tenantId)).flatMap((p) => {
+      const a = p.address?.trim() ? parseAddress(p.address) : null;
+      return a ? [a] : [];
+    });
+    address.streets = streetsOf(address, official);
+    const likely = likelyStreets(address, official);
+    const rows = await this.housesOf(tenantId, [address.number], likely);
+    const why = strangers([...others, address]).has(address)
+      ? 'place'
+      : locate(address, registryIndex(rows), towns);
+    if (typeof why !== 'string') return { state: 'found' };
+    const order = new Map(likely.map((s, i) => [s, i]));
+    return {
+      state: 'unknown',
+      why,
+      suggestions: suggestAddresses(
+        address,
+        [...rows].sort((a, b) => order.get(a.street)! - order.get(b.street)!),
+        towns,
+      ),
+    };
+  }
+
+  /** The cards the map speaks of: active, no students. */
+  private async cards(tenantId: string): Promise<Publisher[]> {
+    return (
+      await this.publishers.find({
+        where: {
+          congregationId: tenantId,
+          isActive: true,
+          appointment: Not(PublisherAppointment.STUDENT),
+        },
+        order: { lastName: 'ASC', firstName: 'ASC' },
+      })
+    ).filter((p) => p.status !== PublisherStatus.INACTIVE);
   }
 
   async homes(user: AuthenticatedUser): Promise<MemberHomes> {
@@ -224,16 +307,7 @@ export class MemberHomesService {
   }
 
   private async placed(tenantId: string): Promise<MemberHomes> {
-    const all = (
-      await this.publishers.find({
-        where: {
-          congregationId: tenantId,
-          isActive: true,
-          appointment: Not(PublisherAppointment.STUDENT),
-        },
-        order: { lastName: 'ASC', firstName: 'ASC' },
-      })
-    ).filter((p) => p.status !== PublisherStatus.INACTIVE);
+    const all = await this.cards(tenantId);
 
     // Whoever asked to be left out is counted with those without an address:
     // the count alone must not tell who asked.
@@ -243,25 +317,26 @@ export class MemberHomesService {
       .map((p) => ({
         id: p.id,
         name: `${p.firstName} ${p.lastName}`.trim(),
+        surname: surnameStem(p.lastName),
         address: parseAddress(p.address!),
       }));
-    const numbers = [
-      ...new Set(written.flatMap((w) => (w.address ? [w.address.number] : []))),
-    ];
-    const rows: RegistryAddress[] = numbers.length
-      ? await this.db.query(
-          `SELECT lon, lat, number, street FROM map_addresses
-            WHERE congregation_id = $1 AND street = ANY($3)
-              AND lower(replace(number, ' ', '')) = ANY($2)
-            ORDER BY oid`,
-          [tenantId, numbers, await this.streets(tenantId, written)],
-        )
-      : [];
-    const towns = (
-      await this.territories.find({
-        where: { congregationId: tenantId, archivedAt: IsNull() },
-      })
-    ).map((t) => ({ label: t.locality ?? t.number, geometry: t.geometry }));
+    const official = await this.officialStreets(tenantId);
+    const wanted = new Set<string>();
+    for (const { address } of written) {
+      if (!address) continue;
+      address.streets = streetsOf(address, official);
+      address.streets.forEach((s) => wanted.add(s));
+    }
+    const rows = await this.housesOf(
+      tenantId,
+      [
+        ...new Set(
+          written.flatMap((w) => (w.address ? [w.address.number] : [])),
+        ),
+      ],
+      official.filter((s) => wanted.has(streetName(s))),
+    );
+    const towns = await this.outlines(tenantId);
     const registry = registryIndex(rows);
     const strange = strangers(
       written.flatMap((w) => (w.address ? [w.address] : [])),
@@ -269,12 +344,35 @@ export class MemberHomesService {
 
     const homes = new Map<string, MemberHomes['homes'][number]>();
     const notFound: MemberHomes['notFound'] = [];
-    for (const { id, name, address } of written) {
-      const at = !address
-        ? 'address'
-        : strange.has(address)
-          ? 'place'
-          : locate(address, registry, towns);
+    const found = written.map((w) => ({
+      ...w,
+      at: !w.address
+        ? ('address' as const)
+        : strange.has(w.address)
+          ? ('place' as const)
+          : locate(w.address, registry, towns),
+    }));
+    // «Musterstr. 5» with no town, and another of the same surname in that
+    // very street and house, found by his whole address: one family, one
+    // home. All such must agree; anything less stays not found.
+    const familyAt = (w: (typeof found)[number]): Pt | null => {
+      if (w.at !== 'town' || !w.address || w.address.code) return null;
+      const { street, number } = w.address;
+      const homes = found.flatMap((o) =>
+        typeof o.at !== 'string' &&
+        o.surname === w.surname &&
+        o.address?.street === street &&
+        o.address.number === number
+          ? [o.at]
+          : [],
+      );
+      return homes.length && homes.every((h) => h.join() === homes[0].join())
+        ? homes[0]
+        : null;
+    };
+    for (const w of found) {
+      const { id, name } = w;
+      const at = familyAt(w) ?? w.at;
       if (typeof at === 'string') {
         notFound.push({ id, name, why: at });
         continue;

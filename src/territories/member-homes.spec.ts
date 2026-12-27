@@ -1,4 +1,13 @@
-import { locate, parseAddress, registryIndex, strangers } from './member-homes';
+import {
+  likelyStreets,
+  locate,
+  parseAddress,
+  registryIndex,
+  strangers,
+  streetsOf,
+  suggestAddresses,
+  surnameStem,
+} from './member-homes';
 import type { TerritoryGeometry } from '../entities/territory.entity';
 
 const square = (lon: number, lat: number, size = 0.02): TerritoryGeometry => ({
@@ -40,6 +49,10 @@ describe('parseAddress', () => {
     ['59000 Nordheim / Am Weg 12', 'amweg', '12', 'nordheim'],
     ['Am Weg 12', 'amweg', '12', null],
     ['Straße des 17. Juni 5, Dorf', 'strassedes17juni', '5', 'dorf'],
+    // The letter on the Russian keyboard; the number between commas.
+    ['Am Weg 27А, 59000 Nordheim', 'amweg', '27a', 'nordheim'],
+    ['Am Weg 27 а, 59000 Nordheim', 'amweg', '27a', 'nordheim'],
+    ['Lange Straße, 141, Nordheim 59000', 'langestrasse', '141', 'nordheim'],
   ])('%s', (raw, street, number, town) => {
     expect(parseAddress(raw)).toMatchObject({ street, number, town });
   });
@@ -157,4 +170,119 @@ it('a town of the same name in another postcode region is a stranger', () => {
     'Weg 4, Nordheim',
   ].map((x) => parseAddress(x)!);
   expect([...strangers(a)]).toEqual([a[2]]);
+});
+
+describe('a shortened street (R-78)', () => {
+  const official = [
+    'Auf dem Berg',
+    'An der Kirche',
+    'An den Kirchen',
+    'Am Bach',
+    'Albert-Schweitzer-Straße',
+  ];
+  const rows = [
+    at('Auf dem Berg', '3', 7.81, 51.71),
+    at('An der Kirche', '3', 7.81, 51.71),
+    at('An den Kirchen', '3', 7.8101, 51.71),
+    at('Albert-Schweitzer-Straße', '18', 7.812, 51.712),
+  ];
+  const where = (raw: string) => {
+    const a = parseAddress(raw)!;
+    a.streets = streetsOf(a, official);
+    return locate(a, registryIndex(rows), outlines);
+  };
+  it('is read word for word, when only one street says it', () => {
+    expect(where('Auf d. Berg 3, 59000 Nordheim')).toEqual([7.81, 51.71]);
+    expect(where('A.-Schweitzer-Str. 18, 59000 Nordheim')).toEqual([
+      7.812, 51.712,
+    ]);
+  });
+  it('is nothing when it may be two, or in no town of ours', () => {
+    expect(where('An d. K. 3, 59000 Nordheim')).toBe('house');
+    expect(where('Auf d. Berg 3, 44135 Weitweg')).toBe('place');
+    expect(where('Auf d. Berg 3')).toBe('town');
+    // Without a dot a word is a word.
+    expect(where('Auf d Berg 3, 59000 Nordheim')).toBe('house');
+    expect(where('Auf d. hohen Berg 3, 59000 Nordheim')).toBe('house');
+  });
+});
+
+describe('what is asked back (R-78)', () => {
+  const rows = [
+    at('Hauptstraße', '5', 7.81, 51.71),
+    at('Hauptstraße', '5', 7.81, 51.51),
+    at('Albert-Schweitzer-Straße', '18', 7.81, 51.71),
+    at('Feldweg', '3', 7.81, 51.76),
+    at('Musterweg', '9', 7.81, 51.71),
+  ];
+  const official = [...new Set(rows.map((r) => r.street))];
+  const asked = (raw: string) => {
+    const a = parseAddress(raw)!;
+    const likely = likelyStreets(a, official);
+    return suggestAddresses(
+      a,
+      rows.filter((r) => likely.includes(r.street) && r.number === a.number),
+      outlines,
+    );
+  };
+  it.each([
+    [
+      'no town: every one of ours',
+      'Hauptstr. 5',
+      ['Hauptstraße 5, Nordheim', 'Hauptstraße 5, Südstadt'],
+    ],
+    [
+      '«Straße» left out',
+      'Albert-Schweitzer 18, 59000 Nordheim',
+      ['Albert-Schweitzer-Straße 18, 59000 Nordheim'],
+    ],
+    [
+      'a letter off',
+      'Hauptsrtaße 5, 59001 Südstadt',
+      ['Hauptstraße 5, 59001 Südstadt'],
+    ],
+    [
+      'another kind of street',
+      'Musterstr. 9, Nordheim',
+      ['Musterweg 9, Nordheim'],
+    ],
+    [
+      'the town a letter off, its code not trusted',
+      'Hauptstr. 5, 59000 Nordhiem',
+      ['Hauptstraße 5, Nordheim'],
+    ],
+    [
+      'the town of ours, the house in the other',
+      'Musterweg 9, 59001 Südstadt',
+      ['Musterweg 9, Nordheim'],
+    ],
+    ['a town that is not ours: no question', 'Hauptstr. 5, 44135 Weitweg', []],
+    ['a house far from any territory', 'Feldweg 3', []],
+    ['nothing like it', 'Kurze Gasse 5, Nordheim', []],
+  ])('%s', (_, raw, want) => {
+    expect(asked(raw)).toEqual(want);
+  });
+  it('what it asks back is found when taken', () => {
+    for (const s of [
+      'Hauptstraße 5, Nordheim',
+      'Albert-Schweitzer-Straße 18, 59000 Nordheim',
+    ]) {
+      expect(
+        typeof locate(parseAddress(s)!, registryIndex(rows), outlines),
+      ).not.toBe('string');
+    }
+  });
+});
+
+it('one family by its surname, in both its forms', () => {
+  for (const [a, b] of [
+    ['Лесной', 'Лесная'],
+    ['Ковальский', 'Ковальская'],
+    ['Петров', 'Петрова'],
+    ['Мюллер', 'мюллер'],
+    ['Семёнов', 'Семенова'],
+  ]) {
+    expect([a, surnameStem(a)]).toEqual([a, surnameStem(b)]);
+  }
+  expect(surnameStem('Петров')).not.toBe(surnameStem('Петренко'));
 });

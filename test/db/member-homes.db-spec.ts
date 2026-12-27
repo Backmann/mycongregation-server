@@ -312,6 +312,79 @@ describe('member homes (real database)', () => {
     expect(await lines()).toBe(before + 1);
   });
 
+  it('reads an address with no town by the family in the same house (R-78)', async () => {
+    const add = async (
+      firstName: string,
+      lastName: string,
+      address: string,
+    ) => {
+      const id = await h.addPublisher({ firstName, lastName });
+      const r = await h.as('admin').patch(`/publishers/${id}`, { address });
+      expect(r.status).toBe(200);
+      return id;
+    };
+    const ids = [
+      await add('Отец', 'Лесной', 'Hauptstr. 7, 59000 Nordheim'),
+      await add('Дочь', 'Лесная', 'Hauptstraße 7'),
+      await add('Сосед', 'Другой', 'Hauptstr. 7'),
+      await add('Однофамилец', 'Лесной', 'Hauptstr. 5'),
+      await add('Дальний', 'Лесной', '44135, Hauptstr. 7'),
+    ];
+    const { body } = await h.as('servant').get('/territories/member-homes');
+    const together = body.homes.find((x: { people: { name: string }[] }) =>
+      x.people.some((p) => p.name === 'Отец Лесной'),
+    );
+    expect(together.people.map((p: { name: string }) => p.name).sort()).toEqual(
+      expect.arrayContaining(['Дочь Лесная', 'Отец Лесной']),
+    );
+    const why = (name: string) =>
+      body.notFound.find((x: { name: string }) => x.name === name)?.why;
+    expect(why('Дочь Лесная')).toBeUndefined();
+    expect(why('Сосед Другой')).toBe('town');
+    expect(why('Однофамилец Лесной')).toBe('town');
+    expect(why('Дальний Лесной')).toBe('town');
+    // The father off the map: she is not placed by what he does not show.
+    await h.sql(`UPDATE publishers SET home_off_map = true WHERE id = $1`, [
+      ids[0],
+    ]);
+    const after = await h.as('servant').get('/territories/member-homes');
+    expect(
+      after.body.notFound.find(
+        (x: { name: string }) => x.name === 'Дочь Лесная',
+      )?.why,
+    ).toBe('town');
+    await h.sql(`DELETE FROM publishers WHERE id = ANY($1)`, [ids]);
+  });
+
+  it('answers whoever types his address, and says nothing of anybody (R-78)', async () => {
+    const ask = (login: string, address: unknown) =>
+      h.as(login).post('/territories/address-check', { address });
+    const journal = async () =>
+      (
+        await h.sql<{ n: number }>(`SELECT count(*)::int AS n FROM audit_logs`)
+      )[0].n;
+    const before = await journal();
+    // Anybody signed in: it is his own address he types.
+    const ok = await ask('plain', 'Hauptstr. 5, 59000 Nordheim');
+    expect([ok.status, ok.body]).toEqual([200, { state: 'found' }]);
+    const noTown = await ask('plain', 'Hauptstr. 5');
+    expect(noTown.body.why).toBe('town');
+    expect(noTown.body.suggestions.length).toBe(2);
+    expect((await ask('plain', 'Hauptsrtaße 5, 59000 Nordheim')).body).toEqual({
+      state: 'unknown',
+      why: 'house',
+      suggestions: ['Hauptstraße 5, 59000 Nordheim'],
+    });
+    expect((await ask('plain', 'c/o Meier')).body).toEqual({
+      state: 'unknown',
+      why: 'address',
+      suggestions: [],
+    });
+    expect((await ask('plain', 'x'.repeat(301))).status).toBe(400);
+    expect((await ask('plain', undefined)).status).toBe(400);
+    expect(await journal()).toBe(before);
+  });
+
   it('tells how far the territories are from one home, and nobody else', async () => {
     const idOf = async (firstName: string) =>
       (

@@ -16,6 +16,7 @@ import {
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { Throttle } from '@nestjs/throttler';
 import { Public } from '../auth/decorators/public.decorator';
 import { TerritoryLinksService } from './territory-links.service';
 import { TerritoryNoCallsService } from './territory-no-calls.service';
@@ -27,6 +28,7 @@ import {
 import { TerritoriesService } from './territories.service';
 import { EditTerritoryDto } from './dto/card.dto';
 import { OutlineDto } from './dto/outline.dto';
+import { AddressCheckDto } from './dto/address-check.dto';
 import type { TerritoryCategory } from '../entities/territory.entity';
 import { TerritoryOutlineService } from './territory-outline.service';
 import { TerritoryReshapeService } from './territory-reshape.service';
@@ -134,6 +136,22 @@ export class TerritoriesController {
   @Get('mine')
   mine(@CurrentUser() user: AuthenticatedUser) {
     return this.given.mine(user);
+  }
+
+  /**
+   * Is an address found on the map, while it is typed — by anybody signed in,
+   * for his own (R-78). In the body, so that it is in no log of addresses
+   * asked for; twenty a minute are plenty for one hand.
+   */
+  @Post('address-check')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @Throttle({ short: { limit: 20, ttl: 60_000 } })
+  checkAddress(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: AddressCheckDto,
+  ) {
+    return this.memberHomes.check(user, dto.address);
   }
 
   /** Where the congregation's people live: the servant's alone (R-75). */
