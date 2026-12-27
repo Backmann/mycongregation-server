@@ -39,6 +39,11 @@ export interface TerritoryNear {
   people: { publisherId: string; km: number }[];
 }
 
+/** The other way round: how far the territories are from one person's home. */
+export interface HomeNear {
+  territories: { territoryId: string; km: number }[];
+}
+
 /** The same for one territory: who lives inside its outline. */
 export interface TerritoryPeople {
   /** `near`: not inside, but this is the nearest territory (a gap in the lines). */
@@ -167,12 +172,55 @@ export class MemberHomesService {
     });
     return {
       people: homes.flatMap((h) => {
-        const m = metresToOutline([h.lon, h.lat], territory.geometry);
-        // A house on the line itself is of the territory, as on its card.
-        const km = m <= ON_LINE_M ? 0 : Math.max(0.1, Math.round(m / 100) / 10);
+        const km = this.kmTo(h, territory);
         return h.people.map((p) => ({ publisherId: p.id, km }));
       }),
     };
+  }
+
+  /**
+   * The person first, then the territory (R-77, 27 December 2026): how far
+   * each is from his home, for «Выдача и приём». Empty where the home is not
+   * known, not placed, or off the map by his own wish — one answer for all
+   * of them, so that it does not tell who asked. The look is journalled in
+   * every case, for the same reason.
+   */
+  async nearHome(
+    user: AuthenticatedUser,
+    publisherId: string,
+  ): Promise<HomeNear> {
+    await this.access.mustSeeHomes(user);
+    const tenantId = user.congregationId;
+    const person = await this.publishers.findOne({
+      where: { id: publisherId, congregationId: tenantId },
+      select: { id: true },
+    });
+    if (!person) throw new NotFoundException('Publisher not found');
+    const { homes } = await this.placed(tenantId);
+    await this.audit.logViewOnce({
+      tenantId,
+      entityType: 'publisher',
+      entityId: person.id,
+      actorUserId: user.id,
+      detail: { document: 'home-near' },
+    });
+    const home = homes.find((h) => h.people.some((p) => p.id === person.id));
+    if (!home) return { territories: [] };
+    const all = await this.territories.find({
+      where: { congregationId: tenantId, archivedAt: IsNull() },
+    });
+    return {
+      territories: all.map((t) => ({
+        territoryId: t.id,
+        km: this.kmTo(home, t),
+      })),
+    };
+  }
+
+  /** To the edge; a house on the line itself is of the territory, as on its card. */
+  private kmTo(at: { lon: number; lat: number }, territory: Territory): number {
+    const m = metresToOutline([at.lon, at.lat], territory.geometry);
+    return m <= ON_LINE_M ? 0 : Math.max(0.1, Math.round(m / 100) / 10);
   }
 
   private async placed(tenantId: string): Promise<MemberHomes> {

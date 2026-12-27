@@ -16,7 +16,7 @@
 
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, LessThan, Repository } from 'typeorm';
+import { In, LessThan, Repository, Not } from 'typeorm';
 import { AuditLog } from '../entities/audit-log.entity';
 import { Publisher } from '../entities/publisher.entity';
 import { ServiceReport } from '../entities/service-report.entity';
@@ -51,6 +51,14 @@ export interface ActivityFeedResponse {
 
 const MONITORED_ENTITY_TYPES = ['publisher', 'service_report'];
 
+/**
+ * What changed, not who looked (27 December 2026): a look at a card's
+ * records, an export, a refusal read here as «card changed» — untrue, and
+ * told to elders who may not see what was looked at. Those are the
+ * journal's, which only administrators read.
+ */
+const NOT_CHANGES = ['VIEW', 'DOWNLOAD', 'DENY'];
+
 @Injectable()
 export class ActivityFeedService {
   constructor(
@@ -72,6 +80,7 @@ export class ActivityFeedService {
     const where: any = {
       congregationId,
       entityType: In(MONITORED_ENTITY_TYPES),
+      action: Not(In(NOT_CHANGES)),
     };
     if (opts.before) {
       where.createdAt = LessThan(new Date(opts.before));
