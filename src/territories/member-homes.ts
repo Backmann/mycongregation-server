@@ -206,6 +206,10 @@ export function registryIndex(
   return out;
 }
 
+/** Written as a town of ours is. */
+export const isOurTown = (town: string, outlines: TownOutline[]) =>
+  outlines.some((o) => isOf(o.label, town));
+
 /** A town of ours, or a slip of the pen away from one. */
 const anyOf = (outlines: TownOutline[], town: string) =>
   outlines.some((o) => {
@@ -247,15 +251,15 @@ const MANY = 5;
  * change the answer to somebody else.
  */
 export function regionOf(
-  town: string | null,
+  /** Left out: of the congregation's addresses altogether. */
+  town: string | null | undefined,
   addresses: ParsedAddress[],
 ): string | null {
   const count = new Map<string, number>();
   let all = 0;
   for (const a of addresses) {
-    if (!a.code || !town || a.town?.split('-')[0] !== town.split('-')[0]) {
-      continue;
-    }
+    if (!a.code || town === null) continue;
+    if (town && a.town?.split('-')[0] !== town.split('-')[0]) continue;
     all++;
     const region = a.code.slice(0, 2);
     count.set(region, (count.get(region) ?? 0) + 1);
@@ -304,34 +308,62 @@ const streetWords = (s: string) =>
     .split(/[\s-]+/)
     .filter(Boolean);
 
+/** Words that say nothing of which street it is. */
+const FILLER = new Set(
+  'am an auf bei beim das dem den der des die hinter im in ober unter vom von vor zu zum zur'.split(
+    ' ',
+  ),
+);
+
 /**
  * Which of the registry's streets a written one means: the same key, or — if
- * a word is shortened with a dot («Auf d. Berg») — those that say the same
- * word for word. Two that do are none, whichever has a house of that number;
- * so is too little written to go by («H. Weg», «St.»).
+ * a word is shortened with a dot («Auf d. Berg») — the one that says the same
+ * word for word. None when another could be meant as well, whichever has a
+ * house of that number, or when no telling word has three letters («Im H.»).
  */
 export function streetsOf(
   address: ParsedAddress,
   official: string[],
 ): string[] {
-  if (official.some((s) => streetName(s) === address.street)) {
-    return [address.street];
-  }
+  const own = [address.street];
   const words = streetWords(address.written);
-  if (!words.some((w) => w.endsWith('.'))) return [address.street];
-  const said = words.filter((w) => !KIND.test(w)).join('');
-  if (said.replace(/\./g, '').length < 3) return [address.street];
+  if (!words.some((w) => w.endsWith('.'))) return own;
+  const exact = official.filter((s) => streetName(s) === address.street);
+  // «Dr.-Muster-Straße» is spelled with its dot.
+  const dots = words.filter((w) => w.endsWith('.'));
+  if (exact.some((s) => dots.every((w) => streetWords(s).includes(w)))) {
+    return own;
+  }
+  // However the words are run together: «Ham. Str.» may be Hammonstraße too.
+  const loose = new RegExp(
+    `^${words
+      .map((w) => {
+        const letters = w.replace(/[^\p{L}\p{N}]/gu, '');
+        return w.endsWith('.') ? `${letters}.*` : letters;
+      })
+      .join('')}$`,
+    'u',
+  );
+  const may = new Set(official.map(streetName).filter((k) => loose.test(k)));
+  if (may.size > 1) return [];
+  if (exact.length) return own;
   const same = official.filter((s) => {
     const o = streetWords(s);
     return (
       o.length === words.length &&
-      words.every((w, i) =>
-        w.endsWith('.') ? o[i].startsWith(w.slice(0, -1)) : o[i] === w,
+      words.every((w, n) =>
+        w.endsWith('.') ? o[n].startsWith(w.slice(0, -1)) : o[n] === w,
+      ) &&
+      words.some(
+        (w, n) =>
+          !FILLER.has(o[n]) &&
+          !KIND.test(w) &&
+          w.replace(/\./g, '').length >= 3,
       )
     );
   });
   const keys = [...new Set(same.map(streetName))];
-  return keys.length === 1 ? keys : [address.street];
+  return keys.length === 1 ? keys : own;
 }
 
 /** «Мюллер» and «Мюллера», «Лесной» and «Лесная», «Ковальский» and «Ковальская». */
@@ -341,7 +373,7 @@ export const surnameStem = (s: string) =>
     .normalize('NFC')
     .replace(/ё/g, 'е')
     .replace(/[\s-]+/g, '-')
-    .replace(/(?:ий|ый|ой|ая|яя|а|я)$/u, '');
+    .replace(/(?<=..)(?:ий|ый|ой|ая|яя|а|я)$/u, '');
 
 /** How many letters to change, add, drop or swap; stops counting past `most`. */
 function apart(a: string, b: string, most: number): number {
@@ -368,8 +400,8 @@ function apart(a: string, b: string, most: number): number {
 }
 
 const allowed = (s: string) => (s.length >= 10 ? 2 : s.length >= 5 ? 1 : 0);
-/** Our towns are a handful, so a name may be further off and still be one of them. */
-const allowedTown = (s: string) => (s.length >= 5 ? 2 : 1);
+/** A slip in a town's name: one, or two in a long one; Hagen is not Ahlen. */
+const allowedTown = (s: string) => (s.length >= 8 ? 2 : 1);
 
 /**
  * Streets a mistyped one may mean, the likeliest first: the word «Straße»
@@ -451,7 +483,7 @@ export function suggestAddresses(
     const text = `${p.r.street} ${number}, ${code}${p.town}`;
     const again = parseAddress(text);
     if (again && typeof locate(again, registry, outlines) !== 'string') {
-      const key = text.toLowerCase();
+      const key = `${streetName(p.r.street)}|${number.toLowerCase()}|${p.town}`;
       if (!out.has(key)) out.set(key, text);
     }
   }

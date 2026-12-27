@@ -12,6 +12,7 @@ import { metresToOutline } from './geometry';
 import type { Pt } from './split';
 import {
   EDGE_M,
+  isOurTown,
   likelyStreets,
   locate,
   parseAddress,
@@ -155,11 +156,19 @@ export class MemberHomesService {
     if (!address) return { state: 'unknown', why: 'address', suggestions: [] };
     // «57577 Hamm» is another town of that name; the postcode then goes out
     // of the question asked back.
-    const region = address.code
-      ? regionOf(address.town, await this.visibleAddresses(tenantId))
-      : null;
-    const elsewhere = !!region && address.code!.slice(0, 2) !== region;
-    if (elsewhere) address.code = null;
+    let elsewhere = false;
+    if (address.code && address.town) {
+      const all = await this.visibleAddresses(tenantId);
+      const code = address.code.slice(0, 2);
+      const region = regionOf(address.town, all);
+      elsewhere = !!region && code !== region;
+      if (elsewhere) address.code = null;
+      // «73430 Aalen» is no slip for Ahlen: nothing to ask back.
+      const ours = regionOf(undefined, all);
+      if (!isOurTown(address.town, towns) && ours && code !== ours) {
+        return { state: 'unknown', why: 'place', suggestions: [] };
+      }
+    }
     address.streets = streetsOf(address, official);
     const likely = likelyStreets(address, official);
     const rows = await this.housesOf(tenantId, [address.number], likely);
@@ -366,30 +375,45 @@ export class MemberHomesService {
           ? ('place' as const)
           : locate(w.address, registry, towns),
     }));
+    const kin = all
+      .filter((p) => p.address?.trim())
+      .map((p) => ({
+        id: p.id,
+        surname: surnameStem(p.lastName),
+        address: parseAddress(p.address!),
+      }));
     // «Musterstr. 5» with no town, and another of the same surname in that
     // very street and house, found by his whole address: one family, one
     // home. All such must agree; anything less stays not found.
     const familyAt = (w: (typeof found)[number]): Pt | null => {
       if (w.at !== 'town' || !w.address || w.address.code) return null;
       const { street, number } = w.address;
-      // Whoever of the name has it in a town, found or not: one who lives in
-      // another «Musterstr. 5» leaves it open which of the two is meant.
-      const kin = found.filter(
-        (o) =>
-          o !== w &&
-          o.surname === w.surname &&
-          o.address?.street === street &&
-          o.address.number === number &&
-          (o.address.town || o.address.code),
+      const homes = found.flatMap((o) =>
+        typeof o.at !== 'string' &&
+        o.surname === w.surname &&
+        o.address?.street === street &&
+        o.address.number === number
+          ? [o.at]
+          : [],
       );
-      const homes = kin.flatMap((o) =>
-        typeof o.at === 'string' ? [] : [o.at],
-      );
-      return homes.length === kin.length &&
-        homes.length &&
-        homes.every((h) => h.join() === homes[0].join())
-        ? homes[0]
-        : null;
+      const home = homes[0]?.join();
+      if (!home || homes.some((h) => h.join() !== home)) return null;
+      // Anybody else of the name with a house of that number, or an address
+      // nobody can read, leaves it open which of them she lives with —
+      // whether or not he is shown himself.
+      const open = kin.some((o) => {
+        if (o.id === w.id || o.surname !== w.surname) return false;
+        if (!o.address) return true;
+        if (o.address.number !== number) return false;
+        const at = found.find((f) => f.id === o.id)?.at;
+        if (at && typeof at !== 'string') return at.join() !== home;
+        return !(
+          o.address.street === street &&
+          !o.address.town &&
+          !o.address.code
+        );
+      });
+      return open ? null : homes[0];
     };
     for (const w of found) {
       const { id, name } = w;

@@ -217,7 +217,31 @@ describe('a shortened street (R-78)', () => {
     expect(only('Kirchw. 8, Nordheim', ['Kirchwiese', 'Kirchweg'])).toBe(
       'house',
     );
+    // Run together or not, two may be meant.
+    expect(
+      only('Ham. Str. 8, Nordheim', ['Hammer Straße', 'Hammonstraße']),
+    ).toBe('house');
+    expect(
+      only('Berg. Str. 8, Nordheim', ['Bergstraße', 'Bergische Straße']),
+    ).toBe('house');
+    expect(only('Berg. Str. 8, Nordheim', ['Bergstraße'])).toEqual([
+      7.81, 51.71,
+    ]);
+    expect(
+      only('Dr. Muster Str. 8, Nordheim', [
+        'Dr.-Muster-Straße',
+        'Dr.-A.-Muster-Straße',
+      ]),
+    ).toEqual([7.81, 51.71]);
     // Too little to go by, even for one.
+    for (const [raw, street] of [
+      ['Im H. 8', 'Im Hagen'],
+      ['In d. A. 8', 'In der Aue'],
+      ['Auf d. B. 8', 'Auf dem Berg'],
+      ['Unter d. L. 8', 'Unter den Linden'],
+    ]) {
+      expect([raw, only(`${raw}, Nordheim`, [street])]).toEqual([raw, 'house']);
+    }
     expect(only('St. 8, Nordheim', ['Steinweg'])).toBe('house');
     expect(only('H. Weg 8, Nordheim', ['Hoher Weg'])).toBe('house');
     expect(where('Auf d. Berg 3')).toBe('town');
@@ -303,6 +327,11 @@ describe('what is asked back (R-78)', () => {
     expect(ask('Hauptstr. 27a', letters)).toEqual([
       'Hauptstraße 27a, Nordheim',
     ]);
+    const spelt = [
+      at('Hauptstraße', '5', 7.81, 51.71),
+      at('Hauptstrasse', '5', 7.81, 51.71),
+    ];
+    expect(ask('Hauptstr. 5', spelt)).toHaveLength(1);
     // A territory with no town, only its number.
     const numbered = [{ ...outlines[0], label: 'N-12' }];
     expect(ask('Hauptstr. 5', [rows[0]], numbered)).toEqual([]);

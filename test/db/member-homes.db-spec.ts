@@ -349,6 +349,18 @@ describe('member homes (real database)', () => {
         ?.why,
     ).toBe('town');
     await h.sql(`DELETE FROM publishers WHERE id = $1`, [far]);
+    // However he wrote the street, and whether or not it can be read.
+    for (const a of ['Hauptst. 7, 44135 Weitweg', 'Weitweg, bei Meier']) {
+      const odd = await add('Другой', 'Лесной', a);
+      const again = await h.as('servant').get('/territories/member-homes');
+      expect([
+        a,
+        again.body.notFound.find(
+          (x: { name: string }) => x.name === 'Дочь Лесная',
+        )?.why,
+      ]).toEqual([a, 'town']);
+      await h.sql(`DELETE FROM publishers WHERE id = $1`, [odd]);
+    }
     // Nor is one placed who has written another postcode, and no town.
     const code = await add('Дальний', 'Лесной', '44135, Hauptstr. 7');
     const third = await h.as('servant').get('/territories/member-homes');
