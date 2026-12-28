@@ -18,6 +18,7 @@ import { ServiceGroup } from '../entities/service-group.entity';
 import { UserRole } from '../common/enums/user-role.enum';
 import { PioneerType } from '../common/enums/pioneer-type.enum';
 import { refusal } from '../common/errors/refusal';
+import { MERGE_FINAL } from '../audit-log/journal.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { UsersService } from '../users/users.service';
 import { PublishersService } from './publishers.service';
@@ -582,10 +583,47 @@ export class CardMergeService {
     return { restoredId: rec.rec.mergedId, notReturned };
   }
 
-  /** Thirty days on, a merge is final and its record goes. */
+  /**
+   * Thirty days on, a merge is final and its record goes — the duplicate's
+   * whole card with it. Which card it was stays in the journal, by its id
+   * and name, or the kept card would lose half of its history that night
+   * (R-03). One record that cannot be read, or cannot go, holds back no
+   * other: the promise is thirty days for each.
+   */
   async expire(now: Date = new Date()): Promise<number> {
-    const r = await this.merges.delete({ expiresAt: LessThan(now) });
-    return r.affected ?? 0;
+    const gone = await this.merges.find({
+      where: { expiresAt: LessThan(now) },
+    });
+    let done = 0;
+    for (const rec of gone) {
+      try {
+        // The record goes first and comes back if the line is not written;
+        // written first, a record that would not go left a line every night.
+        await this.merges.manager.transaction(async (m) => {
+          const left = await m.delete(PublisherMerge, { id: rec.id });
+          if (!left.affected || rec.undoneAt !== null) return;
+          const payload: Partial<MergePayload> | null = this.readPayload(rec);
+          await this.auditLog.logRawUpdate({
+            tenantId: rec.congregationId,
+            entityType: 'publisher',
+            entityId: rec.keptId,
+            actorUserId: null,
+            subjectId: null,
+            changedFields: [MERGE_FINAL],
+            before: {},
+            after: {
+              [MERGE_FINAL]: String(payload?.mergedRow?.['display_name'] ?? ''),
+              mergedId: rec.mergedId,
+              closedUserId: payload?.accounts?.closedUserId ?? null,
+            },
+          });
+        });
+        done += 1;
+      } catch (e) {
+        this.logger.error(`merge ${rec.id} did not expire: ${String(e)}`);
+      }
+    }
+    return done;
   }
 
   /** Cards merged into this one, still on record — for its history. */

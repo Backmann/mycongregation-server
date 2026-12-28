@@ -8,6 +8,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -17,7 +18,7 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { UserRole } from '../common/enums/user-role.enum';
 import { TenantId } from '../common/decorators/tenant-id.decorator';
-import { JournalService } from './journal.service';
+import { CURSOR, JournalService } from './journal.service';
 
 export class ListJournalDto {
   @IsOptional()
@@ -27,8 +28,9 @@ export class ListJournalDto {
   @Max(200)
   limit?: number;
 
+  /** The cursor a page came with; an ISO moment is understood too. */
   @IsOptional()
-  @IsISO8601()
+  @Matches(CURSOR)
   before?: string;
 
   @IsOptional()
@@ -95,6 +97,18 @@ export class ListJournalDto {
 @Roles(UserRole.ADMIN)
 export class JournalController {
   constructor(private readonly journal: JournalService) {}
+
+  /** Who changed anything — the choices of «Кто менял». */
+  @Get('authors')
+  authors(@TenantId() tenantId: string) {
+    return this.journal.authors(tenantId);
+  }
+
+  /** Whose history can be asked for: those who left as well. */
+  @Get('people')
+  people(@TenantId() tenantId: string) {
+    return this.journal.people(tenantId);
+  }
 
   @Get()
   list(
