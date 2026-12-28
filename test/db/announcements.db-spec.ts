@@ -341,9 +341,9 @@ describe('announcements (real database)', () => {
     // week of 2020-01-06 ended 2020-01-12 — gone.
     const before = rule.keptFrom('2020-03-08');
     expect(await rule.count(h.db, tenant, before)).toBe(1);
-    // Counting only until switched on (retention.service.ts).
-    expect(rule.apply).toBeUndefined();
-    expect(await deleteAnnouncementsBefore(h.db, tenant, before)).toBe(1);
+    // Switched on 28 December 2026: the night removes what was counted.
+    expect(rule.apply).toBe(deleteAnnouncementsBefore);
+    expect(await rule.apply!(h.db, tenant, before)).toBe(1);
     const left = await h.sql<{ id: string }>(
       `SELECT id FROM meeting_announcements WHERE id = ANY($1)`,
       [[old, kept]],

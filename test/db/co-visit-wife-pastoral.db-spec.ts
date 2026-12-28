@@ -329,7 +329,10 @@ describe('the wife who stays at home, and calls for elders (real database)', () 
       .get(`/co-visit-items/publication?specialEventId=${alone}`)
       .expect(200);
     expect(full.body.eldersOnly).toBe(0);
-    expect(JSON.stringify(full.body)).toContain('Петровых');
+    // The message as it will arrive: an elder's own call, the family unnamed
+    // even here — it is read on a locked screen (28 December 2026).
+    expect(JSON.stringify(full.body)).toContain('Лаптев');
+    expect(JSON.stringify(full.body)).not.toContain('Петровых');
 
     // Who went on which call is not in the rotation he reads either.
     const stats = await h
