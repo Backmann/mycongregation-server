@@ -367,6 +367,13 @@ async function main() {
       console.log(l);
     };
     for (const rule of RETENTION_RULES) {
+      // Counted rules act by their own statement and are not listed row by
+      // row: said by number, so that «clean» never hides them.
+      if (rule.kind === 'counted' && rule.apply) {
+        const from = rule.keptFrom(today);
+        const n = await rule.count(ds, c.id, from);
+        if (n) say(`  ${rule.key}: ${n} — срок до ${from} (только число)`);
+      }
       if (rule.kind === 'counted' || !rule.on) continue;
       // Rules switched on since (December 2026) are listed by their entity.
       const table = TABLE[rule.key] || ds.getMetadata(rule.entity).tableName;

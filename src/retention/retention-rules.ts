@@ -73,8 +73,8 @@ import { VisitingSpeaker } from '../entities/visiting-speaker.entity';
  * which date on. Records that will leave the server altogether (S-21, the
  * elders' meetings) are not here: they move to the elders' own devices.
  *
- * For now the rules only COUNT (see RetentionService.preview). Nothing is
- * deleted until the counts have been looked at on the live data.
+ * A rule begins by only COUNTING (RetentionService.preview) and is switched
+ * on, one by one, once its counts have been looked at on the live data.
  */
 export type RetentionKeep = { months?: number; days?: number };
 
@@ -166,22 +166,55 @@ export interface CountedRule {
 
 export type RetentionRule = DatedRule | SoftDeletedRule | CountedRule;
 
-/** Announcements of weeks before `before`: the removal, every night. */
+/**
+ * An event that has not passed yet stands behind this source key
+ * («convention:ahead:<id>», «rule:assembly_screens:<id>.midweek»).
+ */
+const EVENT_AHEAD = (key: string) =>
+  `EXISTS (SELECT 1 FROM special_events e
+     WHERE e.congregation_id = $1 AND e.deleted_at IS NULL
+       AND coalesce(e.end_date, e.date) >= $2::date
+       AND position(e.id::text in ${key}) > 0)`;
+
+/**
+ * Announcements of weeks before `before`: the removal, every night.
+ *
+ * The words go; that they were said does not, while their event is still
+ * ahead: an assembly announced early or postponed would otherwise be offered
+ * — or put on the programme by the guidelines' rule — a second time (review,
+ * 28 December 2026). What stays is a dismissal: a key and a week, no words.
+ */
 export async function deleteAnnouncementsBefore(
   ds: DataSource,
   congregationId: string,
   before: string,
 ): Promise<number> {
-  const res = (await ds.query(
-    `DELETE FROM meeting_announcements /* deleted_at: kept ones go with their week too */ WHERE congregation_id = $1 AND week_start_date < $2::date`,
-    [congregationId, before],
-  )) as [unknown, number];
-  // The «not needed» marks of suggestions leave with their weeks (R-09).
-  await ds.query(
-    `DELETE FROM announcement_dismissals WHERE congregation_id = $1 AND week_start_date < $2::date`,
-    [congregationId, before],
-  );
-  return res[1] ?? 0;
+  return ds.transaction(async (m) => {
+    const args = [congregationId, before];
+    await m.query(
+      `INSERT INTO announcement_dismissals (congregation_id, source_key, week_start_date)
+       SELECT a.congregation_id, regexp_replace(a.source_key, '\\.(midweek|weekend)$', ''), min(a.week_start_date)
+         FROM meeting_announcements a
+        WHERE a.congregation_id = $1 AND a.week_start_date < $2::date
+          AND a.deleted_at IS NULL AND a.source_key IS NOT NULL
+          AND ${EVENT_AHEAD('a.source_key')}
+        GROUP BY 1, 2
+       ON CONFLICT DO NOTHING`,
+      args,
+    );
+    const res = (await m.query(
+      `DELETE FROM meeting_announcements /* deleted_at: kept ones go with their week too */ WHERE congregation_id = $1 AND week_start_date < $2::date`,
+      args,
+    )) as [unknown, number];
+    // The «not needed» marks of suggestions leave with their weeks (R-09) —
+    // once their event has passed.
+    await m.query(
+      `DELETE FROM announcement_dismissals d WHERE d.congregation_id = $1 AND d.week_start_date < $2::date
+         AND NOT ${EVENT_AHEAD('d.source_key')}`,
+      args,
+    );
+    return res[1] ?? 0;
+  });
 }
 
 const SCHEDULE =

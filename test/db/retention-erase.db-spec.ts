@@ -389,6 +389,56 @@ describe('retention: the switched-on rules remove (real database)', () => {
     expect(left).toEqual([true, true, false, false, true]);
   });
 
+  it('what was said of an event still ahead is remembered without its words', async () => {
+    const event = (days: number) =>
+      one(
+        `INSERT INTO special_events (congregation_id, title, date, type)
+         VALUES ($1, 'Конгресс', current_date + $2::int, 'circuit_assembly') RETURNING id`,
+        [tenantId, days],
+      );
+    const ahead = await event(60);
+    const over = await event(-45);
+    const week = `(date_trunc('week', current_date)::date - 49)`;
+    for (const [id, kind, gone] of [
+      [ahead, 'midweek', 'NULL'],
+      [ahead, 'weekend', 'NULL'],
+      [over, 'midweek', 'NULL'],
+    ])
+      await h.sql(
+        `INSERT INTO meeting_announcements (congregation_id, week_start_date, event_type, position, text, source_key, deleted_at)
+         VALUES ($1, ${week}, $2, 950, 'x', $3, ${gone})`,
+        [tenantId, kind, `convention:ahead:${id}.${kind}`],
+      );
+    for (const id of [ahead, over])
+      await h.sql(
+        `INSERT INTO announcement_dismissals (congregation_id, source_key, week_start_date) VALUES ($1, $2, ${week})`,
+        [tenantId, `rule:assembly_screens:${id}`],
+      );
+    const keys = async () =>
+      (
+        await h.sql<{ source_key: string }>(
+          `SELECT source_key FROM announcement_dismissals WHERE congregation_id = $1 ORDER BY 1`,
+          [tenantId],
+        )
+      ).map((r) => r.source_key);
+    const svc = h.app.get(RetentionService);
+    await svc.applyCounted(tenantId);
+    const kept = [
+      `convention:ahead:${ahead}`,
+      `rule:assembly_screens:${ahead}`,
+    ];
+    expect(await keys()).toEqual(kept);
+    // The next night changes nothing; once the event is over they go too.
+    await svc.applyCounted(tenantId);
+    expect(await keys()).toEqual(kept);
+    await h.sql(
+      `UPDATE special_events SET date = current_date - 45 WHERE id = $1`,
+      [ahead],
+    );
+    await svc.applyCounted(tenantId);
+    expect(await keys()).toEqual([]);
+  });
+
   it('the preview says which rules remove', async () => {
     const rows = (await h.as('admin').get('/retention/preview')).body as {
       key: string;
