@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Put,
+  Patch,
   Delete,
   Body,
   Param,
@@ -14,7 +15,11 @@ import {
 import { CartWeeksService } from './cart-weeks.service';
 import { BuildCartWeekDto } from './dto/build-cart-week.dto';
 import { CopyCartWeekDto } from './dto/copy-cart-week.dto';
-import { CartMemoDto, OpenCartWeekDto } from './dto/open-cart-week.dto';
+import {
+  CartDeadlineDto,
+  CartMemoDto,
+  OpenCartWeekDto,
+} from './dto/open-cart-week.dto';
 import { TenantId } from '../common/decorators/tenant-id.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
@@ -40,6 +45,15 @@ export class CartWeeksController {
     @Query('weekStart') weekStart: string,
   ) {
     return this.service.getWeek(congregationId, weekStart, user);
+  }
+
+  /** Where to begin: the nearest week with something in it, and open sign-up. */
+  @Get('nearest')
+  nearest(
+    @TenantId() congregationId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.nearest(congregationId, user);
   }
 
   /** «С кем хотели бы»: whom the stand is open to — names only. */
@@ -149,6 +163,22 @@ export class CartWeeksController {
     @Body() dto: OpenCartWeekDto,
   ) {
     return this.service.openWeek(congregationId, id, dto.signupUntil);
+  }
+
+  @Patch(':id/signup-until')
+  @HttpCode(204)
+  @UseGuards(ResponsibilityGuard)
+  @Arranges()
+  async deadline(
+    @TenantId() congregationId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CartDeadlineDto,
+  ) {
+    await this.service.setSignupUntil(
+      congregationId,
+      id,
+      dto.signupUntil ?? null,
+    );
   }
 
   @Post(':id/publish')

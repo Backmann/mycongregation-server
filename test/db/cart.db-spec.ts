@@ -1,6 +1,10 @@
 import { Harness, startHarness } from './harness';
 import { AuditLog } from '../../src/entities/audit-log.entity';
 import { AssignmentRemindersService } from '../../src/assignment-reminders/assignment-reminders.service';
+import {
+  CART_SETTLE_MS,
+  CartWeeksService,
+} from '../../src/cart-weeks/cart-weeks.service';
 import { CartRemindersService } from '../../src/cart-weeks/cart-reminders.service';
 import {
   NotificationsService,
@@ -419,6 +423,13 @@ describe('public witnessing — the stand (real database)', () => {
     it('put on, moved, taken off: he hears each, and so do those beside him', async () => {
       const add = await put(tueA, 'gleb', '14:00', '16:00');
       expect(add.status).toBe(201);
+      // Not at once: ten minutes after the last change (28 December 2026).
+      const cart = h.app.get(CartWeeksService);
+      const settled = () =>
+        cart.tellSettled(new Date(Date.now() + CART_SETTLE_MS + 1000));
+      await cart.tellSettled();
+      expect((await toldTo('cart_assigned')).has(uid.gleb)).toBe(false);
+      await settled();
       expect((await toldTo('cart_assigned')).has(uid.gleb)).toBe(true);
       // Anna stands 13–15: she learns her crew changed.
       expect((await toldTo('cart_crew_changed')).has(uid.anna)).toBe(true);
@@ -429,10 +440,12 @@ describe('public witnessing — the stand (real database)', () => {
           endTime: '16:00',
         });
       expect(moved.status).toBe(200);
+      await settled();
       expect((await toldTo('cart_changed')).has(uid.gleb)).toBe(true);
       expect(
         (await h.as('boss').delete(`/cart/assignments/${add.body.id}`)).status,
       ).toBe(204);
+      await settled();
       expect((await toldTo('cart_unassigned')).has(uid.gleb)).toBe(true);
     });
 
@@ -699,6 +712,11 @@ describe('public witnessing — the stand (real database)', () => {
         const st = (await view('boss', monday)).status;
         if (st !== 'published')
           await h.as('boss').post(`/cart-weeks/${weekId}/publish`);
+        // They know of each other: a week already published tells of the
+        // two just put on when it has settled (28 December 2026).
+        await h.app
+          .get(CartWeeksService)
+          .tellSettled(new Date(Date.now() + CART_SETTLE_MS + 1000));
         const mine = (await view('dan', monday)).days.find(
           (d) => d.id === day,
         )!.mine;

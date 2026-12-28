@@ -440,6 +440,20 @@ export class ScheduledJobsService {
   }
 
   /**
+   * The stand's published plan — every minute: its people are told ten
+   * minutes after the last change, and whoever arranges hears of somebody
+   * who will not come (cart-weeks.service.ts).
+   */
+  @Cron('* * * * *', { name: 'cart-changes', timeZone: 'UTC' })
+  async handleCartChanges(): Promise<void> {
+    try {
+      await this.cartReminders?.minute();
+    } catch (err) {
+      this.logger.error('[CartChanges] pass failed', err as Error);
+    }
+  }
+
+  /**
    * Duties given or taken away — every 5 minutes, once the coordinator has
    * stopped editing. Marks of what was said make a repeated pass silent.
    */

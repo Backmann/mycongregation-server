@@ -206,8 +206,30 @@ describe('the carts', () => {
         },
       ]),
     );
+    // The transactions of the service, over the same rows: what they read and
+    // write is held by the real database (test/db/cart-launch.db-spec.ts);
+    // here only the words matter.
+    const weeks = memRepo<any>([week]);
+    const plan: any = {};
+    for (const k of ['innerJoin', 'where', 'orderBy']) plan[k] = () => plan;
+    plan.getMany = async () => assignments.rows;
+    const em = {
+      query: async () => [],
+      findOne: async (e: { name: string }) =>
+        ({ CartWeek: week, CartDay: day, CartLocation: location })[e.name],
+      existsBy: async () => true,
+      save: async (x: unknown) => x,
+      update: async (_e: unknown, _w: unknown, x: object) =>
+        void Object.assign(week, x),
+      delete: async (_e: unknown, x: { id: string }) =>
+        assignments.remove(assignments.rows.find((a: any) => a.id === x.id)),
+      createQueryBuilder: () => plan,
+    };
+    const manager = { transaction: async (f: any) => f(em) };
+    Object.assign(weeks, { manager });
+    Object.assign(assignments, { manager });
     const service = new CartWeeksService(
-      memRepo<any>([week]) as any,
+      weeks as any,
       memRepo<any>([day]) as any,
       withRemove(memRepo<any>([])) as any, // requests
       assignments as any,

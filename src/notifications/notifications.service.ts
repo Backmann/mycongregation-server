@@ -1,7 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, IsNull, LessThanOrEqual, Or, Repository } from 'typeorm';
+import {
+  EntityManager,
+  In,
+  IsNull,
+  LessThanOrEqual,
+  Repository,
+} from 'typeorm';
 import { NotificationOutbox } from '../entities/notification-outbox.entity';
 import { NotificationPreference } from '../entities/notification-preference.entity';
 import { PushNotificationsService } from '../push-notifications/push-notifications.service';
@@ -328,81 +334,8 @@ export class NotificationsService {
    * that cannot be delivered must not break whatever was being done.
    */
   async notify(input: NotifyInput): Promise<void> {
-    const recipients = [...new Set(input.userIds.filter(Boolean))];
-    if (recipients.length === 0) return;
-
-    // A type the app has no destination for is a notification whose tap leads
-    // nowhere. It is still sent — the words are worth having — but it is said
-    // out loud, here and in every test that runs the real gateway.
-    if (!isKnownNotificationType(input.data?.type)) {
-      this.logger.error(
-        `notification type «${String(input.data?.type)}» (kind=${input.kind}) ` +
-          'is not in NOTIFICATION_TYPES: its tap leads nowhere',
-      );
-    }
-
     try {
-      const tz = await this.clock.timezoneOf(input.tenantId);
-      const notBefore = NotificationsService.computeNotBefore(
-        new Date(),
-        tz,
-        input.urgent,
-      );
-
-      const category = categoryOfKind(input.kind);
-      const switchedOff =
-        category === 'other' || isAlwaysOn(category)
-          ? new Set<string>()
-          : new Set(
-              (
-                await this.preferencesRepo.find({
-                  where: {
-                    userId: In(recipients),
-                    category,
-                    enabled: false,
-                  },
-                  select: { userId: true },
-                })
-              ).map((p) => p.userId),
-            );
-
-      // Each person's own language, read once for the whole call.
-      const langOf = new Map<string, SupportedLanguage>();
-      if (input.text) {
-        const users = await this.usersRepo.find({
-          where: { id: In(recipients) },
-          select: { id: true, uiLanguage: true },
-        });
-        for (const u of users) langOf.set(u.id, coerceLanguage(u.uiLanguage));
-      } else if (input.title === undefined || input.body === undefined) {
-        this.logger.error(
-          `notify without words for tenant=${input.tenantId} kind=${input.kind}`,
-        );
-        return;
-      }
-
-      for (const userId of recipients) {
-        // Asked not to hear about this. Nothing is written: an outbox row for
-        // something deliberately not sent would make the ledger lie about
-        // what the congregation actually receives.
-        if (switchedOff.has(userId)) continue;
-        const said = input.text
-          ? input.text(langOf.get(userId) ?? coerceLanguage(null))
-          : { title: input.title as string, body: input.body as string };
-        const row = this.outboxRepo.create({
-          congregationId: input.tenantId,
-          userId,
-          title: said.title,
-          body: said.body,
-          data: input.data,
-          kind: input.kind,
-          dedupeKey: input.key ? fitKey(input.key) : null,
-          notBefore,
-          status: 'pending',
-          channel: null,
-          emailFallback: input.emailFallback ?? letterByDefault(input.kind),
-          sentAt: null,
-        });
+      for (const row of await this.compose(input)) {
         try {
           await this.outboxRepo.insert(row);
         } catch (err: any) {
@@ -418,7 +351,7 @@ export class NotificationsService {
           );
           continue;
         }
-        if (!notBefore) await this.deliver(row);
+        if (!row.notBefore) await this.deliver(row);
       }
     } catch (err: any) {
       this.logger.warn(
@@ -427,6 +360,131 @@ export class NotificationsService {
         }`,
       );
     }
+  }
+
+  /**
+   * Write a notification down inside the caller's own transaction (28
+   * December 2026): it exists exactly when what it tells of does. Unlike
+   * notify() it THROWS — the caller's work rolls back with it — and sends
+   * nothing: hand what it returns to deliverPrepared() after the commit.
+   * What is not handed over is sent by the next sweep. Every read goes
+   * through the caller's connection: one that holds a connection and waits
+   * for another can stop the whole server when enough do it at once.
+   */
+  async prepare(
+    input: NotifyInput,
+    em: EntityManager,
+  ): Promise<NotificationOutbox[]> {
+    const due: NotificationOutbox[] = [];
+    for (const row of await this.compose(input, em)) {
+      const res = await em
+        .createQueryBuilder()
+        .insert()
+        .into(NotificationOutbox)
+        .values(row)
+        .orIgnore()
+        .returning('id')
+        .execute();
+      const id = (res.raw as { id: string }[])[0]?.id;
+      if (!id) continue; // said before under this key
+      row.id = id;
+      if (!row.notBefore) due.push(row);
+    }
+    return due;
+  }
+
+  /** Send what prepare() wrote, once it is committed. Never throws. */
+  async deliverPrepared(rows: NotificationOutbox[]): Promise<void> {
+    for (const row of rows) await this.deliver(row);
+  }
+
+  /** The rows of one notification: whom, in whose language, when. */
+  private async compose(
+    input: NotifyInput,
+    em?: EntityManager,
+  ): Promise<NotificationOutbox[]> {
+    const recipients = [...new Set(input.userIds.filter(Boolean))];
+    if (recipients.length === 0) return [];
+
+    // A type the app has no destination for is a notification whose tap leads
+    // nowhere. It is still sent — the words are worth having — but it is said
+    // out loud, here and in every test that runs the real gateway.
+    if (!isKnownNotificationType(input.data?.type)) {
+      this.logger.error(
+        `notification type «${String(input.data?.type)}» (kind=${input.kind}) ` +
+          'is not in NOTIFICATION_TYPES: its tap leads nowhere',
+      );
+    }
+
+    const tz = await this.clock.timezoneOf(input.tenantId, em);
+    const notBefore = NotificationsService.computeNotBefore(
+      new Date(),
+      tz,
+      input.urgent,
+    );
+
+    const category = categoryOfKind(input.kind);
+    const switchedOff =
+      category === 'other' || isAlwaysOn(category)
+        ? new Set<string>()
+        : new Set(
+            (
+              await (
+                em?.getRepository(NotificationPreference) ??
+                this.preferencesRepo
+              ).find({
+                where: {
+                  userId: In(recipients),
+                  category,
+                  enabled: false,
+                },
+                select: { userId: true },
+              })
+            ).map((p) => p.userId),
+          );
+
+    // Each person's own language, read once for the whole call.
+    const langOf = new Map<string, SupportedLanguage>();
+    if (input.text) {
+      const users = await (em?.getRepository(User) ?? this.usersRepo).find({
+        where: { id: In(recipients) },
+        select: { id: true, uiLanguage: true },
+      });
+      for (const u of users) langOf.set(u.id, coerceLanguage(u.uiLanguage));
+    } else if (input.title === undefined || input.body === undefined) {
+      this.logger.error(
+        `notify without words for tenant=${input.tenantId} kind=${input.kind}`,
+      );
+      return [];
+    }
+
+    const rows: NotificationOutbox[] = [];
+    for (const userId of recipients) {
+      // Asked not to hear about this. Nothing is written: an outbox row for
+      // something deliberately not sent would make the ledger lie about
+      // what the congregation actually receives.
+      if (switchedOff.has(userId)) continue;
+      const said = input.text
+        ? input.text(langOf.get(userId) ?? coerceLanguage(null))
+        : { title: input.title as string, body: input.body as string };
+      rows.push(
+        this.outboxRepo.create({
+          congregationId: input.tenantId,
+          userId,
+          title: said.title,
+          body: said.body,
+          data: input.data,
+          kind: input.kind,
+          dedupeKey: input.key ? fitKey(input.key) : null,
+          notBefore,
+          status: 'pending',
+          channel: null,
+          emailFallback: input.emailFallback ?? letterByDefault(input.kind),
+          sentAt: null,
+        }),
+      );
+    }
+    return rows;
   }
 
   /** Send one row and record what happened. */
@@ -593,10 +651,17 @@ export class NotificationsService {
    */
   async deliverDue(now = new Date()): Promise<{ sent: number }> {
     const due = await this.outboxRepo.find({
-      where: {
-        status: 'pending',
-        notBefore: Or(IsNull(), LessThanOrEqual(now)),
-      },
+      where: [
+        // Without an hour of its own it is being sent by whoever wrote it:
+        // the sweep takes only what was left lying a minute, or a sweep in
+        // the middle of a batch sent it twice (review, 28 December 2026).
+        {
+          status: 'pending',
+          notBefore: IsNull(),
+          createdAt: LessThanOrEqual(new Date(now.getTime() - 60_000)),
+        },
+        { status: 'pending', notBefore: LessThanOrEqual(now) },
+      ],
       take: 500,
       order: { createdAt: 'ASC' },
     });
