@@ -963,6 +963,7 @@ describe('territory history (real database)', () => {
       'territory-names': 2,
       'territory-lines': 1,
       'territory-requests': 0,
+      announcements: 0,
     });
     expect(await line(a.id)).toMatchObject({
       publisher_id: null,
@@ -989,6 +990,7 @@ describe('territory history (real database)', () => {
       'territory-names': 0,
       'territory-lines': 0,
       'territory-requests': 0,
+      announcements: 0,
     });
   });
 });

@@ -30,6 +30,7 @@ for (const ev of ['unhandledRejection', 'uncaughtException'])
   });
 
 const TABLE = {
+  'deleted:co-visit-items': 'co_visit_items',
   absences: 'absences',
   'deleted:absences': 'absences',
   'deleted:assignments': 'assignments',
@@ -38,6 +39,7 @@ const TABLE = {
   'deleted:visiting-speakers': 'visiting_speakers',
 };
 const ENTITY_TYPE = {
+  co_visit_items: 'co_visit_item',
   absences: 'absence',
   assignments: 'assignment',
   special_events: 'special_event',
@@ -251,6 +253,19 @@ async function main() {
       }
       return `карточка докладчика ${short(id)}: создана ${r.auto_created ? 'программой' : 'человеком'}, районный: ${yn(r.circuit_overseer)}, сама объединена в другую: ${yn(r.merged)}, речей в карточке ${r.talks}, удалена ${d(r.deleted_at)} — ${by}; уйдёт с ней: ${kids.join(', ') || 'ничего'}`;
     }
+    if (table === 'co_visit_items') {
+      const [r] = await q(
+        `SELECT i.kind, i.item_date, i.for_wife, i.deleted_at,
+                e.deleted_at IS NOT NULL visit_gone,
+                EXISTS (SELECT 1 FROM co_visit_items o
+                         WHERE o.special_event_id = i.special_event_id AND o.kind = i.kind
+                           AND o.item_date = i.item_date AND o.deleted_at IS NULL) replaced
+           FROM co_visit_items i JOIN special_events e ON e.id = i.special_event_id
+          WHERE i.id = $1`,
+        [id],
+      );
+      return `строка визита ${short(id)}: вид ${r.kind}${r.for_wife ? ' (жена)' : ''}, дата ${d(r.item_date)}, визит удалён: ${yn(r.visit_gone)}, в тот день живая строка того же вида: ${yn(r.replaced)}, удалена ${d(r.deleted_at)} — ${by}`;
+    }
     return `${table} ${short(id)}`;
   }
 
@@ -352,8 +367,16 @@ async function main() {
       console.log(l);
     };
     for (const rule of RETENTION_RULES) {
+      // Counted rules act by their own statement and are not listed row by
+      // row: said by number, so that «clean» never hides them.
+      if (rule.kind === 'counted' && rule.apply) {
+        const from = rule.keptFrom(today);
+        const n = await rule.count(ds, c.id, from);
+        if (n) say(`  ${rule.key}: ${n} — срок до ${from} (только число)`);
+      }
       if (rule.kind === 'counted' || !rule.on) continue;
-      const table = TABLE[rule.key];
+      // Rules switched on since (December 2026) are listed by their entity.
+      const table = TABLE[rule.key] || ds.getMetadata(rule.entity).tableName;
       const cut = cutoffDate(today, rule.keep);
       const where = await svc.pastWhere(rule, c.id, cut);
       const ids = (

@@ -73,8 +73,8 @@ import { VisitingSpeaker } from '../entities/visiting-speaker.entity';
  * which date on. Records that will leave the server altogether (S-21, the
  * elders' meetings) are not here: they move to the elders' own devices.
  *
- * For now the rules only COUNT (see RetentionService.preview). Nothing is
- * deleted until the counts have been looked at on the live data.
+ * A rule begins by only COUNTING (RetentionService.preview) and is switched
+ * on, one by one, once its counts have been looked at on the live data.
  */
 export type RetentionKeep = { months?: number; days?: number };
 
@@ -166,22 +166,57 @@ export interface CountedRule {
 
 export type RetentionRule = DatedRule | SoftDeletedRule | CountedRule;
 
-/** Announcements of weeks before `before` — the removal, not yet switched on. */
+/**
+ * An event that has not passed yet stands behind this source key
+ * («convention:ahead:<id>», «rule:assembly_screens:<id>.midweek»).
+ */
+const EVENT_AHEAD = (key: string) =>
+  `EXISTS (SELECT 1 FROM special_events e
+     WHERE e.congregation_id = $1 AND e.deleted_at IS NULL
+       AND coalesce(e.end_date, e.date) >= $2::date
+       AND position(e.id::text in ${key}) > 0)`;
+
+/**
+ * Announcements of weeks before `before`: the removal, every night.
+ *
+ * The words go; that an event was announced early does not, while it is
+ * still ahead: it would otherwise be offered as early news a second time
+ * (review, 28 December 2026). What stays is a dismissal: a key and a week, no
+ * words. Only the early ones: the reminder just before an event, and what the
+ * guidelines' rule puts there, belong to the event's date and must come again
+ * when the event is postponed.
+ */
 export async function deleteAnnouncementsBefore(
   ds: DataSource,
   congregationId: string,
   before: string,
 ): Promise<number> {
-  const res = (await ds.query(
-    `DELETE FROM meeting_announcements /* deleted_at: kept ones go with their week too */ WHERE congregation_id = $1 AND week_start_date < $2::date`,
-    [congregationId, before],
-  )) as [unknown, number];
-  // The «not needed» marks of suggestions leave with their weeks (R-09).
-  await ds.query(
-    `DELETE FROM announcement_dismissals WHERE congregation_id = $1 AND week_start_date < $2::date`,
-    [congregationId, before],
-  );
-  return res[1] ?? 0;
+  return ds.transaction(async (m) => {
+    const args = [congregationId, before];
+    await m.query(
+      `INSERT INTO announcement_dismissals (congregation_id, source_key, week_start_date)
+       SELECT a.congregation_id, regexp_replace(a.source_key, '\\.(midweek|weekend)$', ''), min(a.week_start_date)
+         FROM meeting_announcements a
+        WHERE a.congregation_id = $1 AND a.week_start_date < $2::date
+          AND a.deleted_at IS NULL AND NOT a.by_rule AND a.source_key LIKE '%:ahead:%'
+          AND ${EVENT_AHEAD('a.source_key')}
+        GROUP BY 1, 2
+       ON CONFLICT DO NOTHING`,
+      args,
+    );
+    const res = (await m.query(
+      `DELETE FROM meeting_announcements /* deleted_at: kept ones go with their week too */ WHERE congregation_id = $1 AND week_start_date < $2::date`,
+      args,
+    )) as [unknown, number];
+    // The «not needed» marks of suggestions leave with their weeks (R-09) —
+    // once their event has passed.
+    await m.query(
+      `DELETE FROM announcement_dismissals d WHERE d.congregation_id = $1 AND d.week_start_date < $2::date
+         AND NOT ${EVENT_AHEAD('d.source_key')}`,
+      args,
+    );
+    return res[1] ?? 0;
+  });
 }
 
 const SCHEDULE =
@@ -218,6 +253,10 @@ const ERASED_NOW: ReadonlySet<string> = new Set([
   'special-events',
   'talk-exchange',
   'visiting-speakers',
+  // A line taken out of a circuit overseer's week: nothing points at it —
+  // what a person was told of it is kept as text (co_visit_told) — and a
+  // call's line names a family (28 December 2026).
+  'co-visit-items',
   // Undo stage 3 (3 December 2026): a business's marks are its own
   // (CASCADE); nothing points at a division; a proposal's remarks go with
   // it (CASCADE).
@@ -570,9 +609,9 @@ export const RETENTION_RULES: RetentionRule[] = [
           )
         )[0]?.n ?? 0,
       ),
-    // Counting only, as every new rule begins (retention.service.ts): the
-    // removal, deleteAnnouncementsBefore above, is switched on here once the
-    // counts have been seen on the live data.
+    // Switched on 28 December 2026: 0 on the live data, the first
+    // announcements (24 November) come of age in the next nights.
+    apply: deleteAnnouncementsBefore,
   },
 
   // «Deleted» rows stay in the table so a deletion can be undone. After

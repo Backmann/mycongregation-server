@@ -329,7 +329,30 @@ describe('the wife who stays at home, and calls for elders (real database)', () 
       .get(`/co-visit-items/publication?specialEventId=${alone}`)
       .expect(200);
     expect(full.body.eldersOnly).toBe(0);
-    expect(JSON.stringify(full.body)).toContain('Петровых');
+    // The message as it will arrive: an elder's own call, the family unnamed
+    // even here — it is read on a locked screen (28 December 2026).
+    expect(JSON.stringify(full.body)).toContain('Лаптев');
+    expect(JSON.stringify(full.body)).not.toContain('Петровых');
+
+    // Turned into field service, it carries neither the family nor the
+    // address: that kind's note is said in messages and read by all.
+    const [made] = await h.sql<{ id: string }>(
+      `INSERT INTO co_visit_items (congregation_id, special_event_id, kind, item_date, start_time, place_kind, place_text, note)
+       SELECT congregation_id, special_event_id, kind, item_date, '18:00', 'custom', 'Адрес 7', 'Орловы'
+         FROM co_visit_items WHERE id = $1 RETURNING id`,
+      [call],
+    );
+    await h
+      .as('wpelder')
+      .patch(`/co-visit-items/${made.id}`, { kind: 'field_service' })
+      .expect(200);
+    expect(
+      await h.sql(
+        `SELECT kind, note, place_text FROM co_visit_items WHERE id = $1`,
+        [made.id],
+      ),
+    ).toEqual([{ kind: 'field_service', note: null, place_text: null }]);
+    await h.sql(`DELETE FROM co_visit_items WHERE id = $1`, [made.id]);
 
     // Who went on which call is not in the rotation he reads either.
     const stats = await h

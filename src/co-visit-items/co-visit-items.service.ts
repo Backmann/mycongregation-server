@@ -977,7 +977,16 @@ export class CoVisitItemsService {
       [item.assigneePublisherId],
     );
     const before = { ...item };
-    if (dto.kind !== undefined) item.kind = dto.kind;
+    if (dto.kind !== undefined) {
+      // A call turned into anything else leaves the family and its address
+      // behind: every other kind's note and place are said in messages and
+      // read by those who are not elders (review, 28 December 2026).
+      if (item.kind === 'pastoral' && dto.kind !== 'pastoral') {
+        item.note = null;
+        item.placeText = null;
+      }
+      item.kind = dto.kind;
+    }
     if (dto.forWife !== undefined) item.forWife = dto.forWife;
     if (dto.withWife !== undefined) item.withWife = dto.withWife;
     if (dto.itemDate !== undefined) item.itemDate = dto.itemDate;

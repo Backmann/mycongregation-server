@@ -171,6 +171,8 @@ interface Words {
   was: (what: string) => string;
   newPrefix: string;
   hall: string;
+  /** A call's family changed: said without naming it. */
+  callDetails: string;
 }
 
 const WORDS: Record<SupportedLanguage, Words> = {
@@ -204,6 +206,7 @@ const WORDS: Record<SupportedLanguage, Words> = {
     was: (w) => `было: ${w}`,
     newPrefix: 'Новое: ',
     hall: 'Зал Царства',
+    callDetails: 'кого посещаете — смотрите в приложении',
   },
   en: {
     titleNew: "You have been assigned — circuit overseer's visit",
@@ -236,6 +239,7 @@ const WORDS: Record<SupportedLanguage, Words> = {
     was: (w) => `was: ${w}`,
     newPrefix: 'New: ',
     hall: 'Kingdom Hall',
+    callDetails: 'see in the app whom you are visiting',
   },
   de: {
     titleNew: 'Ihnen wurde zugeteilt — Besuch des Kreisaufsehers',
@@ -268,6 +272,7 @@ const WORDS: Record<SupportedLanguage, Words> = {
     was: (w) => `vorher: ${w}`,
     newPrefix: 'Neu: ',
     hall: 'Königreichssaal',
+    callDetails: 'wen Sie besuchen, sehen Sie in der App',
   },
 };
 
@@ -305,11 +310,28 @@ const whenOf = (l: CoNoticeLine, lang: SupportedLanguage) =>
 /** «Зал Царства» in the reader's language. */
 export const hallWord = (lang: SupportedLanguage) => WORDS[lang].hall;
 
+/**
+ * What may be said of a line's note outside the app. A shepherding call's
+ * note is the family called on: it is for the elders alone, and a message
+ * lies on a locked screen, in the list of messages and in a letter. So it
+ * never leaves the app (28 December 2026) — not even as «it was».
+ */
+export const noteToSay = (l: {
+  kind: string;
+  note: string | null;
+}): string | null => (l.kind === 'pastoral' ? null : l.note);
+
 const placeText = (p: string | null, lang: SupportedLanguage) =>
   p === HALL ? WORDS[lang].hall : p;
 
 function lineText(l: CoNoticeLine, v: CoVisitor, lang: SupportedLanguage) {
-  const where = [placeText(l.place, lang), l.note].filter(Boolean).join(' · ');
+  const where = [
+    placeText(l.place, lang),
+    noteToSay(l),
+    l.kind === 'pastoral' && l.note ? WORDS[lang].callDetails : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return `${whenOf(l, lang)} — ${whatOf(l, v, lang)}${where ? `, ${where}` : ''}`;
 }
 
@@ -344,7 +366,8 @@ export function messageOf(
       if (before.place !== after.place && before.place)
         was.push(placeText(before.place, lang)!);
       // A changed kind of ministry says what it was too (review).
-      if (before.note !== after.note && before.note) was.push(before.note);
+      const note = noteToSay(before);
+      if (before.note !== after.note && note) was.push(note);
       return {
         at: `${after.date}${after.time ?? ''}`,
         text: `${lineText(after, v, lang)}${was.length ? ` (${w.was(was.join(', '))})` : ''}`,
