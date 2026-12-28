@@ -179,10 +179,12 @@ const EVENT_AHEAD = (key: string) =>
 /**
  * Announcements of weeks before `before`: the removal, every night.
  *
- * The words go; that they were said does not, while their event is still
- * ahead: an assembly announced early or postponed would otherwise be offered
- * — or put on the programme by the guidelines' rule — a second time (review,
- * 28 December 2026). What stays is a dismissal: a key and a week, no words.
+ * The words go; that an event was announced early does not, while it is
+ * still ahead: it would otherwise be offered as early news a second time
+ * (review, 28 December 2026). What stays is a dismissal: a key and a week, no
+ * words. Only the early ones: the reminder just before an event, and what the
+ * guidelines' rule puts there, belong to the event's date and must come again
+ * when the event is postponed.
  */
 export async function deleteAnnouncementsBefore(
   ds: DataSource,
@@ -196,7 +198,7 @@ export async function deleteAnnouncementsBefore(
        SELECT a.congregation_id, regexp_replace(a.source_key, '\\.(midweek|weekend)$', ''), min(a.week_start_date)
          FROM meeting_announcements a
         WHERE a.congregation_id = $1 AND a.week_start_date < $2::date
-          AND a.deleted_at IS NULL AND a.source_key IS NOT NULL
+          AND a.deleted_at IS NULL AND NOT a.by_rule AND a.source_key LIKE '%:ahead:%'
           AND ${EVENT_AHEAD('a.source_key')}
         GROUP BY 1, 2
        ON CONFLICT DO NOTHING`,

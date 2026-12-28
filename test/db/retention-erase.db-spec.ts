@@ -398,6 +398,7 @@ describe('retention: the switched-on rules remove (real database)', () => {
       );
     const ahead = await event(60);
     const over = await event(-45);
+    const soon = await event(70);
     const week = `(date_trunc('week', current_date)::date - 49)`;
     for (const [id, kind, gone] of [
       [ahead, 'midweek', 'NULL'],
@@ -408,6 +409,17 @@ describe('retention: the switched-on rules remove (real database)', () => {
         `INSERT INTO meeting_announcements (congregation_id, week_start_date, event_type, position, text, source_key, deleted_at)
          VALUES ($1, ${week}, $2, 950, 'x', $3, ${gone})`,
         [tenantId, kind, `convention:ahead:${id}.${kind}`],
+      );
+    // Postponed after they were said: these two must come again, so nothing
+    // is remembered of them.
+    for (const [key, byRule] of [
+      [`convention:next:${ahead}.midweek`, false],
+      [`rule:assembly_screens:${soon}.midweek`, true],
+    ] as const)
+      await h.sql(
+        `INSERT INTO meeting_announcements (congregation_id, week_start_date, event_type, position, text, source_key, by_rule)
+         VALUES ($1, ${week}, 'midweek', 960, 'x', $2, $3)`,
+        [tenantId, key, byRule],
       );
     for (const id of [ahead, over])
       await h.sql(
