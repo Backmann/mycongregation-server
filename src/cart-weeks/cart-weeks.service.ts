@@ -2989,9 +2989,9 @@ export class CartWeeksService {
       where: { dayId: day.id },
     });
     const offs = withoutCancelled
-      ? await em
-          .getRepository(CartCancellation)
-          .find({ where: { dayId: day.id } })
+      ? await (em?.getRepository(CartCancellation) ?? this.cancelRepo).find({
+          where: { dayId: day.id },
+        })
       : [];
     const ids = [
       ...new Set(
