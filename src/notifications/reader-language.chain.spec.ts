@@ -217,6 +217,7 @@ describe('the carts', () => {
       query: async () => [],
       findOne: async (e: { name: string }) =>
         ({ CartWeek: week, CartDay: day, CartLocation: location })[e.name],
+      existsBy: async () => true,
       save: async (x: unknown) => x,
       update: async (_e: unknown, _w: unknown, x: object) =>
         void Object.assign(week, x),

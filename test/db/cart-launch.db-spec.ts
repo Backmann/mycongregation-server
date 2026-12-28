@@ -3,6 +3,7 @@ import {
   CART_SETTLE_MS,
   CartWeeksService,
 } from '../../src/cart-weeks/cart-weeks.service';
+import { NotificationsService } from '../../src/notifications/notifications.service';
 
 /**
  * The nine weak places found before the stand is put to use (28 December
@@ -303,6 +304,33 @@ describe('the stand before it is put to use (real database)', () => {
       expect((await said('cid')).map((x) => x.kind)).toEqual(['cart_assigned']);
       expect(await said('ada')).toHaveLength(1);
     });
+
+    it('one message that cannot be written down leaves nobody told, and nobody forgotten', async () => {
+      const w = await published(22);
+      await put(w.tue, 'cid');
+      const gw = h.app.get(NotificationsService);
+      const real = gw.prepare.bind(gw);
+      let n = 0;
+      const broken = jest.spyOn(gw, 'prepare').mockImplementation((i, em) => {
+        n += 1;
+        if (n === 2) throw new Error('the outbox is full');
+        return real(i, em);
+      });
+      await settle();
+      broken.mockRestore();
+      expect(await said()).toEqual([]);
+      await settle();
+      expect(await said()).toHaveLength(3);
+    });
+
+    it('thirty passes at one moment do not stop the server, and say it once', async () => {
+      const w = await published(23);
+      await put(w.tue, 'cid');
+      await Promise.all(Array.from({ length: 30 }, () => settle()));
+      await h.as('admin').get('/cart-weeks/nearest').expect(200);
+      expect(await said('cid')).toHaveLength(1);
+      expect(await said('ada')).toHaveLength(1);
+    }, 20000);
 
     it('one time cut in two and half of it given back: nobody hears he was put on', async () => {
       const w = await published(20);

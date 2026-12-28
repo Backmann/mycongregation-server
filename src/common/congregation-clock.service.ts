@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { Congregation } from '../entities/congregation.entity';
 import {
   DEFAULT_CONGREGATION_TIMEZONE,
@@ -26,8 +26,10 @@ export class CongregationClock {
   ) {}
 
   /** The congregation's IANA timezone, or the default when none is set. */
-  async timezoneOf(tenantId: string): Promise<string> {
-    const congregation = await this.congregationsRepo.findOne({
+  async timezoneOf(tenantId: string, em?: EntityManager): Promise<string> {
+    // Inside a transaction: over its own connection, never one more.
+    const repo = em?.getRepository(Congregation) ?? this.congregationsRepo;
+    const congregation = await repo.findOne({
       where: { id: tenantId },
       select: { id: true, timezone: true },
     });
@@ -35,15 +37,15 @@ export class CongregationClock {
   }
 
   /** The congregation's own date, 'YYYY-MM-DD'. */
-  async todayFor(tenantId: string): Promise<string> {
-    return todayIn(new Date(Date.now()), await this.timezoneOf(tenantId));
+  async todayFor(tenantId: string, em?: EntityManager): Promise<string> {
+    return todayIn(new Date(Date.now()), await this.timezoneOf(tenantId, em));
   }
 
   /** Minutes since midnight, by the congregation's clock. */
-  async minutesOfDayFor(tenantId: string): Promise<number> {
+  async minutesOfDayFor(tenantId: string, em?: EntityManager): Promise<number> {
     return minutesOfDayIn(
       new Date(Date.now()),
-      await this.timezoneOf(tenantId),
+      await this.timezoneOf(tenantId, em),
     );
   }
 }
