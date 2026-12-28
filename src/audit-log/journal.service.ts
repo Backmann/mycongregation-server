@@ -29,6 +29,7 @@ import { ReportSnapshot } from '../entities/report-snapshot.entity';
 import { MeetingAttendance } from '../entities/meeting-attendance.entity';
 import { isRevertable } from '../audit-revert/revertable';
 import { WeekRulesService } from '../common/week-rules.service';
+import { addDaysISO } from '../common/week-rules';
 import { programmeDayOf } from '../assignments/programme-freeze';
 import { aboutFor, kindOf } from './journal-about';
 
@@ -817,6 +818,10 @@ export class JournalService {
     for (const m of fieldService) {
       perEntity.set(m.id, {
         date: m.weekStartDate,
+        day: addDaysISO(
+          String(m.weekStartDate).slice(0, 10),
+          Number(m.dayOfWeek) - 1,
+        ),
         title: m.address ?? undefined,
       });
     }
