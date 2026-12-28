@@ -17,22 +17,29 @@ describe('UsersService.changeEmailByAdmin — an address may be removed', () => 
       congregationId: 'c1',
     };
     const save = jest.fn(async (x: unknown) => x);
+    const logRawUpdate = jest.fn();
     const service = Object.create(UsersService.prototype) as UsersService;
     Object.assign(service, {
       usersRepo: { save },
       findByIdInCongregation: jest.fn(async () => user),
       noticeMailboxNowShared: jest.fn(),
+      auditLog: { logRawUpdate },
     });
-    return { service, save, user };
+    return { service, save, user, logRawUpdate };
   };
 
   it('clears the address when the field is emptied', async () => {
-    const { service, save, user } = build('vera@gmail.com');
+    const { service, save, user, logRawUpdate } = build('vera@gmail.com');
 
     await service.changeEmailByAdmin('u1', '   ', 'c1');
 
     expect(save).toHaveBeenCalled();
     expect(user.email).toBeNull();
+    // That it changed is told, never the address (R-05).
+    expect(logRawUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ after: { email: null } }),
+    );
+    expect(JSON.stringify(logRawUpdate.mock.calls)).not.toContain('vera');
   });
 
   it('refuses something that is neither empty nor an address', async () => {

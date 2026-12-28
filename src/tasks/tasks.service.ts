@@ -268,7 +268,16 @@ export class TasksService {
       closingPrayerPublisherId: dto.closingPrayerPublisherId ?? null,
       createdById: userId,
     });
-    return this.meetings.save(entity);
+    const saved = await this.meetings.save(entity);
+    const { noteSet, ...facts } = await this.meetingFacts(saved);
+    await this.auditLog.logCreate({
+      tenantId: congregationId,
+      entityType: 'elders_meeting',
+      entityId: saved.id,
+      actorUserId: userId,
+      after: { ...facts, ...(noteSet ? { note: '<redacted>' } : {}) },
+    });
+    return saved;
   }
 
   getMeeting(
@@ -303,6 +312,14 @@ export class TasksService {
     const saved = await this.meetings.save(meeting);
 
     if (firstTime) {
+      await this.auditLog.logFact({
+        tenantId: congregationId,
+        entityType: 'elders_meeting',
+        entityId: id,
+        action: 'UPDATE',
+        actorUserId: user.id,
+        detail: { date: saved.date, approved: true },
+      });
       void this.reminders.announceAgendaApproved(saved).catch(() => undefined);
     }
     return saved;
@@ -331,6 +348,8 @@ export class TasksService {
       [dto.openingPrayerPublisherId, dto.closingPrayerPublisherId],
       [entity.openingPrayerPublisherId, entity.closingPrayerPublisherId],
     );
+    const before = await this.meetingFacts(entity);
+    const noteWas = entity.note ?? null;
     if (dto.date !== undefined) entity.date = dto.date;
     if (dto.startTime !== undefined) entity.startTime = dto.startTime ?? null;
     if (dto.note !== undefined) entity.note = dto.note ?? null;
@@ -342,7 +361,45 @@ export class TasksService {
     if (dto.closingPrayerPublisherId !== undefined) {
       entity.closingPrayerPublisherId = dto.closingPrayerPublisherId ?? null;
     }
-    return this.meetings.save(entity);
+    const saved = await this.meetings.save(entity);
+    // The note is the elders' own: that it changed, never what it says.
+    const noted = noteWas !== (saved.note ?? null);
+    await this.auditLog.logUpdate({
+      tenantId: congregationId,
+      entityType: 'elders_meeting',
+      entityId: saved.id,
+      before: { ...before, note: null },
+      after: {
+        ...(await this.meetingFacts(saved)),
+        note: noted ? '<redacted>' : null,
+      },
+      fields: [
+        'date',
+        'startTime',
+        'place',
+        'openingPrayerPublisherId',
+        'closingPrayerPublisherId',
+        'note',
+      ],
+    });
+    return saved;
+  }
+
+  /** What the journal may say of an elders' meeting: when, where, who prays. */
+  private async meetingFacts(m: EldersMeeting) {
+    const hall = m.hallId
+      ? await this.meetings.manager
+          .getRepository(Hall)
+          .findOne({ where: { id: m.hallId }, withDeleted: true })
+      : null;
+    return {
+      date: m.date,
+      startTime: m.startTime?.slice(0, 5) ?? null,
+      place: hall?.name ?? m.placeText ?? null,
+      openingPrayerPublisherId: m.openingPrayerPublisherId ?? null,
+      closingPrayerPublisherId: m.closingPrayerPublisherId ?? null,
+      noteSet: !!m.note,
+    };
   }
 
   /**

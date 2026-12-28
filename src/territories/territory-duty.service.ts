@@ -355,6 +355,25 @@ export class TerritoryDutyService {
    * servant (ch. 9 §32). Not while a territory he holds is overdue — first
    * the one taken on. Asking twice is the same request.
    */
+  /** A wish for a territory and what became of it (R-05). */
+  private async logRequest(
+    user: AuthenticatedUser,
+    id: string,
+    publisherId: string,
+    action: 'CREATE' | 'UPDATE' | 'DELETE',
+    detail: Record<string, unknown> = {},
+  ): Promise<void> {
+    await this.audit.logFact({
+      tenantId: user.congregationId,
+      entityType: 'territory_request',
+      entityId: id,
+      action,
+      actorUserId: user.id,
+      subjectId: publisherId,
+      detail,
+    });
+  }
+
   async ask(user: AuthenticatedUser) {
     const tenantId = user.congregationId;
     const mine = await this.me(user);
@@ -400,6 +419,7 @@ export class TerritoryDutyService {
       }
       throw e;
     }
+    await this.logRequest(user, saved.id, saved.publisherId, 'CREATE');
     // Asked, withdrew, asked again within a day: the request is on the
     // keepers' list, the phones are not rung again.
     const [{ recent }] = await this.dataSource.query<{ recent: number }[]>(
@@ -435,6 +455,14 @@ export class TerritoryDutyService {
   async cancel(user: AuthenticatedUser) {
     const me = await this.access.person(user);
     if (!me.publisherId) return { closed: 0 };
+    const open = await this.requests.find({
+      where: {
+        congregationId: user.congregationId,
+        publisherId: me.publisherId,
+        closedAt: IsNull(),
+      },
+      select: { id: true },
+    });
     const r = await this.requests.update(
       {
         congregationId: user.congregationId,
@@ -443,6 +471,9 @@ export class TerritoryDutyService {
       },
       { closedAt: new Date(), closedHow: 'cancelled', closedByUserId: user.id },
     );
+    for (const { id } of open) {
+      await this.logRequest(user, id, me.publisherId, 'DELETE');
+    }
     return { closed: r.affected ?? 0 };
   }
 
@@ -460,6 +491,9 @@ export class TerritoryDutyService {
     r.closedHow = 'none';
     r.closedByUserId = user.id;
     await this.requests.save(r);
+    await this.logRequest(user, r.id, r.publisherId, 'UPDATE', {
+      request: 'not_now',
+    });
     const p = await this.publishers.findOne({
       where: { id: r.publisherId, congregationId: user.congregationId },
       select: { id: true, userId: true },

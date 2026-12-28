@@ -8,6 +8,7 @@ import { Publisher } from '../entities/publisher.entity';
 import { PublisherDistinctPair } from '../entities/publisher-distinct-pair.entity';
 import { alike, type AlikeBy } from '../publishers/duplicate-keys';
 import { TaskRemindersService } from './task-reminders.service';
+import { AuditLogService } from '../audit-log/audit-log.service';
 
 const KIND = 'possible_duplicate' as const;
 /** The log's mark that a congregation's first, quiet pass is behind it. */
@@ -58,6 +59,7 @@ export class PossibleDuplicateService {
     @InjectRepository(Publisher)
     private readonly publishers: Repository<Publisher>,
     private readonly reminders: TaskRemindersService,
+    private readonly auditLog: AuditLogService,
   ) {}
 
   private distinct(): Repository<PublisherDistinctPair> {
@@ -258,5 +260,20 @@ export class PossibleDuplicateService {
       doneAt: new Date(),
       doneById: byUserId,
     });
+    // On both cards: each was taken for a copy of the other.
+    for (const [one, other] of [
+      [a.id, b.id],
+      [b.id, a.id],
+    ]) {
+      await this.auditLog.logFact({
+        tenantId: congregationId,
+        entityType: 'publisher',
+        entityId: one,
+        action: 'UPDATE',
+        actorUserId: byUserId,
+        subjectId: one,
+        detail: { notSameAs: other },
+      });
+    }
   }
 }

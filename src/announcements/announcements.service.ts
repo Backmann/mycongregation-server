@@ -648,6 +648,18 @@ export class AnnouncementsService {
     const at = new Map(dto.ids.map((id, i) => [id, i + 1]));
     for (const r of rows) r.position = at.get(r.id)!;
     await this.repo.save(rows);
+    await this.auditLog.logFact({
+      tenantId: user.congregationId,
+      entityType: 'meeting_announcement',
+      entityId: dto.ids[0] ?? user.congregationId,
+      action: 'UPDATE',
+      actorUserId: user.id,
+      detail: {
+        weekStartDate: week,
+        eventType: dto.eventType,
+        reordered: true,
+      },
+    });
     return rows.sort(byPosition).map(view);
   }
 
@@ -827,5 +839,17 @@ export class AnnouncementsService {
     }
     a.dismissedAt = new Date();
     await this.repo.save(a);
+    await this.auditLog.logFact({
+      tenantId: user.congregationId,
+      entityType: 'meeting_announcement',
+      entityId: a.id,
+      action: 'UPDATE',
+      actorUserId: user.id,
+      detail: {
+        weekStartDate: a.weekStartDate,
+        eventType: a.eventType,
+        letGoUnread: true,
+      },
+    });
   }
 }

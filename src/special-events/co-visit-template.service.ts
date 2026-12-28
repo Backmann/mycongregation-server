@@ -16,6 +16,8 @@ import {
   restoreSpeaker,
   speakerOf,
 } from './co-visit-speaker';
+import { AuditLogService } from '../audit-log/audit-log.service';
+import { logSlotFollowed, slotSnapshot } from '../assignments/slot-journal';
 
 /** The special-event `type` that drives the circuit-overseer program template. */
 export const CIRCUIT_OVERSEER_VISIT_TYPE = 'circuit_overseer_visit';
@@ -95,6 +97,13 @@ function sameName(a: string, b: string): boolean {
   return n(a) !== '' && n(a) === n(b);
 }
 
+/** A line of the week as it stood before or after the visit's step. */
+interface WeekRow {
+  row: Assignment;
+  slot: Record<string, unknown>;
+  hidden: boolean;
+}
+
 @Injectable()
 export class CoVisitTemplateService {
   private readonly logger = new Logger(CoVisitTemplateService.name);
@@ -105,7 +114,107 @@ export class CoVisitTemplateService {
     @InjectRepository(SpecialEvent)
     private readonly eventRepo: Repository<SpecialEvent>,
     private readonly clock: CongregationClock,
+    private readonly auditLog: AuditLogService,
   ) {}
+
+  /** Every line of the week's two meetings, the hidden ones too. */
+  private async weekRows(
+    repo: Repository<Assignment>,
+    congregationId: string,
+    week: string,
+  ): Promise<Map<string, WeekRow>> {
+    const rows = await repo.find({
+      where: {
+        congregationId,
+        weekStartDate: week,
+        eventType: In([EventType.MIDWEEK, EventType.WEEKEND]),
+      },
+      withDeleted: true,
+    });
+    return new Map(
+      rows.map((row) => [
+        row.id,
+        { row, slot: slotSnapshot(row), hidden: !!row.deletedAt },
+      ]),
+    );
+  }
+
+  /**
+   * What the visit did to the programme, said in the journal (R-05): that the
+   * week was arranged for it or given back, and by name everybody who lost
+   * his place or got it back. The emptied lines and lengths are the visit's
+   * own business and make no lines of their own.
+   */
+  private async logWeek(
+    event: SpecialEvent,
+    step: 'arranged' | 'given_back',
+    before: Map<string, WeekRow>,
+  ): Promise<void> {
+    const week = mondayOf(event.date);
+    const after = await this.weekRows(
+      this.assignmentRepo,
+      event.congregationId,
+      week,
+    );
+    let parts = 0;
+    for (const id of new Set([...before.keys(), ...after.keys()])) {
+      const a = before.get(id);
+      const b = after.get(id);
+      const shown = (x?: WeekRow) => !!x && !x.hidden;
+      if (!shown(a) && !shown(b)) continue;
+      const moved =
+        shown(a) !== shown(b) ||
+        JSON.stringify(a!.slot) !== JSON.stringify(b!.slot) ||
+        a!.row.partDurationMin !== b!.row.partDurationMin;
+      if (!moved) continue;
+      parts += 1;
+      if (shown(a) && shown(b)) {
+        // Only where somebody stood or stands: a song line emptied is not it.
+        if (
+          ['publisherId', 'speakerName'].some((f) => a!.slot[f] !== b!.slot[f])
+        )
+          await logSlotFollowed(this.auditLog, a!.slot, b!.row);
+        continue;
+      }
+      const row = (shown(a) ? a : b)!.row;
+      if (!row.publisherId) continue;
+      await this.auditLog.logEvent({
+        tenantId: event.congregationId,
+        entityType: 'assignment',
+        entityId: id,
+        action: shown(a) ? 'DELETE' : 'RESTORE',
+        subjectId: row.publisherId,
+        detail: {
+          weekStartDate: week,
+          eventType: row.eventType,
+          partKey: row.partKey,
+        },
+        computed: true,
+      });
+    }
+    if (parts === 0) return;
+    await this.auditLog.logFact({
+      tenantId: event.congregationId,
+      entityType: 'assignment',
+      entityId: event.id,
+      action: 'UPDATE',
+      detail: { weekStartDate: week, visitProgramme: step, parts },
+      computed: true,
+    });
+  }
+
+  /** Never at the cost of the visit itself: it is saved by now. */
+  private async logWeekSafely(
+    event: SpecialEvent,
+    step: 'arranged' | 'given_back',
+    before: Map<string, WeekRow>,
+  ): Promise<void> {
+    try {
+      await this.logWeek(event, step, before);
+    } catch (e) {
+      this.logger.error(`CO visit ${event.id}: journal: ${String(e)}`);
+    }
+  }
 
   /**
    * Whether the visit's week is behind us, by the congregation's own clock.
@@ -235,7 +344,13 @@ export class CoVisitTemplateService {
     const week = mondayOf(event.date);
     const speaker = coDisplayName(event);
 
-    return this.assignmentRepo.manager.transaction(async (em) => {
+    let stood = new Map<string, WeekRow>();
+    const done = await this.assignmentRepo.manager.transaction(async (em) => {
+      stood = await this.weekRows(
+        em.getRepository(Assignment),
+        event.congregationId,
+        week,
+      );
       const aRepo = em.getRepository(Assignment);
       const eRepo = em.getRepository(SpecialEvent);
       const before = ((event.coRevertData as RevertOp[] | null) ?? []).slice();
@@ -453,6 +568,8 @@ export class CoVisitTemplateService {
       );
       return persisted;
     });
+    await this.logWeekSafely(event, 'arranged', stood);
+    return done;
   }
 
   /**
@@ -557,8 +674,10 @@ export class CoVisitTemplateService {
       if (seen.has(a.id)) continue;
       seen.add(a.id);
       if (a.speakerName !== newName) {
+        const was = slotSnapshot(a);
         a.speakerName = newName;
         await this.assignmentRepo.save(a);
+        await logSlotFollowed(this.auditLog, was, a);
       }
     }
   }
@@ -572,9 +691,15 @@ export class CoVisitTemplateService {
     const ops = (event.coRevertData as RevertOp[] | null) ?? [];
     if (ops.length === 0) return;
 
+    let stood = new Map<string, WeekRow>();
     await this.assignmentRepo.manager.transaction(async (em) => {
       const aRepo = em.getRepository(Assignment);
       const eRepo = em.getRepository(SpecialEvent);
+      stood = await this.weekRows(
+        aRepo,
+        event.congregationId,
+        mondayOf(event.date),
+      );
 
       // A midweek meeting already held keeps what the visit made of it.
       const keepMidweek = await this.midweekHeld(event);
@@ -637,5 +762,6 @@ export class CoVisitTemplateService {
         `CO visit ${event.id}: reverted ${ops.length} template changes`,
       );
     });
+    await this.logWeekSafely(event, 'given_back', stood);
   }
 }

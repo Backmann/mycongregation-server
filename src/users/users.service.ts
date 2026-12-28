@@ -1279,8 +1279,20 @@ export class UsersService {
     // No collision check any more: an address is where letters go, and two
     // people may share a mailbox. Whoever signs in with a shared address is
     // asked for their login name instead — see findForLogin.
+    const had = !!user.email;
     user.email = email;
     await this.usersRepo.save(user);
+    // A new password goes to this address: whoever changes it could come in
+    // by it, and until 28 December 2026 nothing said he had (R-05). That it
+    // changed, not what it is.
+    await this.auditLog.logRawUpdate({
+      tenantId: congregationId,
+      entityType: 'user',
+      entityId: id,
+      changedFields: ['email'],
+      before: { email: had ? '<redacted>' : null },
+      after: { email: email ? '<redacted>' : null },
+    });
     // Same event as granting access on a shared address, so the same notice.
     await this.noticeMailboxNowShared(email, user.id);
   }
@@ -1398,6 +1410,30 @@ export class UsersService {
 
   async completePasswordReset(id: string, passwordHash: string): Promise<void> {
     await this.usersRepo.update({ id }, freshPassword(passwordHash));
+    await this.logOwnPassword(id);
+  }
+
+  /**
+   * Set by its owner through a link or a code. Nobody is signed in at that
+   * moment, so the owner is named by hand (R-05): a password that changes
+   * without a line is what a journal is asked about first.
+   */
+  private async logOwnPassword(id: string): Promise<void> {
+    const user = await this.usersRepo.findOne({
+      where: { id },
+      select: { id: true, congregationId: true },
+    });
+    if (!user?.congregationId) return;
+    await this.auditLog.logRawUpdate({
+      tenantId: user.congregationId,
+      entityType: 'user',
+      entityId: id,
+      actorUserId: id,
+      subjectId: null,
+      changedFields: ['passwordHash'],
+      before: { passwordHash: '<redacted>' },
+      after: { passwordHash: '<redacted>' },
+    });
   }
 
   /**
@@ -2198,6 +2234,7 @@ export class UsersService {
    */
   async completeInvite(userId: string, passwordHash: string): Promise<void> {
     await this.usersRepo.update(userId, freshPassword(passwordHash));
+    await this.logOwnPassword(userId);
   }
 
   private hashPassword(password: string): Promise<string> {

@@ -32,6 +32,7 @@ import {
   type SuggestionStage,
   type SuggestionTopic,
 } from './suggestion-rules';
+import { AuditLogService } from '../audit-log/audit-log.service';
 
 /** Weeks of week rules looked at: far enough for a convention 10 weeks ahead. */
 const HORIZON_WEEKS = 18;
@@ -149,6 +150,7 @@ export class AnnouncementSuggestionsService {
     private readonly templates: AnnouncementTemplatesService,
     @InjectRepository(Publisher)
     private readonly publishers: Repository<Publisher>,
+    private readonly auditLog: AuditLogService,
   ) {}
 
   /**
@@ -458,6 +460,14 @@ export class AnnouncementSuggestionsService {
       })
       .orIgnore()
       .execute();
+    await this.auditLog.logFact({
+      tenantId: user.congregationId,
+      entityType: 'meeting_announcement',
+      entityId: user.congregationId,
+      action: 'UPDATE',
+      actorUserId: user.id,
+      detail: { weekStartDate: s.targetWeek, suggestionDeclined: true },
+    });
   }
 
   /** «Update the text»: a stale one takes today's words and facts. */

@@ -1,6 +1,7 @@
 import { Repository } from 'typeorm';
 import { SongsService, parseSongList } from './songs.service';
 import { Song } from '../entities/song.entity';
+import type { AuditLogService } from '../audit-log/audit-log.service';
 
 describe('parseSongList', () => {
   it('parses the two-line JW layout and skips the "ПЕСНИ" heading', () => {
@@ -84,13 +85,17 @@ describe('SongsService.bulkImport', () => {
         [...store.values()].filter((s) => s.isActive !== false),
       ),
     };
-    const service = new SongsService(repo as unknown as Repository<Song>);
+    const service = new SongsService(
+      repo as unknown as Repository<Song>,
+      { logFact: jest.fn() } as unknown as AuditLogService,
+    );
     return { service, store };
   }
 
   it('creates new songs', async () => {
     const { service, store } = makeService();
     const r = await service.bulkImport(
+      'cong-1',
       'ПЕСНЯ 35\nНазвание A\nПЕСНЯ 36\nНазвание B',
     );
     expect(r).toMatchObject({
@@ -108,6 +113,7 @@ describe('SongsService.bulkImport', () => {
       { number: 36, title: 'Без изменений' },
     ]);
     const r = await service.bulkImport(
+      'cong-1',
       'ПЕСНЯ 35\nНовое название\nПЕСНЯ 36\nБез изменений',
     );
     expect(r).toMatchObject({ updated: 1, unchanged: 1, created: 0 });
@@ -117,7 +123,7 @@ describe('SongsService.bulkImport', () => {
     const { service, store } = makeService([
       { number: 35, title: 'Название', isActive: false },
     ]);
-    const r = await service.bulkImport('ПЕСНЯ 35\nНазвание');
+    const r = await service.bulkImport('cong-1', 'ПЕСНЯ 35\nНазвание');
     expect(r.updated).toBe(1);
     expect(store.get(35)?.isActive).toBe(true);
   });

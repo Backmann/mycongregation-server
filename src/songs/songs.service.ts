@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { Song } from '../entities/song.entity';
 import { CreateSongDto } from './dto/create-song.dto';
 import { UpdateSongDto } from './dto/update-song.dto';
+import { AuditLogService } from '../audit-log/audit-log.service';
 
 export interface PaginatedResult<T> {
   data: T[];
@@ -100,7 +101,42 @@ export class SongsService {
   constructor(
     @InjectRepository(Song)
     private readonly repo: Repository<Song>,
+    private readonly auditLog: AuditLogService,
   ) {}
+
+  /**
+   * The songbook is one for every congregation; its changes stand in the
+   * journal of the one whose elder made them (R-05).
+   */
+  private async logSong(
+    tenantId: string,
+    song: Song,
+    before: Song | null,
+  ): Promise<void> {
+    const seen = (s: Song) => ({
+      title: s.title,
+      number: s.number,
+      isActive: s.isActive,
+      durationSec: s.durationSec ?? null,
+    });
+    if (!before) {
+      await this.auditLog.logCreate({
+        tenantId,
+        entityType: 'song',
+        entityId: song.id,
+        after: seen(song),
+      });
+      return;
+    }
+    await this.auditLog.logUpdate({
+      tenantId,
+      entityType: 'song',
+      entityId: song.id,
+      before: seen(before),
+      after: seen(song),
+      fields: ['title', 'number', 'isActive', 'durationSec'],
+    });
+  }
 
   async list(params: {
     search?: string;
@@ -142,38 +178,53 @@ export class SongsService {
     return song;
   }
 
-  async create(dto: CreateSongDto): Promise<Song> {
+  async create(tenantId: string, dto: CreateSongDto): Promise<Song> {
     const song = this.repo.create({
       number: dto.number,
       title: dto.title,
       isActive: dto.isActive ?? true,
       durationSec: dto.durationSec ?? null,
     });
-    return this.repo.save(song);
+    const saved = await this.repo.save(song);
+    await this.logSong(tenantId, saved, null);
+    return saved;
   }
 
-  async update(id: string, dto: UpdateSongDto): Promise<Song> {
+  async update(
+    tenantId: string,
+    id: string,
+    dto: UpdateSongDto,
+  ): Promise<Song> {
     const song = await this.getById(id);
+    const before = { ...song };
     if (dto.number !== undefined) song.number = dto.number;
     if (dto.title !== undefined) song.title = dto.title;
     if (dto.isActive !== undefined) song.isActive = dto.isActive;
     if (dto.durationSec !== undefined) song.durationSec = dto.durationSec;
-    return this.repo.save(song);
+    const saved = await this.repo.save(song);
+    await this.logSong(tenantId, saved, before);
+    return saved;
   }
 
-  async deactivate(id: string): Promise<Song> {
+  async deactivate(tenantId: string, id: string): Promise<Song> {
     const song = await this.getById(id);
+    const before = { ...song };
     song.isActive = false;
-    return this.repo.save(song);
+    const saved = await this.repo.save(song);
+    await this.logSong(tenantId, saved, before);
+    return saved;
   }
 
-  async reactivate(id: string): Promise<Song> {
+  async reactivate(tenantId: string, id: string): Promise<Song> {
     const song = await this.getById(id);
+    const before = { ...song };
     song.isActive = true;
-    return this.repo.save(song);
+    const saved = await this.repo.save(song);
+    await this.logSong(tenantId, saved, before);
+    return saved;
   }
 
-  async bulkImport(text: string): Promise<BulkImportResult> {
+  async bulkImport(tenantId: string, text: string): Promise<BulkImportResult> {
     const { items, invalid, invalidLines } = parseSongList(text);
 
     let created = 0;
@@ -220,6 +271,16 @@ export class SongsService {
       `Bulk import: parsed=${items.length}, created=${created}, ` +
         `updated=${updated}, unchanged=${unchanged}, invalid=${invalid}`,
     );
+
+    if (created + updated > 0) {
+      await this.auditLog.logFact({
+        tenantId,
+        entityType: 'song',
+        entityId: tenantId,
+        action: 'UPDATE',
+        detail: { parsed: items.length, created, updated, unchanged },
+      });
+    }
 
     // What the congregation has that the pasted list never mentioned. Only
     // asked when something was actually imported: an empty paste must not

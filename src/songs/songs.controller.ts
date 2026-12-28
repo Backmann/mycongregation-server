@@ -18,6 +18,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { UserRole } from '../common/enums/user-role.enum';
 import { StageAllowed } from '../common/stage';
+import { TenantId } from '../common/decorators/tenant-id.decorator';
 
 @Controller('songs')
 export class SongsController {
@@ -49,35 +50,45 @@ export class SongsController {
   @Post()
   @UseGuards(RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.ELDER)
-  create(@Body() dto: CreateSongDto) {
-    return this.service.create(dto);
+  create(@TenantId() tenantId: string, @Body() dto: CreateSongDto) {
+    return this.service.create(tenantId, dto);
   }
 
   @Post('bulk-import')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.ELDER)
-  bulkImport(@Body() dto: BulkImportDto) {
-    return this.service.bulkImport(dto.text);
+  bulkImport(@TenantId() tenantId: string, @Body() dto: BulkImportDto) {
+    return this.service.bulkImport(tenantId, dto.text);
   }
 
   @Patch(':id')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.ELDER)
-  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateSongDto) {
-    return this.service.update(id, dto);
+  update(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateSongDto,
+  ) {
+    return this.service.update(tenantId, id, dto);
   }
 
   @Delete(':id')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.ELDER)
-  deactivate(@Param('id', ParseUUIDPipe) id: string) {
-    return this.service.deactivate(id);
+  deactivate(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.deactivate(tenantId, id);
   }
 
   @Post(':id/reactivate')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.ELDER)
-  reactivate(@Param('id', ParseUUIDPipe) id: string) {
-    return this.service.reactivate(id);
+  reactivate(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.reactivate(tenantId, id);
   }
 }

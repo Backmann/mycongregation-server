@@ -1141,6 +1141,16 @@ export class PublishersService {
       publisher.email = email;
       publisher.lastEditedById = actor.id;
       await this.publishersRepo.save(publisher);
+      await this.auditLogService.logRawUpdate({
+        tenantId,
+        entityType: 'publisher',
+        entityId: id,
+        actorUserId: actor.id,
+        subjectId: id,
+        changedFields: ['email'],
+        before: { email: null },
+        after: { email: '<redacted>' },
+      });
     }
 
     const created = await this.usersService.createUserByAdmin(
@@ -1262,6 +1272,14 @@ export class PublishersService {
       throw new NotFoundException('This person has no app access');
     }
     await this.usersService.revokeInvitation(publisher.userId, tenantId);
+    await this.auditLogService.logFact({
+      tenantId,
+      entityType: 'user',
+      entityId: publisher.userId,
+      action: 'UPDATE',
+      subjectId: id,
+      detail: { invitation: 'revoked' },
+    });
     return this.getAccess(tenantId, id);
   }
 
@@ -1288,6 +1306,14 @@ export class PublishersService {
     );
     const issued = await this.usersService.sendInvitation(user.id, {
       post: opts.post,
+    });
+    await this.auditLogService.logFact({
+      tenantId,
+      entityType: 'user',
+      entityId: user.id,
+      action: 'UPDATE',
+      subjectId: id,
+      detail: { invitation: 'issued' },
     });
     return {
       ...(await this.getAccess(tenantId, id)),
@@ -1729,7 +1755,17 @@ export class PublishersService {
     publisher.contactsConfirmedAt = new Date();
     publisher.contactsConfirmedByUserId = actorUserId ?? null;
     publisher.lastEditedById = actorUserId ?? publisher.lastEditedById;
-    return this.publishersRepo.save(publisher);
+    const saved = await this.publishersRepo.save(publisher);
+    await this.auditLogService.logFact({
+      tenantId,
+      entityType: 'publisher',
+      entityId: id,
+      action: 'UPDATE',
+      actorUserId,
+      subjectId: id,
+      detail: { contactsConfirmed: true },
+    });
+    return saved;
   }
 
   /**
@@ -2026,10 +2062,19 @@ export class PublishersService {
     serviceGroupId: string,
   ): Promise<void> {
     if (publisherIds.length === 0) return;
+    const were = await this.publishersRepo.find({
+      where: { id: In(publisherIds), congregationId: tenantId },
+      select: { id: true, serviceGroupId: true },
+    });
     await this.publishersRepo.update(
       { id: In(publisherIds), congregationId: tenantId },
       { serviceGroupId },
     );
+    // One line a person, as when his card is edited: moving ten at once from
+    // the group's own screen left no trace at all (R-05).
+    for (const p of were) {
+      await this.logGroup(tenantId, p.id, p.serviceGroupId, serviceGroupId);
+    }
   }
 
   /** Remove a publisher from a group, but only if currently in that group. */
@@ -2038,10 +2083,30 @@ export class PublishersService {
     publisherId: string,
     serviceGroupId: string,
   ): Promise<void> {
-    await this.publishersRepo.update(
+    const done = await this.publishersRepo.update(
       { id: publisherId, congregationId: tenantId, serviceGroupId },
       { serviceGroupId: null },
     );
+    if (done.affected) {
+      await this.logGroup(tenantId, publisherId, serviceGroupId, null);
+    }
+  }
+
+  private async logGroup(
+    tenantId: string,
+    publisherId: string,
+    before: string | null,
+    after: string | null,
+  ): Promise<void> {
+    await this.auditLogService.logUpdate({
+      tenantId,
+      entityType: 'publisher',
+      entityId: publisherId,
+      subjectId: publisherId,
+      before: { serviceGroupId: before },
+      after: { serviceGroupId: after },
+      fields: ['serviceGroupId'],
+    });
   }
 
   /**

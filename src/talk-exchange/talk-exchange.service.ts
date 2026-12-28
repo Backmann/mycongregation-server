@@ -56,6 +56,11 @@ import {
 } from '../common/congregation-clock';
 import { speakerOf } from '../special-events/co-visit-speaker';
 import { OPENING_SONG_PART_KEY, songNumber, songTitle } from './week-songs';
+import {
+  logSlotFollowed,
+  SLOT_FIELDS,
+  slotSnapshot,
+} from '../assignments/slot-journal';
 
 const PUBLIC_TALK_PART_KEY = 'public_talk_speaker';
 const CIRCUIT_OVERSEER_VISIT_TYPE = 'circuit_overseer_visit';
@@ -142,35 +147,6 @@ function snapshot(row: TalkExchange): Record<string, unknown> {
     note: row.note,
   };
 }
-
-/**
- * Как выглядит слот программы в журнале изменений.
- *
- * Те же поля, что записывает обычная правка назначения, плюс речь и связь со
- * справочником — их меняет именно замена, и без них запись в журнале не
- * позволила бы понять, что произошло.
- */
-function slotSnapshot(row: Assignment): Record<string, unknown> {
-  return {
-    publisherId: row.publisherId ?? null,
-    speakerName: row.speakerName ?? null,
-    speakerCongregation: row.speakerCongregation ?? null,
-    visitingSpeakerId: row.visitingSpeakerId ?? null,
-    publicTalkId: row.publicTalkId ?? null,
-    partTitle: row.partTitle ?? null,
-    specialTalk: row.specialTalk ?? false,
-  };
-}
-
-const SLOT_FIELDS = [
-  'publisherId',
-  'speakerName',
-  'speakerCongregation',
-  'visitingSpeakerId',
-  'publicTalkId',
-  'partTitle',
-  'specialTalk',
-];
 
 /**
  * Тема специальной речи и номер из каталога исключают друг друга.
@@ -596,11 +572,13 @@ export class TalkExchangeService {
     line: Assignment,
     song: number | null,
   ): Promise<void> {
+    const was = slotSnapshot(line);
     line.partTitle = song === null ? null : songTitle(song);
     if (line.status === AssignmentStatus.PUBLISHED) {
       line.changedSincePublish = true;
     }
     await this.assignmentRepo.save(line);
+    await logSlotFollowed(this.auditLog, was, line);
   }
 
   /**
@@ -1481,6 +1459,7 @@ export class TalkExchangeService {
       if (!sameGuest && !sameBrother) return;
     }
 
+    const was = slotSnapshot(slot);
     slot.publisherId = null;
     slot.speakerName = null;
     slot.speakerCongregation = null;
@@ -1492,6 +1471,7 @@ export class TalkExchangeService {
     if (slot.status === AssignmentStatus.PUBLISHED)
       slot.changedSincePublish = true;
     await this.assignmentRepo.save(slot);
+    await logSlotFollowed(this.auditLog, was, slot);
   }
 
   /** The weekend line of a week an entry has left: emptied, if it was its. */
@@ -1924,9 +1904,11 @@ export class TalkExchangeService {
     }
     if (alreadyThis) {
       // The same visit: the line learns its entry, and the card's spelling.
+      const was = slotSnapshot(slot);
       slot.talkExchangeId = entry.id;
       if (name) slot.speakerName = name;
       await this.assignmentRepo.save(slot);
+      await logSlotFollowed(this.auditLog, was, slot);
       return entry;
     }
 
@@ -1945,6 +1927,7 @@ export class TalkExchangeService {
       return result;
     }
 
+    const was = slotSnapshot(slot);
     if (localPublisherId) {
       slot.publisherId = localPublisherId;
       slot.speakerName = null;
@@ -1989,6 +1972,7 @@ export class TalkExchangeService {
       slot.changedSincePublish = true;
     }
     await this.assignmentRepo.save(slot);
+    await logSlotFollowed(this.auditLog, was, slot);
     return entry;
   }
 

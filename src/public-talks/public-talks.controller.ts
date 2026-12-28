@@ -145,8 +145,8 @@ export class PublicTalksController {
   @Post()
   @UseGuards(RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.ELDER)
-  create(@Body() dto: CreatePublicTalkDto) {
-    return this.service.create(dto);
+  create(@TenantId() tenantId: string, @Body() dto: CreatePublicTalkDto) {
+    return this.service.create(tenantId, dto);
   }
 
   @Post('bulk-import')
@@ -164,23 +164,30 @@ export class PublicTalksController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.ELDER)
   update(
+    @TenantId() tenantId: string,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdatePublicTalkDto,
   ) {
-    return this.service.update(id, dto);
+    return this.service.update(tenantId, id, dto);
   }
 
   @Delete(':id')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.ELDER)
-  deactivate(@Param('id', ParseUUIDPipe) id: string) {
-    return this.service.deactivate(id);
+  deactivate(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.deactivate(tenantId, id);
   }
 
   @Post(':id/reactivate')
   @UseGuards(RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.ELDER)
-  reactivate(@Param('id', ParseUUIDPipe) id: string) {
-    return this.service.reactivate(id);
+  reactivate(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.service.reactivate(tenantId, id);
   }
 }
