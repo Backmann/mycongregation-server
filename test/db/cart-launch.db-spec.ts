@@ -332,6 +332,31 @@ describe('the stand before it is put to use (real database)', () => {
       expect(await said('ada')).toHaveLength(1);
     }, 20000);
 
+    it('the sweep leaves alone what is being sent this minute, and picks up what was left', async () => {
+      await quiet();
+      const row = async (age: string) =>
+        (
+          await h.sql<{ id: string }>(
+            `INSERT INTO notification_outbox (congregation_id, user_id, title, body, data, kind, status, created_at)
+             SELECT congregation_id, user_id, title, body, data, 'cart_crew_changed', 'pending', now() - $1::interval
+               FROM (SELECT $2::uuid AS congregation_id, $3::uuid AS user_id, 'x' AS title, 'x' AS body, '{}'::jsonb AS data) v RETURNING id`,
+            [age, tenant, uid.ada],
+          )
+        )[0].id;
+      const fresh = await row('5 seconds');
+      const left = await row('2 minutes');
+      await h.app.get(NotificationsService).deliverDue();
+      const state = Object.fromEntries(
+        (
+          await h.sql<{ id: string; status: string }>(
+            `SELECT id, status FROM notification_outbox`,
+          )
+        ).map((r) => [r.id, r.status]),
+      );
+      expect(state[fresh]).toBe('pending');
+      expect(state[left]).not.toBe('pending');
+    });
+
     it('one time cut in two and half of it given back: nobody hears he was put on', async () => {
       const w = await published(20);
       const id = await planId(w.week, w.tue, 'ada');

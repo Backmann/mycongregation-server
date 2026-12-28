@@ -6,7 +6,6 @@ import {
   In,
   IsNull,
   LessThanOrEqual,
-  Or,
   Repository,
 } from 'typeorm';
 import { NotificationOutbox } from '../entities/notification-outbox.entity';
@@ -652,10 +651,17 @@ export class NotificationsService {
    */
   async deliverDue(now = new Date()): Promise<{ sent: number }> {
     const due = await this.outboxRepo.find({
-      where: {
-        status: 'pending',
-        notBefore: Or(IsNull(), LessThanOrEqual(now)),
-      },
+      where: [
+        // Without an hour of its own it is being sent by whoever wrote it:
+        // the sweep takes only what was left lying a minute, or a sweep in
+        // the middle of a batch sent it twice (review, 28 December 2026).
+        {
+          status: 'pending',
+          notBefore: IsNull(),
+          createdAt: LessThanOrEqual(new Date(now.getTime() - 60_000)),
+        },
+        { status: 'pending', notBefore: LessThanOrEqual(now) },
+      ],
       take: 500,
       order: { createdAt: 'ASC' },
     });
