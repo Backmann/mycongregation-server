@@ -836,6 +836,75 @@ describe('territory assignments (real database)', () => {
     );
   });
 
+  it('where the «не посещать» addresses stand: for whoever reads the list, nobody else (29 December 2026)', async () => {
+    await verify();
+    const url = `/territories/${territoryId}/no-call-places`;
+    // Without the registry nothing is said of any address.
+    expect((await h.as('keeper').get(url)).body).toEqual([]);
+    const [{ geometry }] = await h.sql<{
+      geometry: { coordinates: number[][][] };
+    }>(`SELECT geometry FROM territories WHERE id = $1`, [territoryId]);
+    const ring = geometry.coordinates[0].slice(0, -1);
+    const mid = [0, 1].map(
+      (i) => ring.reduce((n, p) => n + p[i], 0) / ring.length,
+    );
+    await h.sql(
+      `INSERT INTO map_addresses (congregation_id, oid, lon, lat, number, street)
+       VALUES ($1, 'nc1', $2, $3, '1', 'Musterstraße')`,
+      [congregationId, mid[0], mid[1]],
+    );
+    try {
+      const before = await h.as('holder').get(url);
+      expect(before.status).toBe(404); // not his yet
+      await giveToHolder();
+      for (const who of ['keeper', 'secretary', 'holder']) {
+        const r = await h.as(who).get(url);
+        expect([who, r.status]).toEqual([who, 200]);
+        expect(r.body).toEqual([
+          { id: expect.any(String), at: [mid], missing: false },
+        ]);
+        // Points only: the address is in the list he already has.
+        expect(JSON.stringify(r.body)).not.toContain('Muster');
+      }
+      expect((await h.as('member').get(url)).status).toBe(404);
+      expect((await h.as(null).get(url)).status).toBe(401);
+    } finally {
+      await h.sql(`DELETE FROM map_addresses WHERE oid = 'nc1'`);
+    }
+  });
+
+  it('a link to the map of a territory nobody holds: for those who see all, two hours, no addresses', async () => {
+    await verify();
+    const url = `/territories/${territoryId}/view-link`;
+    for (const who of ['member', 'holder'])
+      expect((await h.as(who).post(url)).status).toBe(404);
+    const made = await h.as('keeper').post(url);
+    expect(made.status).toBe(200);
+    const token = String(made.body.path).replace('/t/', '');
+    const page = await h.as(null).get(`/territory-links/${token}`);
+    expect(page.status).toBe(200);
+    expect(page.body).toMatchObject({ number: 'A01', dueOn: null, noCalls: 1 });
+    expect(JSON.stringify(page.body)).not.toContain('Musterstraße');
+    const status = async (x: string) =>
+      (await h.as(null).get(`/territory-links/${x}`)).status;
+    // The signature of one kind does not open the other; nor another time.
+    expect(await status(token.replace(/^m/, 'v'))).toBe(404);
+    const [k, id, exp, sig] = token.split('.');
+    const later = (parseInt(exp, 36) + 999).toString(36);
+    expect(await status([k, id, later, sig].join('.'))).toBe(404);
+    const real = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(real + 7_300_000);
+    expect(await status(token)).toBe(404);
+    clock.mockRestore();
+    await h.sql(`UPDATE territories SET archived_at = now() WHERE id = $1`, [
+      territoryId,
+    ]);
+    expect(await status(token)).toBe(404);
+    await h.sql(`UPDATE territories SET archived_at = NULL WHERE id = $1`, [
+      territoryId,
+    ]);
+  });
+
   it('the desk: people and whether they have the app, what is out (also without a card), who had what; the paper queue (13 November 2026)', async () => {
     await verify();
     // The committee sees the section but does not give out.

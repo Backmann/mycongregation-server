@@ -15,6 +15,10 @@ import type { AuthenticatedUser } from '../auth/decorators/current-user.decorato
 import { refusal } from '../common/errors/refusal';
 import { todayIn } from '../common/congregation-clock';
 import { TerritoryAccessService } from './territory-access.service';
+import { TerritoryAssignmentsService } from './territory-assignments.service';
+import { boxOf } from './geometry';
+import { placesOf } from './no-call-places';
+import type { RegistryAddress } from './member-homes';
 import { addDays } from './service-year';
 import type { CreateNoCallDto, UpdateNoCallDto } from './dto/no-call.dto';
 
@@ -51,6 +55,7 @@ const NO_CALL_UNDO_MS = 10 * 60 * 1000;
 export class TerritoryNoCallsService {
   constructor(
     private readonly access: TerritoryAccessService,
+    private readonly given: TerritoryAssignmentsService,
     private readonly audit: AuditLogService,
     @InjectRepository(Territory)
     private readonly territories: Repository<Territory>,
@@ -74,6 +79,43 @@ export class TerritoryNoCallsService {
     });
     if (!t) throw new NotFoundException('Territory not found');
     return t;
+  }
+
+  /**
+   * Where the «не посещать» addresses of one territory stand, for its map in
+   * the app (29 December 2026): whoever reads the list there — the keepers
+   * and the committee, the holder, his group — and nobody else; a link
+   * without login still tells only how many. Worked out anew each time, the
+   * registry is our own: no address leaves the server for it.
+   */
+  async places(user: AuthenticatedUser, territoryId: string) {
+    const access = await this.access.of(user);
+    const sees =
+      (access.seesAll && access.verified) ||
+      (await this.given.mine(user)).some((t) => t.id === territoryId);
+    if (!sees) throw new NotFoundException('Territory not found');
+    const t = await this.territoryOf(user, territoryId);
+    const calls = await this.noCalls.find({
+      where: { territoryId: t.id, congregationId: user.congregationId },
+      order: { notedOn: 'DESC' },
+    });
+    if (!calls.length) return [];
+    const [x0, y0, x1, y1] = boxOf(t.geometry);
+    const m = 0.0005; // some 50 m: a house on the line itself
+    const rows: RegistryAddress[] = await this.noCalls.manager.query(
+      `SELECT lon, lat, number, street FROM map_addresses
+        WHERE congregation_id = $1 AND lat BETWEEN $2 AND $3 AND lon BETWEEN $4 AND $5
+        ORDER BY oid`,
+      [user.congregationId, y0 - m, y1 + m, x0 - m, x1 + m],
+    );
+    // No registry yet: nothing is said of any address, not «not found».
+    if (!rows.length) return [];
+    const at = placesOf(
+      calls.map((c) => c.address),
+      rows,
+      t,
+    );
+    return calls.map((c, i) => ({ id: c.id, ...at[i] }));
   }
 
   private async noCallOf(user: AuthenticatedUser, id: string) {
