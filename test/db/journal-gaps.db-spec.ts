@@ -448,6 +448,16 @@ describe('journal: nothing changes in silence (real database)', () => {
       /Geheimweg|Тайных|Тихое/,
     );
     expect(JSON.stringify(call)).not.toContain(anna);
+    // Turned into a lunch it keeps the address, and the journal still does
+    // not say it — not on the old line, not when the place changes.
+    const at = `/co-visit-items/${call[0].entityId}`;
+    const turned = await during(async () => {
+      await ok(h.as('quiet.planner').patch(at, { kind: 'lunch' }));
+      await ok(h.as('quiet.planner').patch(at, { placeText: 'Saal' }));
+      await ok(h.as('quiet.planner').delete(at));
+    });
+    expect(turned.map((e) => e.action)).toEqual(['UPDATE', 'UPDATE', 'DELETE']);
+    expect(JSON.stringify(await all())).not.toContain('Geheimweg 9');
   });
 
   it('songs, talks, the month’s theme and the number of microphones', async () => {

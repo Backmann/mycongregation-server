@@ -161,13 +161,13 @@ const READERS: Record<string, Reader> = {
   },
   co_visit_item: {
     entity: CoVisitItem,
-    fields: ['itemDate', 'placeText', 'kind'],
-    // A shepherding call's place is somebody's home: kept out of the journal
-    // where it is written (co-visit-items), so out of here as well.
+    fields: ['itemDate', 'kind'],
+    // By what it is, never by its place: that is often somebody's home, and
+    // a shepherding call turned into a lunch keeps its address.
     read: (r) => ({
       context: {
         date: day(r.itemDate),
-        title: r.kind === 'pastoral' ? undefined : text(r.placeText),
+        kind: text(r.kind),
       },
     }),
   },

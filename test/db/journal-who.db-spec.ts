@@ -28,6 +28,7 @@ describe('journal: whom an entry is about (real database)', () => {
     context: {
       title?: string;
       month?: string;
+      kind?: string;
       date?: string;
       day?: string;
     } | null;
@@ -359,7 +360,7 @@ describe('journal: whom an entry is about (real database)', () => {
     );
   });
 
-  it("keeps a shepherding call's address out", async () => {
+  it("keeps the places of the overseer's timetable out", async () => {
     const [{ tenant }] = await h.sql<{ tenant: string }>(
       `SELECT congregation_id AS tenant FROM publishers LIMIT 1`,
     );
@@ -384,10 +385,13 @@ describe('journal: whom an entry is about (real database)', () => {
       });
       return (await list()).find((e) => e.id === log);
     };
-    expect((await at('field_service'))?.context?.title).toBe('Musterweg 7');
-    const pastoral = await at('pastoral');
-    expect(pastoral?.context?.date).toBe('2099-07-02');
-    expect(JSON.stringify(pastoral)).not.toContain('Musterweg');
+    // Of any line, not of a call alone: one turned into a lunch keeps its
+    // address (R-05).
+    for (const kind of ['field_service', 'pastoral']) {
+      const entry = await at(kind);
+      expect(entry?.context).toMatchObject({ date: '2099-07-02', kind });
+      expect(JSON.stringify(entry)).not.toContain('Musterweg');
+    }
   });
 
   it('turns the pages of one person without losing or repeating any', async () => {

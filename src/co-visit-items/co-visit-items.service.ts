@@ -834,7 +834,9 @@ export class CoVisitItemsService {
    * A line of the visit's timetable, added or changed (R-05). Of a
    * shepherding call the journal says only that it is and when: its place,
    * its people and its note are the elders', and an administrator who reads
-   * this need not be one. A note is told as changed, never quoted.
+   * this need not be one. A place typed in is often a home, and a call turned
+   * into a lunch keeps its address: that and a note are told as changed, never
+   * quoted (third review).
    */
   private async logItem(
     user: AuthenticatedUser,
@@ -852,7 +854,6 @@ export class CoVisitItemsService {
         ? {}
         : {
             placeKind: i.placeKind ?? null,
-            placeText: i.placeText ?? null,
             cartLocationId: i.cartLocationId ?? null,
             assigneePublisherId: i.assigneePublisherId ?? null,
             assigneeText: i.assigneeText ?? null,
@@ -871,17 +872,30 @@ export class CoVisitItemsService {
     if (!before) {
       await this.auditLog.logCreate({
         ...common,
-        after: { ...now, ...(after.note ? { noteText: '<redacted>' } : {}) },
+        after: {
+          ...now,
+          ...(after.placeText && !hidden ? { placeTyped: '<redacted>' } : {}),
+          ...(after.note ? { noteText: '<redacted>' } : {}),
+        },
       });
       return;
     }
     // Under a name of its own: «Вернуть» must never write the mark back.
     const noted = (before.note ?? null) !== (after.note ?? null);
+    const placed =
+      !hidden && (before.placeText ?? null) !== (after.placeText ?? null);
     await this.auditLog.logUpdate({
       ...common,
-      before: { ...seen(before), noteText: null } as Record<string, unknown>,
-      after: { ...now, noteText: noted ? '<redacted>' : null },
-      fields: [...Object.keys(now), 'noteText'],
+      before: { ...seen(before), placeTyped: null, noteText: null } as Record<
+        string,
+        unknown
+      >,
+      after: {
+        ...now,
+        placeTyped: placed ? '<redacted>' : null,
+        noteText: noted ? '<redacted>' : null,
+      },
+      fields: [...Object.keys(now), 'placeTyped', 'noteText'],
     });
   }
 
@@ -1018,10 +1032,8 @@ export class CoVisitItemsService {
         kind: item.kind,
         itemDate: item.itemDate,
         startTime: item.startTime,
-        // A shepherding call's place is somebody's home, and the journal is
-        // read by an administrator who need not be an elder (review,
-        // 18 November 2026).
-        placeText: item.kind === 'pastoral' ? null : item.placeText,
+        // Not the place: it is often somebody's home, and the journal is read
+        // by an administrator who need not be an elder (18 November 2026).
         specialEventId: item.specialEventId,
       },
     });
