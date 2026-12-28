@@ -593,9 +593,20 @@ export class CartWeeksService {
         ),
       );
     }
+    const was = `${hhmm(day.startTime)}–${hhmm(day.endTime)}`;
     day.startTime = dto.startTime;
     day.endTime = dto.endTime;
-    return this.daysRepo.save(day);
+    const saved = await this.daysRepo.save(day);
+    if (was !== `${hhmm(saved.startTime)}–${hhmm(saved.endTime)}`) {
+      await this.auditLog.logFact({
+        tenantId: congregationId,
+        entityType: 'cart_day',
+        entityId: dayId,
+        action: 'UPDATE',
+        detail: { ...this.dayDetail(day), was },
+      });
+    }
+    return saved;
   }
 
   /** A day planned by mistake — only while nobody is on the plan for it. */
@@ -1472,6 +1483,14 @@ export class CartWeeksService {
         ),
       );
     }
+    await this.auditLog.logFact({
+      tenantId: congregationId,
+      entityType: 'cart_request',
+      entityId: created.id,
+      action: 'CREATE',
+      subjectId: me.id,
+      detail: this.dayDetail(day, created),
+    });
     if (published) {
       const who = `${me.lastName} ${me.firstName}`.trim();
       const line = this.bareLine(day, dto);
@@ -1500,10 +1519,26 @@ export class CartWeeksService {
       throw new ForbiddenException(
         refusal('NO_OWN_CARD', 'No publisher profile'),
       );
+    const mine = await this.requestsRepo.findOne({
+      where: { id: requestId, publisherId: me.id, congregationId },
+    });
+    if (!mine) return;
+    const day = await this.daysRepo.findOne({
+      where: { id: mine.dayId, congregationId },
+      relations: { location: true },
+    });
     await this.requestsRepo.delete({
       id: requestId,
       publisherId: me.id,
       congregationId,
+    });
+    await this.auditLog.logFact({
+      tenantId: congregationId,
+      entityType: 'cart_request',
+      entityId: requestId,
+      action: 'DELETE',
+      subjectId: me.id,
+      detail: day ? this.dayDetail(day, mine) : {},
     });
   }
 
@@ -2437,9 +2472,17 @@ export class CartWeeksService {
   // ================================================================ memo ===
 
   async setMemo(congregationId: string, memo: string | null): Promise<void> {
-    await this.daysRepo.manager.getRepository(CartSettings).save({
-      congregationId,
-      memo: memo?.trim() || null,
+    const repo = this.daysRepo.manager.getRepository(CartSettings);
+    const before = await repo.findOne({ where: { congregationId } });
+    const next = memo?.trim() || null;
+    await repo.save({ congregationId, memo: next });
+    await this.auditLog.logUpdate({
+      tenantId: congregationId,
+      entityType: 'cart_settings',
+      entityId: congregationId,
+      before: { memo: before?.memo ?? null },
+      after: { memo: next },
+      fields: ['memo'],
     });
   }
 

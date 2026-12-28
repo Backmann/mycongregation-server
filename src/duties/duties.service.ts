@@ -287,8 +287,35 @@ export class DutiesService {
     if (!settings) {
       throw new NotFoundException('No meeting settings to update');
     }
+    const before = settings.microphoneSlots;
     settings.microphoneSlots = microphoneSlots;
-    return this.meetingRepo.save(settings);
+    const saved = await this.meetingRepo.save(settings);
+    await this.auditLog.logUpdate({
+      tenantId: congregationId,
+      entityType: 'meeting_settings',
+      entityId: saved.id,
+      before: { microphoneSlots: before },
+      after: { microphoneSlots },
+      fields: ['microphoneSlots'],
+    });
+    return saved;
+  }
+
+  /** The first microphone went with the Treasures speaker, by the rule. */
+  private async logMicFollowed(
+    mic: Duty,
+    before: string | null,
+  ): Promise<void> {
+    await this.auditLog.logUpdate({
+      tenantId: mic.congregationId,
+      entityType: 'duty',
+      entityId: mic.id,
+      subjectId: mic.publisherId ?? before,
+      before: { publisherId: before },
+      after: { publisherId: mic.publisherId },
+      fields: ['publisherId'],
+      computed: true,
+    });
   }
 
   /**
@@ -520,6 +547,7 @@ export class DutiesService {
       if (prevSpeakerId != null && micHolder === prevSpeakerId) {
         mic.publisherId = null;
         await this.repo.save(mic);
+        await this.logMicFollowed(mic, micHolder);
       }
       return [];
     }
@@ -543,6 +571,7 @@ export class DutiesService {
     if (micHolder !== speakerId) {
       mic.publisherId = speakerId;
       await this.repo.save(mic);
+      await this.logMicFollowed(mic, micHolder);
     }
 
     // Advisory capability flag, mirroring the manual-assign behaviour.
@@ -788,6 +817,18 @@ export class DutiesService {
       sortOrder,
     });
     const saved = await this.repo.save(duty);
+    await this.auditLog.logFact({
+      tenantId: congregationId,
+      entityType: 'duty',
+      entityId: saved.id,
+      action: 'CREATE',
+      subjectId: saved.publisherId,
+      detail: {
+        weekStartDate: saved.weekStartDate,
+        eventType: saved.eventType,
+        label: saved.customLabel,
+      },
+    });
     const warnings = saved.publisherId
       ? await this.conflicts(congregationId, saved, saved.publisherId)
       : [];

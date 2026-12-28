@@ -69,6 +69,7 @@ import { assertPartInItsMeeting } from './part-meeting';
 import { PublisherAppointment } from '../common/enums/publisher-appointment.enum';
 import { refusal } from '../common/errors/refusal';
 import { OPENING_SONG_PART_KEY, songNumber } from '../talk-exchange/week-songs';
+import { logSlotFollowed, slotSnapshot } from './slot-journal';
 
 const PUBLIC_TALK_PART_KEY = 'public_talk_speaker';
 
@@ -738,6 +739,10 @@ export class AssignmentsService {
             (dto.speakerCongregation !== undefined &&
               dto.speakerCongregation !== existing.speakerCongregation))));
     const beforeSnapshot = {
+      weekStartDate: existing.weekStartDate.slice(0, 10),
+      eventType: existing.eventType,
+      partKey: existing.partKey,
+      publicTalkId: existing.publicTalkId ?? null,
       publisherId: prevPublisherId ?? null,
       assistantPublisherId: existing.assistantPublisherId ?? null,
       speakerName: existing.speakerName ?? null,
@@ -797,6 +802,10 @@ export class AssignmentsService {
       subjectId: saved.publisherId ?? prevPublisherId ?? null,
       before: { ...beforeSnapshot, retroactive: false },
       after: {
+        weekStartDate: saved.weekStartDate.slice(0, 10),
+        eventType: saved.eventType,
+        partKey: saved.partKey,
+        publicTalkId: saved.publicTalkId ?? null,
         publisherId: saved.publisherId ?? null,
         assistantPublisherId: saved.assistantPublisherId ?? null,
         speakerName: saved.speakerName ?? null,
@@ -812,9 +821,14 @@ export class AssignmentsService {
         'assistantPublisherId',
         'speakerName',
         'speakerCongregation',
+        'publicTalkId',
         'partTitle',
         'partDurationMin',
         'status',
+        // Moved to another week, meeting or part (R-05).
+        'weekStartDate',
+        'eventType',
+        'partKey',
         'retroactive',
       ],
     });
@@ -915,11 +929,13 @@ export class AssignmentsService {
     // Chairman cleared -> clear the auto-filled prayer too.
     if (chairman.publisherId == null) {
       if (prayer.publisherId != null) {
+        const was = slotSnapshot(prayer);
         prayer.publisherId = null;
         if (prayer.status === AssignmentStatus.PUBLISHED) {
           prayer.changedSincePublish = true;
         }
         await this.repo.save(prayer);
+        await logSlotFollowed(this.auditLog, was, prayer);
       }
       return [];
     }
@@ -940,11 +956,13 @@ export class AssignmentsService {
     }
 
     if (prayer.publisherId !== chairman.publisherId) {
+      const was = slotSnapshot(prayer);
       prayer.publisherId = chairman.publisherId;
       if (prayer.status === AssignmentStatus.PUBLISHED) {
         prayer.changedSincePublish = true;
       }
       await this.repo.save(prayer);
+      await logSlotFollowed(this.auditLog, was, prayer);
     }
     return [];
   }
@@ -999,6 +1017,7 @@ export class AssignmentsService {
       const otherIsAutoOrEmpty =
         other.publisherId == null ||
         (prevPublisherId != null && other.publisherId === prevPublisherId);
+      const was = slotSnapshot(other);
       if (otherIsAutoOrEmpty) {
         if (edited.publisherId == null) {
           // Edited part cleared -> clear the auto-filled counterpart too.
@@ -1008,6 +1027,7 @@ export class AssignmentsService {
               other.changedSincePublish = true;
             }
             await this.repo.save(other);
+            await logSlotFollowed(this.auditLog, was, other);
             if (otherKey === 'treasures_talk') treasuresChanged = true;
           }
         } else {
@@ -1039,6 +1059,7 @@ export class AssignmentsService {
               other.changedSincePublish = true;
             }
             await this.repo.save(other);
+            await logSlotFollowed(this.auditLog, was, other);
             if (otherKey === 'treasures_talk') treasuresChanged = true;
           }
         }
@@ -1233,6 +1254,20 @@ export class AssignmentsService {
         to: dto.targetWeekStartDate,
       },
     });
+    // The other brother went the other way: his line is his own (R-05).
+    if (dto.mode === 'swap') {
+      await this.auditLog.logEvent({
+        tenantId: congregationId,
+        entityType: 'assignment',
+        entityId: source.id,
+        action: 'UPDATE' as never,
+        subjectId: source.publisherId ?? null,
+        detail: {
+          from: dto.targetWeekStartDate,
+          to: dto.sourceWeekStartDate,
+        },
+      });
+    }
     await this.talkExchange.moveWeekEntries(congregationId, [
       ...(sourceEntry
         ? [{ entry: sourceEntry, toWeek: dto.targetWeekStartDate }]
@@ -1357,6 +1392,19 @@ export class AssignmentsService {
       congregationId,
     });
     const restored = await this.getById(congregationId, id);
+    // Its removal was told; its return was not (R-05, 28 December 2026).
+    await this.auditLog.logEvent({
+      tenantId: congregationId,
+      entityType: 'assignment',
+      entityId: id,
+      action: 'RESTORE',
+      subjectId: restored.publisherId ?? null,
+      detail: {
+        weekStartDate: restored.weekStartDate,
+        partKey: restored.partKey,
+        ...(retroactive ? { retroactive: true } : {}),
+      },
+    });
     // Back in a published meeting: its brother hears he has the part again.
     if (
       !retroactive &&

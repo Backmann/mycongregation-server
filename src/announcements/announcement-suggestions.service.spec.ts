@@ -66,6 +66,7 @@ function service(opts: {
     { findOne: async () => ({ id: 'c', language: 'ru' }) } as never,
     { load: async () => new Map() } as never,
     { find: async () => opts.publishers ?? [] } as never,
+    { logFact: async () => undefined } as never,
   );
   return svc;
 }

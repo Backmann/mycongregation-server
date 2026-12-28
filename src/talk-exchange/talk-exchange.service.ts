@@ -56,6 +56,11 @@ import {
 } from '../common/congregation-clock';
 import { speakerOf } from '../special-events/co-visit-speaker';
 import { OPENING_SONG_PART_KEY, songNumber, songTitle } from './week-songs';
+import {
+  logSlotFollowed,
+  SLOT_FIELDS,
+  slotSnapshot,
+} from '../assignments/slot-journal';
 
 const PUBLIC_TALK_PART_KEY = 'public_talk_speaker';
 const CIRCUIT_OVERSEER_VISIT_TYPE = 'circuit_overseer_visit';
@@ -142,35 +147,6 @@ function snapshot(row: TalkExchange): Record<string, unknown> {
     note: row.note,
   };
 }
-
-/**
- * Как выглядит слот программы в журнале изменений.
- *
- * Те же поля, что записывает обычная правка назначения, плюс речь и связь со
- * справочником — их меняет именно замена, и без них запись в журнале не
- * позволила бы понять, что произошло.
- */
-function slotSnapshot(row: Assignment): Record<string, unknown> {
-  return {
-    publisherId: row.publisherId ?? null,
-    speakerName: row.speakerName ?? null,
-    speakerCongregation: row.speakerCongregation ?? null,
-    visitingSpeakerId: row.visitingSpeakerId ?? null,
-    publicTalkId: row.publicTalkId ?? null,
-    partTitle: row.partTitle ?? null,
-    specialTalk: row.specialTalk ?? false,
-  };
-}
-
-const SLOT_FIELDS = [
-  'publisherId',
-  'speakerName',
-  'speakerCongregation',
-  'visitingSpeakerId',
-  'publicTalkId',
-  'partTitle',
-  'specialTalk',
-];
 
 /**
  * Тема специальной речи и номер из каталога исключают друг друга.
@@ -596,11 +572,13 @@ export class TalkExchangeService {
     line: Assignment,
     song: number | null,
   ): Promise<void> {
+    const was = slotSnapshot(line);
     line.partTitle = song === null ? null : songTitle(song);
     if (line.status === AssignmentStatus.PUBLISHED) {
       line.changedSincePublish = true;
     }
     await this.assignmentRepo.save(line);
+    await logSlotFollowed(this.auditLog, was, line);
   }
 
   /**
@@ -661,7 +639,7 @@ export class TalkExchangeService {
     });
     // Remove the auto-created outgoing absence.
     if (row.linkedAbsenceId) {
-      await this.absenceRepo.softDelete(row.linkedAbsenceId);
+      await this.dropTripAbsence(tenantId, row.linkedAbsenceId);
     }
     // Incoming is kept in sync with the program's public-talk slot: removing the
     // journal entry clears that slot (when it still reflects this visitor).
@@ -1256,6 +1234,7 @@ export class TalkExchangeService {
       before: { setAsideBy: null },
       after: { setAsideBy: visit.id },
       fields: ['setAsideBy'],
+      computed: true,
     });
     if (!entry.publisherId) {
       await this.attention?.guestSetAside(tenantId, entry);
@@ -1352,6 +1331,7 @@ export class TalkExchangeService {
           before: { setAsideBy: visitId },
           after: { setAsideBy: null },
           fields: ['setAsideBy'],
+          computed: true,
         });
         return;
       }
@@ -1481,6 +1461,7 @@ export class TalkExchangeService {
       if (!sameGuest && !sameBrother) return;
     }
 
+    const was = slotSnapshot(slot);
     slot.publisherId = null;
     slot.speakerName = null;
     slot.speakerCongregation = null;
@@ -1492,6 +1473,7 @@ export class TalkExchangeService {
     if (slot.status === AssignmentStatus.PUBLISHED)
       slot.changedSincePublish = true;
     await this.assignmentRepo.save(slot);
+    await logSlotFollowed(this.auditLog, was, slot);
   }
 
   /** The weekend line of a week an entry has left: emptied, if it was its. */
@@ -1787,7 +1769,7 @@ export class TalkExchangeService {
       entry.direction !== TalkExchangeDirection.OUTGOING &&
       entry.linkedAbsenceId
     ) {
-      await this.absenceRepo.softDelete(entry.linkedAbsenceId);
+      await this.dropTripAbsence(tenantId, entry.linkedAbsenceId);
       entry.linkedAbsenceId = null;
       await this.repo.save(entry);
     }
@@ -1924,9 +1906,11 @@ export class TalkExchangeService {
     }
     if (alreadyThis) {
       // The same visit: the line learns its entry, and the card's spelling.
+      const was = slotSnapshot(slot);
       slot.talkExchangeId = entry.id;
       if (name) slot.speakerName = name;
       await this.assignmentRepo.save(slot);
+      await logSlotFollowed(this.auditLog, was, slot);
       return entry;
     }
 
@@ -1945,6 +1929,7 @@ export class TalkExchangeService {
       return result;
     }
 
+    const was = slotSnapshot(slot);
     if (localPublisherId) {
       slot.publisherId = localPublisherId;
       slot.speakerName = null;
@@ -1989,6 +1974,7 @@ export class TalkExchangeService {
       slot.changedSincePublish = true;
     }
     await this.assignmentRepo.save(slot);
+    await logSlotFollowed(this.auditLog, was, slot);
     return entry;
   }
 
@@ -2035,6 +2021,52 @@ export class TalkExchangeService {
    * Creates on first sync, updates on change, removes if the brother is
    * cleared.
    */
+  /** The absence a trip makes, moves and takes away, told as following it. */
+  private async logTripAbsence(
+    abs: Absence,
+    what:
+      | 'CREATE'
+      | 'DELETE'
+      | 'RESTORE'
+      | { publisherId: string; startDate: string },
+  ): Promise<void> {
+    const common = {
+      tenantId: abs.congregationId,
+      entityType: 'absence',
+      entityId: abs.id,
+      subjectId: abs.publisherId,
+      computed: true,
+    };
+    const now = {
+      publisherId: abs.publisherId,
+      startDate: String(abs.startDate).slice(0, 10),
+    };
+    if (what === 'DELETE' || what === 'RESTORE') {
+      await this.auditLog.logEvent({
+        ...common,
+        action: what,
+        detail: { startDate: now.startDate },
+      });
+    } else if (what === 'CREATE') {
+      await this.auditLog.logCreate({ ...common, after: now });
+    } else {
+      await this.auditLog.logUpdate({
+        ...common,
+        before: what,
+        after: now,
+        fields: ['publisherId', 'startDate'],
+      });
+    }
+  }
+
+  private async dropTripAbsence(tenantId: string, id: string): Promise<void> {
+    const had = await this.absenceRepo.findOne({
+      where: { id, congregationId: tenantId },
+    });
+    await this.absenceRepo.softDelete(id);
+    if (had) await this.logTripAbsence(had, 'DELETE');
+  }
+
   private async syncOutgoingAbsence(
     tenantId: string,
     entry: TalkExchange,
@@ -2047,7 +2079,7 @@ export class TalkExchangeService {
       entry.status === TalkExchangeStatus.DID_NOT_HAPPEN
     ) {
       if (entry.linkedAbsenceId) {
-        await this.absenceRepo.softDelete(entry.linkedAbsenceId);
+        await this.dropTripAbsence(tenantId, entry.linkedAbsenceId);
         entry.linkedAbsenceId = null;
         await this.repo.save(entry);
       }
@@ -2071,6 +2103,12 @@ export class TalkExchangeService {
       });
       if (abs) {
         if (abs.deletedAt) await this.absenceRepo.restore(abs.id);
+        const was = abs.deletedAt
+          ? ('RESTORE' as const)
+          : {
+              publisherId: abs.publisherId,
+              startDate: String(abs.startDate).slice(0, 10),
+            };
         abs.publisherId = entry.publisherId;
         abs.startDate = entry.date;
         abs.endDate = null;
@@ -2078,6 +2116,7 @@ export class TalkExchangeService {
         abs.talkExchangeId = entry.id;
         abs.deletedAt = null;
         await this.absenceRepo.save(abs);
+        await this.logTripAbsence(abs, was);
         return;
       }
     }
@@ -2105,6 +2144,7 @@ export class TalkExchangeService {
     const savedAbs = await this.absenceRepo.save(abs);
     entry.linkedAbsenceId = savedAbs.id;
     await this.repo.save(entry);
+    await this.logTripAbsence(savedAbs, 'CREATE');
   }
 
   private async buildOutgoingNote(
@@ -2321,6 +2361,7 @@ export class TalkExchangeService {
       talkExchangeId: a.talkExchangeId,
     });
     const slotOriginal = slotFields(slot);
+    let told = false;
     // Новый докладчик занимает слот программы — с этой секунды председатель
     // читает верное имя.
     const name = dto.speakerName?.trim() || null;
@@ -2442,6 +2483,7 @@ export class TalkExchangeService {
         after: slotSnapshot(slot),
         fields: SLOT_FIELDS,
       });
+      told = true;
 
       // Зеркало заводит запись нового визита. Прежняя ему уже не видна.
       // The line still points at the visit just closed: that link goes, so
@@ -2477,6 +2519,7 @@ export class TalkExchangeService {
       }
     } catch (err) {
       try {
+        const undone = slotSnapshot(slot);
         Object.assign(slot, slotOriginal);
         await this.assignmentRepo.save(slot);
         if (previous && closed) {
@@ -2488,6 +2531,9 @@ export class TalkExchangeService {
           previous.note = previousNote ?? null;
           await this.repo.save(previous);
         }
+        // The line said he was replaced; he is not. Last of all: the week is
+        // put back whether the journal can be written or not.
+        if (told) await logSlotFollowed(this.auditLog, undone, slot);
       } catch (undoErr) {
         this.logger.error(
           `replaceSpeaker: could not put the week back: ${String(undoErr)}`,
@@ -2575,6 +2621,7 @@ export class TalkExchangeService {
     const closedHospitality = closed.hospitalityPublisherId;
     let slotWas: Partial<Assignment> | null = null;
     let slotRow: Assignment | null = null;
+    let told = false;
     try {
       if (live && liveHasOwnWork) {
         live.status = TalkExchangeStatus.DID_NOT_HAPPEN;
@@ -2668,10 +2715,13 @@ export class TalkExchangeService {
           after: slotSnapshot(slot),
           fields: SLOT_FIELDS,
         });
+        told = true;
       }
     } catch (err) {
+      let undone: Record<string, unknown> | null = null;
       try {
         if (slotRow && slotWas) {
+          undone = slotSnapshot(slotRow);
           Object.assign(slotRow, slotWas);
           await this.assignmentRepo.save(slotRow);
         }
@@ -2684,6 +2734,9 @@ export class TalkExchangeService {
           if (removed) await this.repo.restore(live.id);
           live.status = liveWas.status;
           await this.repo.save(live);
+        }
+        if (told && slotRow && undone) {
+          await logSlotFollowed(this.auditLog, undone, slotRow);
         }
       } catch (undoErr) {
         this.logger.error(
@@ -2982,6 +3035,7 @@ export class TalkExchangeService {
       entityId: saved.id,
       subjectId: saved.publisherId ?? saved.hospitalityPublisherId,
       after: snapshot(saved),
+      computed: true,
     });
   }
 
@@ -3000,6 +3054,7 @@ export class TalkExchangeService {
       before,
       after: snapshot(saved),
       fields: Object.keys(before),
+      computed: true,
     });
   }
 

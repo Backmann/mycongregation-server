@@ -104,6 +104,7 @@ describe('ServiceReportsService', () => {
   let pioneerSpellsRepo: { find: jest.Mock };
   let auditLogService: {
     logUpdate: jest.Mock;
+    logFact: jest.Mock;
     logEvent: jest.Mock;
     findForEntity: jest.Mock;
   };
@@ -172,6 +173,7 @@ describe('ServiceReportsService', () => {
     auditLogService = {
       logEvent: jest.fn(),
       logUpdate: jest.fn(),
+      logFact: jest.fn(),
       findForEntity: jest.fn(),
     };
     pioneerSpellsRepo = { find: jest.fn().mockResolvedValue([]) };

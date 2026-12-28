@@ -318,7 +318,40 @@ export class PublicTalksService {
     return this.repo.findOne({ where: { number } });
   }
 
-  async create(dto: CreatePublicTalkDto): Promise<PublicTalk> {
+  /** One talk of the catalogue, by its number and title (R-05). */
+  private async logTalk(
+    tenantId: string,
+    talk: PublicTalk,
+    before: PublicTalk | null,
+  ): Promise<void> {
+    const seen = (t: PublicTalk) => ({
+      title: t.title,
+      number: t.number,
+      isActive: t.isActive,
+    });
+    if (!before) {
+      await this.auditLog.logCreate({
+        tenantId,
+        entityType: 'public_talk_catalog',
+        entityId: talk.id,
+        after: seen(talk),
+      });
+      return;
+    }
+    await this.auditLog.logUpdate({
+      tenantId,
+      entityType: 'public_talk_catalog',
+      entityId: talk.id,
+      before: seen(before),
+      after: seen(talk),
+      fields: ['title', 'number', 'isActive'],
+    });
+  }
+
+  async create(
+    tenantId: string,
+    dto: CreatePublicTalkDto,
+  ): Promise<PublicTalk> {
     const existing = await this.repo.findOne({
       where: { number: dto.number },
     });
@@ -332,11 +365,18 @@ export class PublicTalksService {
       );
     }
     const talk = this.repo.create(dto);
-    return this.repo.save(talk);
+    const saved = await this.repo.save(talk);
+    await this.logTalk(tenantId, saved, null);
+    return saved;
   }
 
-  async update(id: string, dto: UpdatePublicTalkDto): Promise<PublicTalk> {
+  async update(
+    tenantId: string,
+    id: string,
+    dto: UpdatePublicTalkDto,
+  ): Promise<PublicTalk> {
     const existing = await this.getById(id);
+    const before = { ...existing };
 
     if (dto.number != null && dto.number !== existing.number) {
       const conflict = await this.repo.findOne({
@@ -354,17 +394,23 @@ export class PublicTalksService {
     }
 
     Object.assign(existing, dto);
-    return this.repo.save(existing);
+    const saved = await this.repo.save(existing);
+    await this.logTalk(tenantId, saved, before);
+    return saved;
   }
 
-  async deactivate(id: string): Promise<PublicTalk> {
+  async deactivate(tenantId: string, id: string): Promise<PublicTalk> {
     const existing = await this.getById(id);
+    const before = { ...existing };
     existing.isActive = false;
-    return this.repo.save(existing);
+    const saved = await this.repo.save(existing);
+    await this.logTalk(tenantId, saved, before);
+    return saved;
   }
 
-  async reactivate(id: string): Promise<PublicTalk> {
+  async reactivate(tenantId: string, id: string): Promise<PublicTalk> {
     const existing = await this.getById(id);
+    const before = { ...existing };
     existing.isActive = true;
     // The dates and the reason go with it. Left behind, a talk would come back
     // to the catalogue still carrying «не преподносить с 1 сентября» — active
@@ -372,7 +418,9 @@ export class PublicTalksService {
     existing.retiredFrom = null;
     existing.retiredUntil = null;
     existing.retiredReason = null;
-    return this.repo.save(existing);
+    const saved = await this.repo.save(existing);
+    await this.logTalk(tenantId, saved, before);
+    return saved;
   }
 
   /**

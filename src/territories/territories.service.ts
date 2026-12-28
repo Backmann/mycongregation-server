@@ -1446,6 +1446,14 @@ export class TerritoriesService {
       }
       await m.save(rows);
     });
+    await this.audit.logFact({
+      tenantId,
+      entityType: 'territory_import',
+      entityId: tenantId,
+      action: 'CREATE',
+      actorUserId: user.id,
+      detail: { noCalls: { saved: rows.length } },
+    });
     return { saved: rows.length };
   }
 

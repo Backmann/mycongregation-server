@@ -29,6 +29,7 @@ import {
   rulesFromContext,
 } from '../common/week-rules.service';
 import { weekSongs } from './week-songs';
+import { AuditLogService } from '../audit-log/audit-log.service';
 
 /** The kind these notices go out under; «other» — they cannot be switched off. */
 export const TALK_ATTENTION_KIND = 'talk_exchange_attention';
@@ -345,6 +346,7 @@ export class TalkAttentionService {
     @InjectRepository(Assignment)
     private readonly assignments: Repository<Assignment>,
     private readonly weekRules: WeekRulesService,
+    private readonly auditLog: AuditLogService,
   ) {}
 
   /** The congregation's own day, never the server's. */
@@ -767,10 +769,22 @@ export class TalkAttentionService {
     id: string,
     reason: AttentionReason,
   ): Promise<void> {
+    const entry = await this.entries.findOne({
+      where: { id, congregationId: tenantId },
+    });
+    if (!entry || entry.riskAckReason === reason) return;
     await this.entries.update(
       { id, congregationId: tenantId },
       { riskAckReason: reason },
     );
+    await this.auditLog.logFact({
+      tenantId,
+      entityType: 'talk_exchange',
+      entityId: id,
+      action: 'UPDATE',
+      subjectId: entry.publisherId ?? null,
+      detail: { riskSeen: reason },
+    });
   }
 
   /**

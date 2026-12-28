@@ -830,6 +830,75 @@ export class CoVisitItemsService {
     };
   }
 
+  /**
+   * A line of the visit's timetable, added or changed (R-05). Of a
+   * shepherding call the journal says only that it is and when: its place,
+   * its people and its note are the elders', and an administrator who reads
+   * this need not be one. A place typed in is often a home, and a call turned
+   * into a lunch keeps its address: that and a note are told as changed, never
+   * quoted (third review).
+   */
+  private async logItem(
+    user: AuthenticatedUser,
+    after: CoVisitItem,
+    before: CoVisitItem | null,
+  ): Promise<void> {
+    const hidden = after.kind === 'pastoral' || before?.kind === 'pastoral';
+    const seen = (i: CoVisitItem) => ({
+      kind: i.kind,
+      itemDate: i.itemDate,
+      startTime: i.startTime?.slice(0, 5) ?? null,
+      forWife: i.forWife,
+      withWife: i.withWife,
+      ...(hidden
+        ? {}
+        : {
+            placeKind: i.placeKind ?? null,
+            cartLocationId: i.cartLocationId ?? null,
+            assigneePublisherId: i.assigneePublisherId ?? null,
+            assigneeText: i.assigneeText ?? null,
+          }),
+    });
+    const common = {
+      tenantId: after.congregationId,
+      entityType: 'co_visit_item',
+      entityId: after.id,
+      actorUserId: user.id,
+      subjectId: hidden
+        ? null
+        : (after.assigneePublisherId ?? before?.assigneePublisherId ?? null),
+    };
+    const now: Record<string, unknown> = seen(after);
+    if (!before) {
+      await this.auditLog.logCreate({
+        ...common,
+        after: {
+          ...now,
+          ...(after.placeText && !hidden ? { placeTyped: '<redacted>' } : {}),
+          ...(after.note ? { noteText: '<redacted>' } : {}),
+        },
+      });
+      return;
+    }
+    // Under a name of its own: «Вернуть» must never write the mark back.
+    const noted = (before.note ?? null) !== (after.note ?? null);
+    const placed =
+      !hidden && (before.placeText ?? null) !== (after.placeText ?? null);
+    await this.auditLog.logUpdate({
+      ...common,
+      before: { ...seen(before), placeTyped: null, noteText: null } as Record<
+        string,
+        unknown
+      >,
+      after: {
+        ...now,
+        placeTyped: placed ? '<redacted>' : null,
+        noteText: noted ? '<redacted>' : null,
+      },
+      fields: [...Object.keys(now), 'placeTyped', 'noteText'],
+    });
+  }
+
   async create(
     congregationId: string,
     dto: CreateCoVisitItemDto,
@@ -871,6 +940,7 @@ export class CoVisitItemsService {
       sortOrder: dto.sortOrder ?? 0,
     });
     const saved = await this.repo.save(entity);
+    await this.logItem(user, saved, null);
     return this.viewById(
       congregationId,
       saved.id,
@@ -906,6 +976,7 @@ export class CoVisitItemsService {
       [dto.assigneePublisherId],
       [item.assigneePublisherId],
     );
+    const before = { ...item };
     if (dto.kind !== undefined) item.kind = dto.kind;
     if (dto.forWife !== undefined) item.forWife = dto.forWife;
     if (dto.withWife !== undefined) item.withWife = dto.withWife;
@@ -925,6 +996,7 @@ export class CoVisitItemsService {
     if (dto.note !== undefined) item.note = dto.note ?? null;
     if (dto.sortOrder !== undefined) item.sortOrder = dto.sortOrder;
     await this.repo.save(item);
+    await this.logItem(user, item, before);
     return this.viewById(
       congregationId,
       id,
@@ -960,10 +1032,8 @@ export class CoVisitItemsService {
         kind: item.kind,
         itemDate: item.itemDate,
         startTime: item.startTime,
-        // A shepherding call's place is somebody's home, and the journal is
-        // read by an administrator who need not be an elder (review,
-        // 18 November 2026).
-        placeText: item.kind === 'pastoral' ? null : item.placeText,
+        // Not the place: it is often somebody's home, and the journal is read
+        // by an administrator who need not be an elder (18 November 2026).
         specialEventId: item.specialEventId,
       },
     });

@@ -17,15 +17,19 @@ describe('PioneerSchoolService.restoreHelper', () => {
     const service = Object.create(
       PioneerSchoolService.prototype,
     ) as PioneerSchoolService;
-    Object.assign(service, { helpersRepo: { findOne, restore } });
-    return { service, restore, findOne };
+    const logEvent = jest.fn();
+    Object.assign(service, {
+      helpersRepo: { findOne, restore },
+      auditLog: { logEvent },
+    });
+    return { service, restore, findOne, logEvent };
   };
 
   const admin = { id: 'u1', role: UserRole.ADMIN } as never;
   const elder = { id: 'u2', role: UserRole.ELDER } as never;
 
   it('brings back a removed helper', async () => {
-    const { service, restore } = build({
+    const { service, restore, logEvent } = build({
       id: 'h1',
       deletedAt: new Date('2026-08-21T10:00:00Z'),
     });
@@ -33,6 +37,9 @@ describe('PioneerSchoolService.restoreHelper', () => {
     await service.restoreHelper('c1', 'h1', admin);
 
     expect(restore).toHaveBeenCalledWith('h1');
+    expect(logEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'RESTORE', entityId: 'h1' }),
+    );
   });
 
   it('looks for him among the removed — otherwise he is not there to restore', async () => {

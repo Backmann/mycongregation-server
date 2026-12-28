@@ -1,6 +1,7 @@
 import { SongsService, parseSongList } from './songs.service';
 import { Song } from '../entities/song.entity';
 import { Repository } from 'typeorm';
+import type { AuditLogService } from '../audit-log/audit-log.service';
 
 /**
  * What a songbook import actually changed.
@@ -31,13 +32,17 @@ describe('SongsService.bulkImport — what changed', () => {
         [...store.values()].filter((s) => s.isActive !== false),
       ),
     };
-    return new SongsService(repo as unknown as Repository<Song>);
+    return new SongsService(
+      repo as unknown as Repository<Song>,
+      { logFact: jest.fn() } as unknown as AuditLogService,
+    );
   };
 
   it('names the numbers that were added', async () => {
     const service = makeService([{ number: 1, title: 'Качества Иеговы' }]);
 
     const r = await service.bulkImport(
+      'cong-1',
       'ПЕСНЯ 1\nКачества Иеговы\nПЕСНЯ 2\nТвоё имя — Иегова',
     );
 
@@ -48,7 +53,10 @@ describe('SongsService.bulkImport — what changed', () => {
     // «12 обновлено» is a number nobody can check; «было … стало …» is.
     const service = makeService([{ number: 35, title: 'Старое название' }]);
 
-    const r = await service.bulkImport('ПЕСНЯ 35\nУдостоверяйтесь в том');
+    const r = await service.bulkImport(
+      'cong-1',
+      'ПЕСНЯ 35\nУдостоверяйтесь в том',
+    );
 
     expect(r.renamed).toEqual([
       { number: 35, from: 'Старое название', to: 'Удостоверяйтесь в том' },
@@ -58,7 +66,7 @@ describe('SongsService.bulkImport — what changed', () => {
   it('does not call an unchanged song renamed', async () => {
     const service = makeService([{ number: 35, title: 'То же самое' }]);
 
-    const r = await service.bulkImport('ПЕСНЯ 35\nТо же самое');
+    const r = await service.bulkImport('cong-1', 'ПЕСНЯ 35\nТо же самое');
 
     expect(r.renamed).toEqual([]);
     expect(r.unchanged).toBe(1);
@@ -72,7 +80,7 @@ describe('SongsService.bulkImport — what changed', () => {
       { number: 5, title: 'Убрана из песенника' },
     ]);
 
-    const r = await service.bulkImport('ПЕСНЯ 1\nОсталась');
+    const r = await service.bulkImport('cong-1', 'ПЕСНЯ 1\nОсталась');
 
     expect(r.missingNumbers).toEqual([5]);
   });
@@ -85,10 +93,13 @@ describe('SongsService.bulkImport — what changed', () => {
       { number: 5, title: 'Убрана из песенника' },
     ]);
 
-    await service.bulkImport('ПЕСНЯ 1\nОсталась');
+    await service.bulkImport('cong-1', 'ПЕСНЯ 1\nОсталась');
 
     // Still there, still active, still with its own title.
-    const after = await service.bulkImport('ПЕСНЯ 5\nУбрана из песенника');
+    const after = await service.bulkImport(
+      'cong-1',
+      'ПЕСНЯ 5\nУбрана из песенника',
+    );
     expect(after.unchanged).toBe(1);
     expect(after.created).toBe(0);
   });
@@ -97,7 +108,7 @@ describe('SongsService.bulkImport — what changed', () => {
     // Otherwise pasting nothing would accuse the whole songbook of being gone.
     const service = makeService([{ number: 1, title: 'Осталась' }]);
 
-    const r = await service.bulkImport('   ');
+    const r = await service.bulkImport('cong-1', '   ');
 
     expect(r.missingNumbers).toEqual([]);
   });

@@ -95,7 +95,7 @@ describe('a pioneer school role taken back (real database)', () => {
       `SELECT action FROM audit_logs WHERE entity_type = 'pioneer_school_duty' AND entity_id = $1`,
       [id],
     );
-    expect(journal.map((j) => j.action)).toEqual(['DELETE']);
+    expect(journal.map((j) => j.action)).toEqual(['CREATE', 'DELETE']);
 
     const back = await h
       .as('admin')
@@ -145,7 +145,11 @@ describe('a pioneer school role taken back (real database)', () => {
           AND entity_id = $1 ORDER BY created_at`,
       [id],
     );
-    expect(journal.map((j) => j.action)).toEqual(['DELETE', 'RESTORE']);
+    expect(journal.map((j) => j.action)).toEqual([
+      'CREATE',
+      'DELETE',
+      'RESTORE',
+    ]);
     await h.as('admin').delete(`/pioneer-school/${schoolId}/duties/${id}`);
   });
 

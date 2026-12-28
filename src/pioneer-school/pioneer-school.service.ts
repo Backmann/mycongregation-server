@@ -56,6 +56,16 @@ function datesBetween(startDate: string, endDate: string): string[] {
   return out;
 }
 
+/** What the journal says of a helper: his name and where he is from. */
+function helperSeen(h: PioneerSchoolHelper): Record<string, unknown> {
+  return {
+    firstName: h.firstName,
+    lastName: h.lastName,
+    congregationName: h.congregationName ?? null,
+    publisherId: h.publisherId ?? null,
+  };
+}
+
 @Injectable()
 export class PioneerSchoolService {
   constructor(
@@ -584,8 +594,28 @@ export class PioneerSchoolService {
     await this.getSchool(tenantId, schoolId);
     const day = await this.daysRepo.findOne({ where: { id: dayId, schoolId } });
     if (!day) throw new NotFoundException('Day not found');
+    const hours = (d: PioneerSchoolDay) =>
+      [d.startTime, d.endTime]
+        .map((t) => t?.slice(0, 5))
+        .filter(Boolean)
+        .join('–');
+    const was = hours(day);
     Object.assign(day, dto);
-    return this.daysRepo.save(day);
+    const saved = await this.daysRepo.save(day);
+    if (hours(saved) !== was) {
+      await this.auditLog.logFact({
+        tenantId,
+        entityType: 'pioneer_school',
+        entityId: schoolId,
+        action: 'UPDATE',
+        detail: {
+          date: saved.date.slice(0, 10),
+          time: hours(saved) || null,
+          was: was || null,
+        },
+      });
+    }
+    return saved;
   }
 
   // ---------------------------------------------------------------- duties
@@ -833,6 +863,19 @@ export class PioneerSchoolService {
         helperId: dto.helperId ?? null,
       }),
     );
+    await this.auditLog.logFact({
+      tenantId,
+      entityType: 'pioneer_school_duty',
+      entityId: created.id,
+      action: 'CREATE',
+      detail: {
+        date: day.date.slice(0, 10),
+        label: dto.customLabel,
+        ...(dto.helperId
+          ? { name: await this.helperName(tenantId, dto.helperId) }
+          : {}),
+      },
+    });
     await this.syncAbsencesForSchool(tenantId, schoolId);
     return created;
   }
@@ -1069,9 +1112,17 @@ export class PioneerSchoolService {
     await assertAssignable(this.helpersRepo.manager, tenantId, [
       dto.publisherId,
     ]);
-    return this.helpersRepo.save(
+    const saved = await this.helpersRepo.save(
       this.helpersRepo.create({ ...dto, congregationId: tenantId }),
     );
+    await this.auditLog.logCreate({
+      tenantId,
+      entityType: 'pioneer_school_helper',
+      entityId: saved.id,
+      subjectId: saved.publisherId ?? null,
+      after: helperSeen(saved),
+    });
+    return saved;
   }
 
   async updateHelper(
@@ -1091,8 +1142,19 @@ export class PioneerSchoolService {
       [dto.publisherId],
       [helper.publisherId],
     );
+    const before = helperSeen(helper);
     Object.assign(helper, dto);
-    return this.helpersRepo.save(helper);
+    const saved = await this.helpersRepo.save(helper);
+    await this.auditLog.logUpdate({
+      tenantId,
+      entityType: 'pioneer_school_helper',
+      entityId: id,
+      subjectId: saved.publisherId ?? null,
+      before,
+      after: helperSeen(saved),
+      fields: ['firstName', 'lastName', 'congregationName', 'publisherId'],
+    });
+    return saved;
   }
 
   async removeHelper(
@@ -1122,19 +1184,23 @@ export class PioneerSchoolService {
     for (const schoolId of new Set(ahead.map((d) => d.schoolId))) {
       await this.syncAbsencesForSchool(tenantId, schoolId);
     }
-    if (ahead.length) {
-      await this.auditLog.logEvent({
-        tenantId,
-        entityType: 'pioneer_school_helper',
-        entityId: id,
-        action: 'DELETE',
-        detail: {
-          name: `${helper.firstName} ${helper.lastName}`.trim(),
-          dutiesCleared: ahead.length,
-          dates: [...new Set(ahead.map((d) => d.date))].sort(),
-        },
-      });
-    }
+    // With places to clear or without: he is off the list either way.
+    await this.auditLog.logEvent({
+      tenantId,
+      entityType: 'pioneer_school_helper',
+      entityId: id,
+      action: 'DELETE',
+      subjectId: helper.publisherId ?? null,
+      detail: {
+        name: `${helper.firstName} ${helper.lastName}`.trim(),
+        ...(ahead.length
+          ? {
+              dutiesCleared: ahead.length,
+              dates: [...new Set(ahead.map((d) => d.date))].sort(),
+            }
+          : {}),
+      },
+    });
     return { cleared: ahead.map((d) => ({ dutyId: d.id, date: d.date })) };
   }
 
@@ -1209,6 +1275,14 @@ export class PioneerSchoolService {
     if (!helper) throw new NotFoundException('Helper not found');
     if (!helper.deletedAt) return;
     await this.helpersRepo.restore(id);
+    await this.auditLog.logEvent({
+      tenantId,
+      entityType: 'pioneer_school_helper',
+      entityId: id,
+      action: 'RESTORE',
+      subjectId: helper.publisherId ?? null,
+      detail: { name: `${helper.firstName} ${helper.lastName}`.trim() },
+    });
     // The places his removal took off, given back where nobody has been
     // put since (24 October 2026).
     if (dutyIds.length === 0) return;

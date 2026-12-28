@@ -148,6 +148,8 @@ export class AuditLogService {
     actorUserId?: string | null;
     subjectId?: string | null;
     after: Record<string, any>;
+    /** Followed from what the actor did — not his own choice. */
+    computed?: boolean;
   }): Promise<void> {
     const setValues = Object.fromEntries(
       Object.entries(opts.after).filter(
@@ -160,7 +162,7 @@ export class AuditLogService {
         entityType: opts.entityType,
         entityId: opts.entityId,
         action: 'CREATE',
-        ...this.actorOf(opts.actorUserId),
+        ...this.actorOf(opts.actorUserId, false, opts.computed),
         subjectId: opts.subjectId ?? null,
         beforeJson: null,
         // Only what was actually SET. Listing every empty field turned a
@@ -302,6 +304,8 @@ export class AuditLogService {
     detail?: Record<string, any>;
     /** The application's own step — see actorOf. */
     system?: boolean;
+    /** Followed from what the actor did — not his own choice. */
+    computed?: boolean;
     /**
      * What a deletion took away, kept so «Отменить» can put the very rows
      * back (duties, 1 December 2026). Stored as the entry's «before»: the
@@ -326,7 +330,7 @@ export class AuditLogService {
         entityType: opts.entityType,
         entityId: opts.entityId,
         action: opts.action,
-        ...this.actorOf(opts.actorUserId, opts.system),
+        ...this.actorOf(opts.actorUserId, opts.system, opts.computed),
         subjectId: opts.subjectId ?? null,
         beforeJson: opts.kept ? JSON.stringify(opts.kept) : null,
         afterJson: opts.detail ? JSON.stringify(opts.detail) : null,
@@ -377,6 +381,8 @@ export class AuditLogService {
     actorUserId?: string | null;
     subjectId?: string | null;
     detail: Record<string, any>;
+    /** Followed from what the actor did — not his own choice. */
+    computed?: boolean;
     /**
      * What the step took away, so «Отменить» can put it back (a territory's
      * walk marks when it comes back, 4 December 2026). Kept as the entry's
@@ -391,7 +397,7 @@ export class AuditLogService {
         entityType: opts.entityType,
         entityId: opts.entityId,
         action: opts.action,
-        ...this.actorOf(opts.actorUserId),
+        ...this.actorOf(opts.actorUserId, false, opts.computed),
         subjectId: opts.subjectId ?? null,
         beforeJson: opts.kept ? JSON.stringify(opts.kept) : null,
         afterJson: JSON.stringify(opts.detail),

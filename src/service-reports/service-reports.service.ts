@@ -3203,6 +3203,23 @@ export class ServiceReportsService {
     }
   }
 
+  /** A month of reports closed or opened again, and by whom (R-05). */
+  private async logMonth(
+    tenantId: string,
+    actorUserId: string,
+    reportMonth: string,
+    monthState: 'closed' | 'reopened',
+  ): Promise<void> {
+    await this.auditLogService.logFact({
+      tenantId,
+      entityType: 'report_month',
+      entityId: tenantId,
+      action: 'UPDATE',
+      actorUserId,
+      detail: { reportMonth, monthState },
+    });
+  }
+
   async closeMonth(
     tenantId: string,
     user: AuthenticatedUser,
@@ -3228,6 +3245,7 @@ export class ServiceReportsService {
         closedById: user.id,
       });
       await this.closuresRepo.save(row);
+      await this.logMonth(tenantId, user.id, reportMonth, 'closed');
       // Closing the month settles it for the status window too, so the
       // statuses are recomputed here rather than left until the deadline the
       // secretary has just overtaken. He is at the screen and the change is
@@ -3256,7 +3274,13 @@ export class ServiceReportsService {
         ),
       );
     }
-    await this.closuresRepo.delete({ congregationId: tenantId, reportMonth });
+    const undone = await this.closuresRepo.delete({
+      congregationId: tenantId,
+      reportMonth,
+    });
+    if (undone.affected) {
+      await this.logMonth(tenantId, user.id, reportMonth, 'reopened');
+    }
     // Reopening takes the month back out of the window. Statuses follow, but
     // quietly: undoing one's own click is not news for anybody else.
     await this.recomputeAfterClosureChange(tenantId, 'never');

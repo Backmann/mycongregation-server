@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { Assignment } from '../entities/assignment.entity';
 import { SpecialEvent } from '../entities/special-event.entity';
 import { CongregationClockModule } from '../common/congregation-clock.module';
+import { AuditLogModule } from '../audit-log/audit-log.module';
 import { CoVisitTemplateService } from './co-visit-template.service';
 
 /**
@@ -14,6 +15,7 @@ import { CoVisitTemplateService } from './co-visit-template.service';
   imports: [
     TypeOrmModule.forFeature([Assignment, SpecialEvent]),
     CongregationClockModule,
+    AuditLogModule,
   ],
   providers: [CoVisitTemplateService],
   exports: [CoVisitTemplateService],

@@ -12,6 +12,10 @@ describe('isRevertable', () => {
   });
 
   it('says no to anything that was not an edit', () => {
+    // Followed from another change: its cause is what is put back (R-05).
+    expect(
+      isRevertable('UPDATE', 'assignment', false, ['partTitle'], 'computed'),
+    ).toBe(false);
     expect(isRevertable('DELETE', 'assignment', false, ['partTitle'])).toBe(
       false,
     );

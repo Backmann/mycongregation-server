@@ -386,6 +386,15 @@ export class MeService {
     me.contactsConfirmedAt = new Date();
     me.contactsConfirmedByUserId = userId;
     await this.publishersRepo.save(me);
+    await this.auditLogService.logFact({
+      tenantId,
+      entityType: 'publisher',
+      entityId: me.id,
+      action: 'UPDATE',
+      actorUserId: userId,
+      subjectId: me.id,
+      detail: { contactsConfirmed: true },
+    });
     return this.myPublisher(tenantId, userId);
   }
 

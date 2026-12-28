@@ -137,7 +137,11 @@ describe('who may write a shepherding call, and her rows', () => {
       { findOne: jest.fn(async () => null) } as any,
       publishersRepo,
       {} as any,
-      { logEvent: jest.fn() } as never,
+      {
+        logEvent: jest.fn(),
+        logCreate: jest.fn(),
+        logUpdate: jest.fn(),
+      } as never,
       clockStub(),
       { count: jest.fn(async () => 1) } as any,
     );

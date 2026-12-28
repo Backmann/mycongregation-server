@@ -1096,13 +1096,33 @@ export class SpecialEventsService {
       [dto.coAccommodationPublisherId],
       [event.coAccommodationPublisherId],
     );
+    const host = event.coAccommodationPublisherId;
+    const address = event.coAccommodationAddress;
     if (dto.coAccommodationPublisherId !== undefined) {
       event.coAccommodationPublisherId = dto.coAccommodationPublisherId;
     }
     if (dto.coAccommodationAddress !== undefined) {
       event.coAccommodationAddress = dto.coAccommodationAddress;
     }
-    return this.present(await this.specialEventsRepo.save(event), KEEPER_SEES);
+    const saved = await this.specialEventsRepo.save(event);
+    // The address is somebody's home: that it changed, never what it is.
+    const moved = (address ?? null) !== (saved.coAccommodationAddress ?? null);
+    await this.auditLog.logUpdate({
+      tenantId,
+      entityType: 'special_event',
+      entityId: saved.id,
+      subjectId: saved.coAccommodationPublisherId ?? host ?? null,
+      before: {
+        coAccommodationPublisherId: host ?? null,
+        coAccommodationAddress: null,
+      },
+      after: {
+        coAccommodationPublisherId: saved.coAccommodationPublisherId ?? null,
+        coAccommodationAddress: moved ? '<redacted>' : null,
+      },
+      fields: ['coAccommodationPublisherId', 'coAccommodationAddress'],
+    });
+    return this.present(saved, KEEPER_SEES);
   }
 
   /**

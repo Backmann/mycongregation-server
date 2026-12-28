@@ -21,6 +21,9 @@ import { ServiceReport } from '../entities/service-report.entity';
 import { SpecialEvent } from '../entities/special-event.entity';
 import { TalkExchange } from '../entities/talk-exchange.entity';
 import { Territory } from '../entities/territory.entity';
+import { PioneerSchoolHelper } from '../entities/pioneer-school-helper.entity';
+import { PublicTalk } from '../entities/public-talk.entity';
+import { Song } from '../entities/song.entity';
 import { TerritoryAssignment } from '../entities/territory-assignment.entity';
 import { VisitingSpeaker } from '../entities/visiting-speaker.entity';
 
@@ -50,10 +53,21 @@ const titled = (field: string) => (r: Row) => ({
   context: { title: text(r[field]) },
 });
 
+/** «№ 12. …», as the lists show a song and a talk. */
+const numbered = (entity: EntityTarget<ObjectLiteral>) => ({
+  entity,
+  fields: ['number', 'title'],
+  read: (r: Row) => ({
+    context: { title: join(`№ ${String(r.number)}.`, r.title) },
+  }),
+});
+
 interface Reader {
   entity: EntityTarget<ObjectLiteral>;
   fields: string[];
   read: (r: Row) => JournalAbout;
+  /** One catalogue for every congregation: its rows name none. */
+  shared?: boolean;
 }
 
 /** A kind joins with one line here. Only what the journal already may say. */
@@ -120,6 +134,16 @@ const READERS: Record<string, Reader> = {
     read: titled('title'),
   },
   hall: { entity: Hall, fields: ['name'], read: titled('name') },
+  song: { ...numbered(Song), shared: true },
+  public_talk_catalog: { ...numbered(PublicTalk), shared: true },
+  pioneer_school_helper: {
+    entity: PioneerSchoolHelper,
+    fields: ['firstName', 'lastName', 'publisherId'],
+    read: (r) => ({
+      personId: text(r.publisherId),
+      context: { title: join(r.lastName, r.firstName) },
+    }),
+  },
   cart_location: {
     entity: CartLocation,
     fields: ['name'],
@@ -137,13 +161,13 @@ const READERS: Record<string, Reader> = {
   },
   co_visit_item: {
     entity: CoVisitItem,
-    fields: ['itemDate', 'placeText', 'kind'],
-    // A shepherding call's place is somebody's home: kept out of the journal
-    // where it is written (co-visit-items), so out of here as well.
+    fields: ['itemDate', 'kind'],
+    // By what it is, never by its place: that is often somebody's home, and
+    // a shepherding call turned into a lunch keeps its address.
     read: (r) => ({
       context: {
         date: day(r.itemDate),
-        title: r.kind === 'pastoral' ? undefined : text(r.placeText),
+        kind: text(r.kind),
       },
     }),
   },
@@ -214,10 +238,14 @@ export async function aboutFor(
     entity: EntityTarget<ObjectLiteral>,
     fields: string[],
     ids: string[],
+    shared = false,
   ): Promise<Row[]> => {
     if (ids.length === 0) return [];
     return manager.getRepository(entity).find({
-      where: { congregationId: tenantId, id: In(ids) },
+      where: {
+        ...(shared ? {} : { congregationId: tenantId }),
+        id: In(ids),
+      },
       select: Object.fromEntries(['id', ...fields].map((f) => [f, true])),
       // What was deleted is asked about most of all.
       withDeleted: true,
@@ -227,8 +255,8 @@ export async function aboutFor(
     [...idsOf]
       .filter(([kind]) => READERS[kind])
       .map(async ([kind, ids]) => {
-        const { entity, fields, read } = READERS[kind];
-        for (const r of await load(entity, fields, [...ids])) {
+        const { entity, fields, read, shared } = READERS[kind];
+        for (const r of await load(entity, fields, [...ids], shared)) {
           byEntity.set(`${kind}:${r.id as string}`, read(r));
         }
       }),
