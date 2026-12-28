@@ -52,9 +52,11 @@ export class AuditLog {
    * 'user' when a person did it, 'system' for the scheduled jobs, imports and
    * syncs that run with nobody signed in. Explicit, because a null actor
    * without a reason cannot be told apart from a missing one.
+   * 'computed' (28 December 2026): the app worked the value out because of
+   * what the named person did — a status from the report he entered.
    */
   @Column({ type: 'varchar', length: 16, default: 'user' })
-  source!: 'user' | 'system';
+  source!: 'user' | 'system' | 'computed';
 
   /**
    * Whom the entry is ABOUT, when that is not the actor: the brother whose

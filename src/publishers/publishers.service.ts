@@ -517,6 +517,7 @@ export class PublishersService {
         before,
         after: { status: null },
         fields: ['status'],
+        computed: true,
       });
       return 'updated';
     }
@@ -543,6 +544,8 @@ export class PublishersService {
       before,
       after: { status: newStatus },
       fields: ['status'],
+      // His report caused it; the status is not his doing (R-03).
+      computed: true,
     });
     // Notify a SCOPED set — the overseer of this publisher's service group,
     // the congregation secretary (keeps the reporting records), and all
