@@ -28,11 +28,18 @@ const registry = [
   // The other side of the line: another territory's.
   row('Hauptstraße', '40', 7.8204, 51.71),
   row('Am Alten Markt', '3', 7.805, 51.705),
+  row('Berliner Straße', '5', 7.806, 51.706),
+  row('Hauptstraße', '3', 7.809, 51.709),
   // One name and number twice, far apart.
   row('Ringweg', '1', 7.801, 51.701),
   row('Ringweg', '1', 7.819, 51.719),
 ];
-const one = (address: string) => placesOf([address], registry, t)[0];
+const streets = [...registry.map((r) => r.street), 'Berliner Straße'];
+const one = (
+  address: string,
+  official = streets,
+  territory: { locality: string | null; geometry: TerritoryGeometry } = t,
+) => placesOf([address], registry, official, territory)[0];
 
 describe('where a «не посещать» address stands', () => {
   it('a house of the registry, however the street is written', () => {
@@ -54,11 +61,36 @@ describe('where a «не посещать» address stands', () => {
       'Hauptstr. 9a',
     ]);
     expect(one('Hauptstr. 5, 7, 9a').at).toHaveLength(3);
-    expect(one('Hauptstr. 5/7')).toMatchObject({ missing: false });
+    expect(doorsOf('Hauptstr. 12 и 14')).toHaveLength(2);
     expect(one('Hauptstr. 5, 77')).toEqual({
       at: [[7.81, 51.71]],
       missing: true,
     });
+  });
+
+  it('a flat or a floor is not a second house', () => {
+    for (const a of [
+      'Hauptstr. 5/3',
+      'Hauptstr. 5 / 7',
+      'Hauptstr. 5, 3',
+      'Hauptstr. 5, 6',
+      'Hauptstr. 7, 5, 9',
+    ]) {
+      expect([a, one(a)]).toEqual([a, { at: [], missing: true }]);
+    }
+  });
+
+  it('a shortened street is certain only among all the streets of the map', () => {
+    expect(one('Berl. Str. 5').at).toEqual([[7.806, 51.706]]);
+    expect(one('Berl. Str. 5', [...streets, 'Berlichinger Straße']).at).toEqual(
+      [],
+    );
+  });
+
+  it('a town written, and the territory’s own not known: not certain', () => {
+    const nowhere = { locality: null, geometry };
+    expect(one('Hauptstr. 5', streets, nowhere).at).toHaveLength(1);
+    expect(one('Hauptstr. 5, 20000 Weitweg', streets, nowhere).at).toEqual([]);
   });
 
   it('a range, a postcode and one house stay as they are', () => {

@@ -19,25 +19,33 @@ import { dist, type Pt } from './split';
  */
 
 /** Two entries this close are one house (a corner, 12 and its back door). */
-const SAME_PLACE_M = 150;
+const SAME_PLACE_M = 30;
 /** On the line itself still belongs to the territory. */
 const ON_LINE_M = 2;
 
-const MORE = String.raw`(?:\s*(?:,|\/|\+|&|\bund\b|\bи\b)\s*\d{1,4}\s?[a-z]?)+`;
+const MORE = String.raw`(?:\s*(?:,|\+|&|\bund\b|(?<!\p{L})и(?!\p{L}))\s*\d{1,4}\s?[a-z]?)+`;
 const SEVERAL = new RegExp(
   String.raw`^(\D*?\p{L}[^\d,;]*?)\s*(\d{1,4}\s?[a-z]?)(${MORE})$`,
   'iu',
 );
 
 /**
- * «Musterstr. 12, 14, 16» is three houses. A range («12–16») is not taken
- * apart: whether it means the even ones only is anybody's guess.
+ * «Musterstr. 12, 14, 16» is three houses — and «Musterstr. 12, 3» may well be
+ * house 12, flat 3. So only numbers that go up one side of the street, all
+ * odd or all even, are taken for houses; null: not certain which they are.
+ * «12/3» and a range («12–16») are never taken apart.
  */
-export function doorsOf(address: string): string[] {
+export function doorsOf(address: string): string[] | null {
   const m = SEVERAL.exec(address.normalize('NFC').trim());
   if (!m) return [address];
   const numbers = [m[2], ...(m[3].match(/\d{1,4}\s?[a-z]?/gi) ?? [])];
-  return numbers.map((n) => `${m[1].trim()} ${n.replace(/\s+/g, '')}`);
+  const n = numbers.map((x) => parseInt(x, 10));
+  const oneSide = n.every(
+    (x, i) => i === 0 || (x > n[i - 1] && x % 2 === n[0] % 2),
+  );
+  return oneSide
+    ? numbers.map((x) => `${m[1].trim()} ${x.replace(/\s+/g, '')}`)
+    : null;
 }
 
 export interface NoCallPlace {
@@ -56,8 +64,9 @@ function doorAt(
 ): Pt | null {
   const a = parseAddress(door);
   if (!a) return null;
-  // Written with a town that is not this territory's: another place.
-  if (a.town && territory.locality && !isOf(territory.locality, a.town)) {
+  // Written with a town that is not this territory's, or that cannot be
+  // compared with it: another place.
+  if (a.town && !(territory.locality && isOf(territory.locality, a.town))) {
     return null;
   }
   const rows = streetsOf(a, official)
@@ -76,12 +85,16 @@ export function placesOf(
   addresses: string[],
   /** The registry round the territory. */
   rows: RegistryAddress[],
+  /**
+   * Every street of the registry, not only those round here: «Berl. Str.»
+   * is certain only when no other street of the map may be meant.
+   */
+  official: string[],
   territory: { locality: string | null; geometry: TerritoryGeometry },
 ): NoCallPlace[] {
-  const official = [...new Set(rows.map((r) => r.street))];
   const registry = registryIndex(rows);
   return addresses.map((address) => {
-    const doors = doorsOf(address).map((d) =>
+    const doors = (doorsOf(address) ?? ['']).map((d) =>
       doorAt(d, official, registry, territory),
     );
     return {

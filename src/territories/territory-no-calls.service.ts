@@ -110,9 +110,14 @@ export class TerritoryNoCallsService {
     );
     // No registry yet: nothing is said of any address, not «not found».
     if (!rows.length) return [];
+    const streets: { street: string }[] = await this.noCalls.manager.query(
+      `SELECT DISTINCT street FROM map_addresses WHERE congregation_id = $1`,
+      [user.congregationId],
+    );
     const at = placesOf(
       calls.map((c) => c.address),
       rows,
+      streets.map((r) => r.street),
       t,
     );
     return calls.map((c, i) => ({ id: c.id, ...at[i] }));
