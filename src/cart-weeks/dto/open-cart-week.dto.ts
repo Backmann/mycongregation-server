@@ -7,6 +7,13 @@ export class OpenCartWeekDto {
   signupUntil?: string;
 }
 
+/** The last day for signing up, moved after sign-up opened; null — none. */
+export class CartDeadlineDto {
+  @IsOptional()
+  @IsDateString()
+  signupUntil?: string | null;
+}
+
 /** The stand's memo for everyone who stands; empty clears it. */
 export class CartMemoDto {
   @IsOptional()

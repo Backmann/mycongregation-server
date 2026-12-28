@@ -253,9 +253,14 @@ export const PLAN: Record<string, TablePlan> = {
     remove('address equipment_at'),
     copy('permit_until'),
   ),
-  cart_weeks: copy(`id congregation_id week_start_date status start_time
+  // What was said of the plan may name a guest: left out, it is filled in
+  // again by the first change.
+  cart_weeks: table(
+    copy(`id congregation_id week_start_date status start_time
     end_time step_minutes created_by_id created_at updated_at published_at
     signup_until`),
+    remove('told_plan plan_changed_at'),
+  ),
   cart_days: copy(`id congregation_id week_id date location_id start_time
     end_time created_at`),
   cart_cancellations: table(

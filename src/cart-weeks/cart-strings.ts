@@ -63,7 +63,15 @@ export function shiftLines(
   lines: ShiftLine[],
   lang: SupportedLanguage,
 ): string {
-  const shown = lines.slice(0, 3).map((l) => shiftLine(l, lang));
+  return capped(
+    lines.map((l) => shiftLine(l, lang)),
+    lang,
+  );
+}
+
+/** Three lines, the rest counted. */
+export function capped(lines: string[], lang: SupportedLanguage): string {
+  const shown = lines.slice(0, 3);
   const more = lines.length - shown.length;
   if (more > 0) shown.push(MORE[lang](more));
   return shown.join('\n');
@@ -83,6 +91,9 @@ export interface CartWords {
   changedTitle: string;
   unassignedTitle: string;
   crewTitle: string;
+  /** Several things at once: each line says what it is. */
+  mixedTitle: string;
+  mixed: (kind: 'added' | 'changed' | 'removed' | 'crew', l: string) => string;
   requestTitle: string;
   requestBody: (line: string, who: string) => string;
   /** To whoever arranges: the place is free again. */
@@ -103,6 +114,11 @@ export interface CartWords {
   collectBody: (weekStart: string) => string;
   unpublishedTitle: string;
   unpublishedBody: (weekStart: string) => string;
+  /** To whoever arranges: away since he was put on, or his card is gone. */
+  awayTitle: string;
+  awayBody: (line: string, who: string) => string;
+  goneTitle: string;
+  goneBody: (line: string, who: string) => string;
   permitTitle: string;
   permitBody: (place: string, until: string) => string;
 }
@@ -120,6 +136,9 @@ export const CART_STR: Record<SupportedLanguage, CartWords> = {
     changedTitle: 'Ваша смена изменилась',
     unassignedTitle: 'Вас сняли со смены',
     crewTitle: 'Состав смены поменялся',
+    mixedTitle: 'Изменения в ваших сменах',
+    mixed: (k, l) =>
+      `${{ added: 'Добавлена', changed: 'Изменилась', removed: 'Снята', crew: 'Новый состав' }[k]}: ${l}`,
     requestTitle: 'Новая заявка на свободное время',
     requestBody: (line, who) => `${who}: ${line}`,
     cancelTitle: 'Отмена участия',
@@ -142,6 +161,12 @@ export const CART_STR: Record<SupportedLanguage, CartWords> = {
     unpublishedTitle: 'План не опубликован',
     unpublishedBody: (w) =>
       `Неделя ${formatWeekRange(w, 'ru')} скоро начнётся, а план ещё не опубликован.`,
+    awayTitle: 'Отсутствие в день смены',
+    awayBody: (line, who) =>
+      `У ${who} отмечено отсутствие — ${line}. Проверьте состав.`,
+    goneTitle: 'Человека на смене больше нет',
+    goneBody: (line, who) =>
+      `${who}: карточка удалена — ${line}. Проверьте состав.`,
     permitTitle: 'Разрешение города заканчивается',
     permitBody: (p, u) => `${p}: разрешение действует до ${dayMonth(u, 'ru')}.`,
   },
@@ -154,6 +179,9 @@ export const CART_STR: Record<SupportedLanguage, CartWords> = {
     changedTitle: 'Your shift has changed',
     unassignedTitle: 'You were taken off a shift',
     crewTitle: 'Your crew has changed',
+    mixedTitle: 'Your shifts have changed',
+    mixed: (k, l) =>
+      `${{ added: 'Added', changed: 'Changed', removed: 'Taken off', crew: 'New crew' }[k]}: ${l}`,
     requestTitle: 'A request for free time',
     requestBody: (line, who) => `${who}: ${line}`,
     cancelTitle: 'Cannot come',
@@ -176,6 +204,12 @@ export const CART_STR: Record<SupportedLanguage, CartWords> = {
     unpublishedTitle: 'Plan not published',
     unpublishedBody: (w) =>
       `Week ${formatWeekRange(w, 'en')} starts soon and its plan is not published.`,
+    awayTitle: 'Away on the day of a shift',
+    awayBody: (line, who) =>
+      `${who} is marked as away — ${line}. Check the crew.`,
+    goneTitle: 'Someone on a shift is no longer here',
+    goneBody: (line, who) =>
+      `${who}: the card was removed — ${line}. Check the crew.`,
     permitTitle: 'Town permit ending',
     permitBody: (p, u) => `${p}: the permit holds until ${dayMonth(u, 'en')}.`,
   },
@@ -189,6 +223,9 @@ export const CART_STR: Record<SupportedLanguage, CartWords> = {
     changedTitle: 'Ihre Schicht hat sich geändert',
     unassignedTitle: 'Sie wurden aus einer Schicht genommen',
     crewTitle: 'Ihre Schicht ist neu besetzt',
+    mixedTitle: 'Änderungen an Ihren Schichten',
+    mixed: (k, l) =>
+      `${{ added: 'Neu', changed: 'Geändert', removed: 'Gestrichen', crew: 'Neue Besetzung' }[k]}: ${l}`,
     requestTitle: 'Anfrage für freie Zeit',
     requestBody: (line, who) => `${who}: ${line}`,
     cancelTitle: 'Absage',
@@ -211,6 +248,12 @@ export const CART_STR: Record<SupportedLanguage, CartWords> = {
     unpublishedTitle: 'Plan nicht veröffentlicht',
     unpublishedBody: (w) =>
       `Die Woche ${formatWeekRange(w, 'de')} beginnt bald, der Plan ist noch nicht veröffentlicht.`,
+    awayTitle: 'Abwesend am Tag der Schicht',
+    awayBody: (line, who) =>
+      `${who} ist als abwesend eingetragen — ${line}. Bitte prüfen Sie die Besetzung.`,
+    goneTitle: 'Jemand in einer Schicht ist nicht mehr da',
+    goneBody: (line, who) =>
+      `${who}: Die Karte wurde entfernt — ${line}. Bitte prüfen Sie die Besetzung.`,
     permitTitle: 'Genehmigung läuft ab',
     permitBody: (p, u) =>
       `${p}: die Genehmigung gilt bis ${dayMonth(u, 'de')}.`,

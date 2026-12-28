@@ -40,6 +40,12 @@ export class CartRemindersService {
     private readonly cart: CartWeeksService,
   ) {}
 
+  /** Every minute: plans that settled, and people who will not come. */
+  async minute(): Promise<void> {
+    await this.cart.tellSettled();
+    await this.cart.tellMissing();
+  }
+
   async tick(): Promise<void> {
     const all = await this.congregations.find({ select: { id: true } });
     for (const c of all) {
@@ -89,7 +95,7 @@ export class CartRemindersService {
             body: words.signupBody(w.weekStartDate),
           }),
           { type: 'cart_signup_reminder', weekStart: w.weekStartDate },
-          `cart-signup-remind:${w.id}`,
+          `cart-signup-remind:${w.id}:${until}`,
         );
       }
       if (until <= today) {
@@ -101,7 +107,7 @@ export class CartRemindersService {
             body: words.collectBody(w.weekStartDate),
           }),
           { type: 'cart_collect_due', weekStart: w.weekStartDate },
-          `cart-collect:${w.id}`,
+          `cart-collect:${w.id}:${until}`,
         );
       }
     }

@@ -1,3 +1,4 @@
+import type { ToldShift } from '../cart-weeks/cart-changes';
 import {
   Entity,
   PrimaryGeneratedColumn,
@@ -67,6 +68,17 @@ export class CartWeek {
   /** The last day to sign up; reminders go out by it. */
   @Column({ type: 'date', nullable: true })
   signupUntil!: string | null;
+
+  /**
+   * The plan as its people were last told it, and when it was changed since
+   * (cart-changes.ts): the minute's pass says the difference and clears the
+   * moment.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  toldPlan!: ToldShift[] | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  planChangedAt!: Date | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;

@@ -114,6 +114,7 @@ const UNSAID: Record<string, string> = {
     FOLDER,
   'co-visit-folder/co-visit-folder.service.ts#CoVisitFolderService.setS62':
     FOLDER,
+  'cart-weeks/cart-weeks.service.ts#CartWeeksService.tellPlan': TOLD,
   'co-visit-items/co-visit-notice.service.ts#CoVisitNoticeService.tick': TOLD,
   'conduct-live/conduct-live.service.ts#ConductLiveService.deleteExpired': TIDY,
   'conduct-live/conduct-live.service.ts#ConductLiveService.find': CONDUCT,
