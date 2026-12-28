@@ -633,6 +633,8 @@ export class CartWeeksService {
   /** A day planned by mistake — only while nobody is on the plan for it. */
   async deleteDay(congregationId: string, dayId: string): Promise<void> {
     const day = await this.dayOr404(congregationId, dayId, true);
+    // Whoever was just taken off hears it before the day itself is gone.
+    await this.tellPlan(congregationId, day.weekId, dayId);
     // Counted, kept and deleted under one lock on the day: a wish saved in
     // between waits for it (its foreign key) and is then refused, never
     // swept away unseen (review, 3 December 2026).
@@ -1034,18 +1036,41 @@ export class CartWeeksService {
         (manager || d.week.status !== 'draft'),
     );
     const mayApply = !!me && approvalOf(me) === 'ok' && !isInactive(me);
-    const open = mayApply
-      ? ahead.find((d) => d.week.status === 'collecting')?.week
-      : undefined;
+    // The first he may still answer: not one he has, nor one whose last day
+    // is over, while another is open behind it.
+    const collecting = mayApply
+      ? [
+          ...new Map(
+            ahead
+              .filter((d) => d.week.status === 'collecting')
+              .map((d) => [d.weekId, d.week]),
+          ).values(),
+        ]
+      : [];
+    const asked = new Set<string>(
+      collecting.length
+        ? (
+            (await this.daysRepo.manager.query(
+              `SELECT DISTINCT d.week_id FROM cart_requests r JOIN cart_days d ON d.id = r.day_id
+                WHERE r.publisher_id = $1 AND d.week_id = ANY($2::uuid[])`,
+              [me!.id, collecting.map((w) => w.id)],
+            )) as { week_id: string }[]
+          ).map((r) => r.week_id)
+        : [],
+    );
+    const open =
+      collecting.find(
+        (w) =>
+          !asked.has(w.id) &&
+          (!w.signupUntil || dateOf(w.signupUntil) >= now.today),
+      ) ?? collecting[0];
     return {
       weekStartDate: ahead[0]?.week.weekStartDate ?? null,
       signup: open
         ? {
             weekStartDate: open.weekStartDate,
             signupUntil: open.signupUntil ? dateOf(open.signupUntil) : null,
-            asked: (await this.askingIn(congregationId, open.id)).includes(
-              me!.id,
-            ),
+            asked: asked.has(open.id),
           }
         : null,
     };
@@ -1123,11 +1148,12 @@ export class CartWeeksService {
       where: { id, congregationId },
     });
     if (!week) throw new NotFoundException('Week not found');
+    await this.tellPlan(congregationId, id);
     const kept = await this.weeksRepo.manager.transaction(async (m) => {
       // Its days held while they are counted, kept and deleted (review,
       // 3 December 2026): nothing written to them in between is lost.
       const days = await m.query<{ id: string }[]>(
-        `SELECT id FROM cart_days WHERE week_id = $1 FOR UPDATE`,
+        `SELECT id FROM cart_days WHERE week_id = $1 ORDER BY id FOR UPDATE`,
         [id],
       );
       const dayIds = days.map((d) => d.id);
@@ -1354,7 +1380,8 @@ export class CartWeeksService {
       days: days.map((d) => {
         const date = dateOf(d.date);
         const asgs = assignments.filter((a) => a.dayId === d.id);
-        const reqs = requests.filter((r) => r.dayId === d.id);
+        // Whoever has left wishes for nothing any more.
+        const reqs = requests.filter((r) => r.dayId === d.id && !isGone(r));
         const offs = cancellations.filter((c) => c.dayId === d.id);
         const planView: CartPersonSpan[] = asgs.map((a) => ({
           id: a.id,
@@ -1730,6 +1757,8 @@ export class CartWeeksService {
       startTime: string;
       endTime: string;
     },
+    /** Several at once: the caller tells of them together. */
+    together = false,
   ): Promise<CartAssignment> {
     const hasPub = !!dto.publisherId;
     const hasExt = !!dto.externalName && dto.externalName.trim().length > 0;
@@ -1789,7 +1818,7 @@ export class CartWeeksService {
         ...(saved.publisherId ? {} : { guest: saved.externalName }),
       },
     });
-    await this.tellIfSoon(congregationId, day, now, [saved]);
+    if (!together) await this.tellIfSoon(congregationId, day, now, [saved]);
     return saved;
   }
 
@@ -1806,6 +1835,9 @@ export class CartWeeksService {
         });
         if (!asg) throw new NotFoundException('Assignment not found');
         const day = await this.lockDay(em, congregationId, asg.dayId);
+        // Given back while the lock was waited for: not written back.
+        if (!(await em.existsBy(CartAssignment, { id })))
+          throw new NotFoundException('Assignment not found');
         this.assertOpenForChange(day, now);
         this.assertSpan(dto, day);
         await this.assertFree(
@@ -1980,30 +2012,27 @@ export class CartWeeksService {
       );
     }
     const gone = { ...asg };
-    // Said at once below, so it is not said again as a change: his place goes
-    // from the plan as it was told too. Whoever was never told he stands
-    // there does not hear that he will not.
-    const wasTold = await this.assignmentsRepo.manager.transaction(
-      async (em) => {
-        await this.lockDay(em, congregationId, day.id);
-        const week = await em.findOne(CartWeek, {
-          where: { id: day.weekId },
-          lock: { mode: 'pessimistic_write' },
-        });
-        const told = week?.toldPlan ?? null;
-        const his = (s: ToldShift) =>
-          s.id === gone.id ||
-          (s.dayId === day.id && s.publisherId === me.id && overlaps(s, gone));
-        if (week && told)
-          await em.update(
-            CartWeek,
-            { id: week.id },
-            { toldPlan: told.filter((s) => !his(s)) },
-          );
-        await em.delete(CartAssignment, { id: gone.id });
-        return !told || told.some(his);
-      },
-    );
+    // Changes not told yet go first: a partner of the hour he was moved from
+    // must hear of that, not only those of the hour he now gives back.
+    await this.tellPlan(congregationId, day.weekId, day.id);
+    // His own giving back is said at once below, so it is not said again as
+    // a change: his place goes from the plan as it was told too.
+    await this.assignmentsRepo.manager.transaction(async (em) => {
+      await this.lockTold(em, day.weekId);
+      await this.lockDay(em, congregationId, day.id);
+      const week = await em.findOne(CartWeek, {
+        where: { id: day.weekId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      const told = week?.toldPlan ?? null;
+      if (week && told)
+        await em.update(
+          CartWeek,
+          { id: week.id },
+          { toldPlan: told.filter((s) => s.id !== gone.id) },
+        );
+      await em.delete(CartAssignment, { id: gone.id });
+    });
     // His wish for that time goes too: it would otherwise stand among the
     // applicants as if he still wanted what he just gave back.
     const myReqs = await this.requestsRepo.find({
@@ -2046,9 +2075,7 @@ export class CartWeeksService {
     );
     await this.notify(
       congregationId,
-      wasTold
-        ? partners.filter((u) => u !== user.id && !managers.includes(u))
-        : [],
+      partners.filter((u) => u !== user.id && !managers.includes(u)),
       (w, l) => ({
         title: w.partnerCancelTitle,
         body: w.partnerCancelBody(shiftLine(line, l), who),
@@ -2120,6 +2147,9 @@ export class CartWeeksService {
         refusal('CART_SLOT_PAST', 'This time is already over'),
       );
     }
+    // Changes not told yet go first: once the day is off, «вас сняли» would
+    // have nothing left to name.
+    await this.tellPlan(congregationId, day.weekId, dayId);
     // Only what is not called off yet, under the day's lock: two taps made
     // two call-offs, and everybody was told twice (28 December 2026).
     const saved = await this.cancelRepo.manager.transaction(async (em) => {
@@ -2153,16 +2183,16 @@ export class CartWeeksService {
         action: 'DELETE',
         detail: { ...this.dayDetail(day, c), cancelled: true },
       });
-      await this.tellCalledOff(
-        congregationId,
-        day,
-        c,
-        now,
-        true,
-        c.reason,
-        c.id,
-      );
     }
+    await this.tellCalledOff(
+      congregationId,
+      day,
+      saved,
+      now,
+      true,
+      saved[0].reason,
+      saved[0].id,
+    );
     return saved[0];
   }
 
@@ -2178,6 +2208,7 @@ export class CartWeeksService {
     const now = await this.nowFor(congregationId);
     this.assertOpenForChange(day, now);
     const span = { startTime: hhmm(c.startTime), endTime: hhmm(c.endTime) };
+    await this.tellPlan(congregationId, day.weekId, day.id);
     await this.cancelRepo.remove(c);
     await this.auditLog.logFact({
       tenantId: congregationId,
@@ -2189,7 +2220,7 @@ export class CartWeeksService {
     await this.tellCalledOff(
       congregationId,
       day,
-      span,
+      [span],
       now,
       false,
       null,
@@ -2200,7 +2231,7 @@ export class CartWeeksService {
   private async tellCalledOff(
     congregationId: string,
     day: CartDay,
-    span: Span,
+    spans: Span[],
     now: Now,
     off: boolean,
     reason: string | null,
@@ -2209,8 +2240,9 @@ export class CartWeeksService {
     if (day.week?.status !== 'published') return;
     const asgs = (
       await this.assignmentsRepo.find({ where: { dayId: day.id } })
-    ).filter((a) => overlaps(a, span));
-    const lines = await this.linesFor(congregationId, day, asgs, now, false);
+    ).filter((a) => spans.some((s) => overlaps(a, s)));
+    // Back in force: only what really is — another part may still be off.
+    const lines = await this.linesFor(congregationId, day, asgs, now, !off);
     for (const [userId, mine] of lines) {
       const urgent = mine.some((l) => this.isSoon(day.date, l.startTime, now));
       await this.notify(
@@ -2435,16 +2467,30 @@ export class CartWeeksService {
     let n = 0;
     for (const p of added) {
       try {
-        await this.assign(congregationId, p.dayId, user, {
-          publisherId: p.publisherId!,
-          startTime: p.startTime,
-          endTime: p.endTime,
-        });
+        await this.assign(
+          congregationId,
+          p.dayId,
+          user,
+          {
+            publisherId: p.publisherId!,
+            startTime: p.startTime,
+            endTime: p.endTime,
+          },
+          true,
+        );
         n += 1;
       } catch (e) {
         // Somebody changed the plan meanwhile; that place is simply skipped.
         this.logger.warn(`suggest skipped a place: ${String(e)}`);
       }
+    }
+    for (const dayId of new Set(added.map((p) => p.dayId))) {
+      await this.tellIfSoon(
+        congregationId,
+        await this.dayOr404(congregationId, dayId, true),
+        now,
+        added.filter((p) => p.dayId === dayId),
+      );
     }
     return { added: n };
   }
@@ -2912,12 +2958,16 @@ export class CartWeeksService {
   ): Promise<Map<string, ShiftLine[]>> {
     const out = new Map<string, ShiftLine[]>();
     if (asgs.length === 0) return out;
-    const all = await this.assignmentsRepo.find({ where: { dayId: day.id } });
+    const found = await this.assignmentsRepo.find({
+      where: { dayId: day.id },
+    });
     const offs = withoutCancelled
       ? await this.cancelRepo.find({ where: { dayId: day.id } })
       : [];
     const ids = [
-      ...new Set(all.map((a) => a.publisherId).filter((x): x is string => !!x)),
+      ...new Set(
+        found.map((a) => a.publisherId).filter((x): x is string => !!x),
+      ),
     ];
     const pubs = ids.length
       ? await this.publishersRepo.find({
@@ -2925,6 +2975,8 @@ export class CartWeeksService {
         })
       : [];
     const byId = new Map(pubs.map((p) => [p.id, p]));
+    // Whoever has left is nobody's company.
+    const all = found.filter((a) => !a.publisherId || byId.has(a.publisherId));
     const nameOf = (a: CartAssignment) =>
       a.publisherId
         ? `${byId.get(a.publisherId)?.lastName ?? ''} ${byId.get(a.publisherId)?.firstName ?? ''}`.trim()
@@ -2948,12 +3000,13 @@ export class CartWeeksService {
           {
             ...this.bareLine(day, s),
             with: all
-              .filter((o) => o.publisherId !== pid && overlaps(o, s))
-              .map((o) => ({
-                name: nameOf(o),
-                startTime: hhmm(o.startTime),
-                endTime: hhmm(o.endTime),
-              })),
+              .filter((o) => o.publisherId !== pid)
+              // His hours too without what is called off.
+              .flatMap((o) =>
+                minus(o, offs)
+                  .filter((x) => overlaps(x, s))
+                  .map((x) => ({ name: nameOf(o), ...x })),
+              ),
           },
         ]);
       }
@@ -3042,46 +3095,82 @@ export class CartWeeksService {
 
   /**
    * Says to each what is not as he was told — of the whole week, or of one
-   * day that is near — and remembers the plan as told. One message a person,
-   * whatever number of taps led to it.
+   * day — and then remembers it as told. One message a person, whatever
+   * number of taps led to it.
+   *
+   * Remembered only after it is said: a failure in between leaves the plan
+   * as it was, and the next minute says it again — under the same key, so
+   * whoever did hear does not hear twice. One pass a week at a time; those
+   * who change the plan meanwhile are not held up.
    */
   private async tellPlan(
     congregationId: string,
     weekId: string,
     onlyDay?: string,
   ): Promise<void> {
-    const seen = await this.weeksRepo.manager.transaction(async (em) => {
+    await this.weeksRepo.manager.transaction(async (em) => {
+      await this.lockTold(em, weekId);
       const week = await em.findOne(CartWeek, {
         where: { id: weekId, congregationId, status: 'published' },
-        lock: { mode: 'pessimistic_write' },
       });
-      if (!week) return null;
+      if (!week?.planChangedAt) return;
+      const moment = week.planChangedAt;
       const now = await this.planOf(em, weekId);
-      const told = week.toldPlan ?? now;
+      const byId = new Map(now.map((s) => [s.id, s]));
+      // Two cards made one keep the place under the other card: the same
+      // man, told already.
+      const told = (week.toldPlan ?? now).map((s) => ({
+        ...s,
+        publisherId: byId.get(s.id)?.publisherId ?? s.publisherId,
+      }));
       const mine = (s: ToldShift) => !onlyDay || s.dayId === onlyDay;
+      await this.sayChanges(
+        congregationId,
+        week,
+        planChanges(told.filter(mine), now.filter(mine)),
+        `cart-plan:${weekId}:${onlyDay ?? 'week'}:${moment.getTime()}`,
+      );
       await em.update(
         CartWeek,
         { id: weekId },
-        onlyDay
-          ? { toldPlan: [...told.filter((s) => !mine(s)), ...now.filter(mine)] }
-          : { toldPlan: now, planChangedAt: null },
+        {
+          toldPlan: [...told.filter((s) => !mine(s)), ...now.filter(mine)],
+        },
       );
-      return {
-        week,
-        changes: planChanges(told.filter(mine), now.filter(mine)),
-      };
+      // Changed again meanwhile: that is another moment, still to be told.
+      if (!onlyDay)
+        await em.update(
+          CartWeek,
+          { id: weekId, planChangedAt: moment },
+          { planChangedAt: null },
+        );
     });
-    if (!seen || seen.changes.size === 0) return;
+  }
+
+  /** One at a time for what a week's people were told. */
+  private async lockTold(em: EntityManager, weekId: string): Promise<void> {
+    await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+      `cart-told:${weekId}`,
+    ]);
+  }
+
+  private async sayChanges(
+    congregationId: string,
+    week: CartWeek,
+    changes: Map<string, DayChange[]>,
+    key: string,
+  ): Promise<void> {
+    if (changes.size === 0) return;
     const now = await this.nowFor(congregationId);
     const days = await this.daysRepo.find({
-      where: { weekId, congregationId },
+      where: { weekId: week.id, congregationId },
       relations: { location: true, week: true },
       order: { date: 'ASC', startTime: 'ASC' },
     });
     type Row = { kind: ChangeKind; line: ShiftLine; urgent: boolean };
     const rows = new Map<string, Row[]>();
     for (const day of days) {
-      const here: [string, DayChange][] = [...seen.changes].flatMap(([p, c]) =>
+      const here: [string, DayChange][] = [...changes].flatMap(([p, c]) =>
         c
           .filter((x) => x.dayId === day.id)
           .map((x): [string, DayChange] => [p, x]),
@@ -3103,21 +3192,26 @@ export class CartWeeksService {
       for (const [pid, c] of here) {
         const userId = users.get(pid);
         if (!userId) continue;
-        // Taken off: the time as it was, less what is called off or over.
-        const said =
-          c.kind === 'removed'
-            ? c.before
-                .flatMap((s) => minus(s, offs))
-                .filter(
-                  (s) => !CartWeeksService.hasBegun(day.date, s.endTime, now),
-                )
-                .map((s) => ({ ...this.bareLine(day, s), with: [] }))
-            : (lines.get(userId) ?? []);
+        const ahead = lines.get(userId) ?? [];
+        // Nothing of his is left ahead that day — taken off, or what remains
+        // is over or called off: the time he no longer stands is what he
+        // hears, never silence.
+        const lost =
+          ahead.length === 0 && c.kind !== 'crew' && c.kind !== 'added';
+        const still = all.filter((a) => a.publisherId === pid);
+        const said: ShiftLine[] = lost
+          ? c.before
+              .flatMap((s) => minus(s, [...offs, ...still]))
+              .filter(
+                (s) => !CartWeeksService.hasBegun(day.date, s.endTime, now),
+              )
+              .map((s) => ({ ...this.bareLine(day, s), with: [] }))
+          : ahead;
         for (const line of said) {
           rows.set(userId, [
             ...(rows.get(userId) ?? []),
             {
-              kind: c.kind,
+              kind: lost ? 'removed' : c.kind,
               line,
               urgent: [line, ...c.before].some((s) =>
                 this.isSoon(day.date, s.startTime, now),
@@ -3127,7 +3221,6 @@ export class CartWeeksService {
         }
       }
     }
-    const moment = Date.now();
     const KIND: Record<ChangeKind, string> = {
       added: 'cart_assigned',
       changed: 'cart_changed',
@@ -3159,9 +3252,9 @@ export class CartWeeksService {
         }),
         {
           type: one ? KIND[one] : 'cart_changed',
-          weekStart: seen.week.weekStartDate,
+          weekStart: week.weekStartDate,
         },
-        `cart-plan:${weekId}:${onlyDay ?? 'week'}:${moment}`,
+        key,
         { urgent: mine.some((r) => r.urgent), personal: true },
       );
     }
@@ -3197,36 +3290,58 @@ export class CartWeeksService {
               AND x.updated_at <= now() - interval '10 minutes'
             ORDER BY x.created_at LIMIT 1) ab ON true
         WHERE d.date >= current_date - 1
-          AND (p.deleted_at IS NOT NULL OR ab.id IS NOT NULL)`,
+          AND (p.deleted_at IS NOT NULL OR ab.id IS NOT NULL)
+          AND NOT EXISTS (
+            SELECT 1 FROM notification_outbox o
+             WHERE o.congregation_id = a.congregation_id
+               AND o.dedupe_key = 'cart-missing:' || a.id || ':' ||
+                   CASE WHEN p.deleted_at IS NOT NULL THEN 'gone' ELSE ab.id::text END)`,
     );
     for (const r of rows) {
-      const day = await this.dayOr404(r.congregation_id, r.day_id, true);
-      const now = await this.nowFor(r.congregation_id);
-      const offs = await this.cancelRepo.find({ where: { dayId: day.id } });
-      const left = minus(
-        { startTime: hhmm(r.start_time), endTime: hhmm(r.end_time) },
-        offs,
-      ).filter((s) => !CartWeeksService.hasBegun(day.date, s.endTime, now));
-      if (left.length === 0) continue;
-      const p = await this.publishersRepo.findOne({
-        where: { id: r.publisher_id, congregationId: r.congregation_id },
-        withDeleted: true,
-      });
-      if (!p) continue;
-      const who = `${p.lastName} ${p.firstName}`.trim();
-      const line = this.bareLine(day, left[0]);
-      await this.notify(
-        r.congregation_id,
-        await this.managerUserIds(r.congregation_id),
-        (w, l) =>
-          p.deletedAt
-            ? { title: w.goneTitle, body: w.goneBody(shiftLine(line, l), who) }
-            : { title: w.awayTitle, body: w.awayBody(shiftLine(line, l), who) },
-        { type: 'cart_cancel', weekStart: day.week.weekStartDate },
-        `cart-missing:${r.id}:${p.deletedAt ? 'gone' : r.absence_id}`,
-        { urgent: this.isSoon(day.date, line.startTime, now) },
-      );
+      // One that fails is told, the rest are still said.
+      try {
+        await this.tellOneMissing(r);
+      } catch (e) {
+        this.logger.error(`cart missing pass failed: ${(e as Error).message}`);
+      }
     }
+  }
+
+  private async tellOneMissing(r: {
+    id: string;
+    congregation_id: string;
+    publisher_id: string;
+    day_id: string;
+    start_time: string;
+    end_time: string;
+    absence_id: string | null;
+  }): Promise<void> {
+    const day = await this.dayOr404(r.congregation_id, r.day_id, true);
+    const now = await this.nowFor(r.congregation_id);
+    const offs = await this.cancelRepo.find({ where: { dayId: day.id } });
+    const left = minus(
+      { startTime: hhmm(r.start_time), endTime: hhmm(r.end_time) },
+      offs,
+    ).filter((s) => !CartWeeksService.hasBegun(day.date, s.endTime, now));
+    if (left.length === 0) return;
+    const p = await this.publishersRepo.findOne({
+      where: { id: r.publisher_id, congregationId: r.congregation_id },
+      withDeleted: true,
+    });
+    if (!p) return;
+    const who = `${p.lastName} ${p.firstName}`.trim();
+    const line = this.bareLine(day, left[0]);
+    await this.notify(
+      r.congregation_id,
+      await this.managerUserIds(r.congregation_id),
+      (w, l) =>
+        p.deletedAt
+          ? { title: w.goneTitle, body: w.goneBody(shiftLine(line, l), who) }
+          : { title: w.awayTitle, body: w.awayBody(shiftLine(line, l), who) },
+      { type: 'cart_cancel', weekStart: day.week.weekStartDate },
+      `cart-missing:${r.id}:${p.deletedAt ? 'gone' : r.absence_id}`,
+      { urgent: this.isSoon(day.date, line.startTime, now) },
+    );
   }
 
   private async userIdsOf(

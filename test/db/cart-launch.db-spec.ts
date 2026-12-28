@@ -85,8 +85,12 @@ describe('the stand before it is put to use (real database)', () => {
     const id = await build(week, [2, 4]);
     await h.as('admin').post(`/cart-weeks/${id}/open`, {}).expect(201);
     const [tue, thu] = (await view('admin', week)).days;
-    for (const d of [tue, thu])
-      for (const w of ['ada', 'ben']) await put(d.id, w);
+    // Straight in: the server lets one address ask only so often a minute.
+    await h.sql(
+      `INSERT INTO cart_assignments (congregation_id, day_id, publisher_id, start_time, end_time)
+       SELECT $1, d, p, '09:00', '11:00' FROM unnest($2::uuid[]) d, unnest($3::uuid[]) p`,
+      [tenant, [tue.id, thu.id], [pid.ada, pid.ben]],
+    );
     await h.as('admin').post(`/cart-weeks/${id}/publish`).expect(201);
     await quiet();
     return { week, id, tue: tue.id, thu: thu.id };
@@ -196,17 +200,148 @@ describe('the stand before it is put to use (real database)', () => {
       expect(await said('ada')).toEqual([]);
     });
 
-    it('put on and gone again before anybody was told: his partners hear neither', async () => {
+    it('put on and giving it back within the ten minutes: each step is told in its turn', async () => {
       const w = await published(6);
       await put(w.tue, 'cid');
       await h
         .as('cid')
         .delete(`/cart/assignments/${await planId(w.week, w.tue, 'cid')}/mine`)
         .expect(204);
+      const heard = ['cart_crew_changed', 'cart_partner_cancel'];
+      expect((await said('ada')).map((x) => x.kind)).toEqual(heard);
+      await settle();
+      expect((await said('ada')).map((x) => x.kind)).toEqual(heard);
+      expect((await said('boss')).map((x) => x.kind)).toEqual(['cart_cancel']);
+    });
+
+    it('taken off, and the day deleted a minute later: he still hears it', async () => {
+      const w = await published(15);
+      for (const who of ['ada', 'ben'])
+        await h
+          .as('admin')
+          .delete(`/cart/assignments/${await planId(w.week, w.tue, who)}`)
+          .expect(204);
+      await h.as('admin').delete(`/cart/days/${w.tue}`).expect(204);
+      for (const who of ['ada', 'ben'])
+        expect((await said(who)).map((x) => x.kind)).toEqual([
+          'cart_unassigned',
+        ]);
+      for (const who of ['ada', 'ben'])
+        await h
+          .as('admin')
+          .delete(`/cart/assignments/${await planId(w.week, w.thu, who)}`)
+          .expect(204);
+      await h.as('admin').delete(`/cart-weeks/${w.id}`).expect(204);
+      expect(await said('ada')).toHaveLength(2);
+      expect(await said('ben')).toHaveLength(2);
+    });
+
+    it('taken off, and the day called off a minute later: he hears that he is off', async () => {
+      const w = await published(16);
+      await h
+        .as('admin')
+        .delete(`/cart/assignments/${await planId(w.week, w.tue, 'ada')}`)
+        .expect(204);
+      await h.as('admin').post(`/cart/days/${w.tue}/cancel`, {}).expect(201);
+      expect((await said('ada')).map((x) => x.kind)).toEqual([
+        'cart_unassigned',
+      ]);
+      await settle();
+      expect(await said('ada')).toHaveLength(1);
+      expect((await said('ben')).map((x) => x.kind)).toEqual([
+        'cart_crew_changed',
+        'cart_shift_cancelled',
+      ]);
+    });
+
+    it('of two times that day one is called off and the other taken away: said, not silence', async () => {
+      const w = await published(17);
+      const second = await put(w.tue, 'ada', '13:00', '15:00');
+      await settle();
+      await h
+        .as('admin')
+        .post(`/cart/days/${w.tue}/cancel`, {
+          startTime: '09:00',
+          endTime: '11:00',
+        })
+        .expect(201);
+      await quiet();
+      await h.as('admin').delete(`/cart/assignments/${second}`).expect(204);
+      await settle();
+      const a = await said('ada');
+      expect(a.map((x) => x.kind)).toEqual(['cart_unassigned']);
+      expect(a[0].body).toContain('13:00–15:00');
+    });
+
+    it('moved, then «не смогу» before it was told: the partner of the first hour hears too', async () => {
+      const w = await published(18);
+      const id = await planId(w.week, w.tue, 'ada');
+      await h
+        .as('admin')
+        .patch(`/cart/assignments/${id}`, {
+          startTime: '13:00',
+          endTime: '15:00',
+        })
+        .expect(200);
+      await h.as('ada').delete(`/cart/assignments/${id}/mine`).expect(204);
+      await settle();
+      const b = await said('ben');
+      expect(b.map((x) => x.kind)).toEqual(['cart_crew_changed']);
+      expect(b[0].body).not.toContain('Стоян ada');
+    });
+
+    it('a failure while telling loses nothing and repeats nothing', async () => {
+      const w = await published(19);
+      await put(w.tue, 'cid');
+      const broken = jest
+        .spyOn(cart, 'nowFor')
+        .mockRejectedValueOnce(new Error('the database went away'));
+      await settle();
+      broken.mockRestore();
+      expect(await said()).toEqual([]);
+      await settle();
+      expect((await said('cid')).map((x) => x.kind)).toEqual(['cart_assigned']);
+      expect(await said('ada')).toHaveLength(1);
+    });
+
+    it('one time cut in two and half of it given back: nobody hears he was put on', async () => {
+      const w = await published(20);
+      const id = await planId(w.week, w.tue, 'ada');
+      await h.as('admin').delete(`/cart/assignments/${id}`).expect(204);
+      await put(w.tue, 'ada', '09:00', '10:00');
+      const late = await put(w.tue, 'ada', '10:00', '11:00');
+      await h.as('ada').delete(`/cart/assignments/${late}/mine`).expect(204);
       await settle();
       expect(await said('ada')).toEqual([]);
-      expect(await said('ben')).toEqual([]);
-      expect((await said('boss')).map((x) => x.kind)).toEqual(['cart_cancel']);
+    });
+
+    it('the whole day called off around a part already off: one message, and back only what is', async () => {
+      const w = await published(21);
+      await h
+        .as('admin')
+        .post(`/cart/days/${w.tue}/cancel`, {
+          startTime: '10:00',
+          endTime: '10:30',
+        })
+        .expect(201);
+      await quiet();
+      await h.as('admin').post(`/cart/days/${w.tue}/cancel`, {}).expect(201);
+      expect((await said('ada')).map((x) => x.kind)).toEqual([
+        'cart_shift_cancelled',
+      ]);
+      const offs = (await view('admin', w.week)).days[0]
+        .cancellations as unknown as { id: string; startTime: string }[];
+      await quiet();
+      await h
+        .as('admin')
+        .delete(
+          `/cart/cancellations/${offs.find((o) => o.startTime === '09:00')!.id}`,
+        )
+        .expect(204);
+      const back = await said('ada');
+      expect(back).toHaveLength(1);
+      expect(back[0].body).toContain('09:00–10:00');
+      expect(back[0].body).not.toContain('11:00');
     });
 
     it('a week published before this was kept: the first change is still told', async () => {
@@ -332,6 +467,14 @@ describe('the stand before it is put to use (real database)', () => {
       .expect(201);
     expect((await near('ada')).signup.asked).toBe(true);
     expect((await near('ben')).signup.asked).toBe(false);
+    // He has answered that one: the next open week is offered to him.
+    const later = await build(mondayIn(4), [2]);
+    await h.as('admin').post(`/cart-weeks/${later}/open`, {}).expect(201);
+    expect((await near('ada')).signup).toMatchObject({
+      weekStartDate: mondayIn(4),
+      asked: false,
+    });
+    expect((await near('ben')).signup.weekStartDate).toBe(week);
     // No card, no sign-up to speak of.
     expect((await near('admin')).signup).toBeNull();
   });
@@ -403,6 +546,11 @@ describe('the stand before it is put to use (real database)', () => {
     expect(day.warnings!.alone).toHaveLength(1);
     const seen = (await view('ada', w.week)).days[0].plan!;
     expect(seen.map((p) => p.publisherId)).toEqual([pid.ada]);
+    // Nor is he named as company, nor among those who asked.
+    await put(w.tue, 'cid');
+    await settle();
+    expect((await said('ada'))[0].body).toMatch(/вместе: Стоян cid$/);
+    await quiet();
     await cart.tellMissing();
     const boss = await said('boss');
     expect(boss.length).toBeGreaterThan(0);
