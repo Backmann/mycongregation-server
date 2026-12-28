@@ -96,6 +96,12 @@ export class ListJournalDto {
 export class JournalController {
   constructor(private readonly journal: JournalService) {}
 
+  /** Who changed anything — the choices of «Кто менял». */
+  @Get('authors')
+  authors(@TenantId() tenantId: string) {
+    return this.journal.authors(tenantId);
+  }
+
   @Get()
   list(
     @TenantId() tenantId: string,

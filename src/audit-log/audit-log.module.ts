@@ -14,12 +14,15 @@ import { VisitingSpeaker } from '../entities/visiting-speaker.entity';
 import { ElderTask } from '../entities/elder-task.entity';
 import { ReportSnapshot } from '../entities/report-snapshot.entity';
 import { MeetingAttendance } from '../entities/meeting-attendance.entity';
+import { WeekRulesModule } from '../common/week-rules.module';
 import { AuditLogService } from './audit-log.service';
 import { JournalService } from './journal.service';
 import { JournalController } from './journal.controller';
 
 @Module({
   imports: [
+    // On which day the meeting an entry names was really held.
+    WeekRulesModule,
     TypeOrmModule.forFeature([
       AuditLog,
       Publisher,

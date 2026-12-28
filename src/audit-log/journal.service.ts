@@ -28,6 +28,8 @@ import { ElderTask } from '../entities/elder-task.entity';
 import { ReportSnapshot } from '../entities/report-snapshot.entity';
 import { MeetingAttendance } from '../entities/meeting-attendance.entity';
 import { isRevertable } from '../audit-revert/revertable';
+import { WeekRulesService } from '../common/week-rules.service';
+import { programmeDayOf } from '../assignments/programme-freeze';
 import { aboutFor, kindOf } from './journal-about';
 
 export interface JournalPerson {
@@ -54,6 +56,11 @@ export interface JournalContext {
   kind?: string;
   /** Free text that is already human: a part title, a label, an address. */
   title?: string;
+  /**
+   * The meeting's own day (28 December 2026): `date` is the Monday its week
+   * is kept under, and «the week of 5 January» is not when anybody came.
+   */
+  day?: string;
   /** «2026-11»: a report's or a service period's month (28 December 2026). */
   month?: string;
 }
@@ -197,6 +204,7 @@ export class JournalService {
     @Optional()
     @InjectRepository(MeetingAttendance)
     private readonly attendanceRepo?: Repository<MeetingAttendance>,
+    @Optional() private readonly weekRules?: WeekRulesService,
   ) {}
 
   private restoreCheck?: RestoreCheck;
@@ -342,6 +350,16 @@ export class JournalService {
       [...about.values()].map((a) => a.personId),
     );
     const contexts = await this.contextsFor(tenantId, page);
+    const contextOf = await this.withDays(
+      tenantId,
+      page.map((row) => ({
+        id: row.id,
+        context:
+          contexts.get(row.id) ??
+          (row.redactedAt === null ? about.get(row.id)?.context : null) ??
+          null,
+      })),
+    );
     const computed = await this.computedStatuses(tenantId, page);
     // Emptied at the person's own request: he is not named again from here.
     const whom = (row: AuditLog) =>
@@ -386,14 +404,68 @@ export class JournalService {
         ...(refusals.has(row.id)
           ? { restoreRefusal: refusals.get(row.id) }
           : {}),
-        context:
-          contexts.get(row.id) ??
-          (row.redactedAt === null ? about.get(row.id)?.context : null) ??
-          null,
+        context: contextOf.get(row.id) ?? null,
       })),
       nextCursor,
       names: Object.fromEntries(names),
     };
+  }
+
+  /**
+   * The day each named meeting is held, by the week's own rules — moved by a
+   * visit, a Memorial or by hand. One answer for the page, and the same one
+   * the programme freezes by.
+   */
+  private async withDays(
+    tenantId: string,
+    rows: { id: string; context: JournalContext | null }[],
+  ): Promise<Map<string, JournalContext>> {
+    const out = new Map<string, JournalContext>();
+    const weeks = new Set<string>();
+    const monday = (c: JournalContext) =>
+      !!c.date &&
+      !!c.eventType &&
+      MEETINGS.has(c.eventType) &&
+      new Date(`${c.date.slice(0, 10)}T00:00:00Z`).getUTCDay() === 1;
+    for (const { id, context } of rows) {
+      if (!context) continue;
+      out.set(id, context);
+      if (monday(context)) weeks.add(context.date!.slice(0, 10));
+    }
+    if (weeks.size === 0 || !this.weekRules) return out;
+    const rules = await this.weekRules.forWeeks(tenantId, [...weeks]);
+    for (const [id, c] of out) {
+      if (!monday(c)) continue;
+      const week = rules.get(c.date!.slice(0, 10));
+      if (week) out.set(id, { ...c, day: programmeDayOf(week, c.eventType!) });
+    }
+    return out;
+  }
+
+  /**
+   * Whoever has changed anything, for «Кто менял»: names only, those who did
+   * most first. Not what the app did by itself.
+   */
+  async authors(tenantId: string): Promise<JournalPerson[]> {
+    const rows = await this.auditRepo
+      .createQueryBuilder('a')
+      .select('a.actorUserId', 'id')
+      .addSelect('count(*)', 'n')
+      .where('a.congregationId = :tenantId', { tenantId })
+      .andWhere('a.actorUserId IS NOT NULL')
+      .andWhere(`a.source = 'user'`)
+      .groupBy('a.actorUserId')
+      .orderBy('n', 'DESC')
+      .getRawMany<{ id: string }>();
+    const names = await this.namesFor(
+      tenantId,
+      [],
+      rows.map((r) => r.id),
+    );
+    // An account since deleted has no name to choose it by.
+    return rows
+      .map((r) => ({ id: r.id, name: names.get(r.id) ?? null }))
+      .filter((p) => p.name);
   }
 
   /** A person's card, account and the duplicates his card took in. */
@@ -414,15 +486,43 @@ export class JournalService {
       }
     };
     add(await cards([id]));
-    const merges = await manager.getRepository(PublisherMerge).find({
-      where: { congregationId: tenantId, undoneAt: IsNull() },
-    });
+    const merges = [
+      ...(
+        await manager.getRepository(PublisherMerge).find({
+          where: { congregationId: tenantId, undoneAt: IsNull() },
+        })
+      ).map((m) => ({ ...m, closed: closedAccount(m.payload) })),
+      // Thirty days on the record of a merge is gone; the journal keeps who
+      // it was (R-03, step 2).
+      ...(
+        await this.auditRepo.find({
+          where: {
+            congregationId: tenantId,
+            entityType: 'publisher',
+            changedFields: ArrayContains([MERGE_FINAL]),
+            redactedAt: IsNull(),
+          },
+        })
+      ).flatMap((r) => {
+        const d = parseDetail(r.afterJson);
+        return typeof d?.mergedId === 'string'
+          ? [
+              {
+                keptId: r.entityId,
+                mergedId: d.mergedId,
+                closed:
+                  typeof d.closedUserId === 'string' ? d.closedUserId : null,
+              },
+            ]
+          : [];
+      }),
+    ];
     // Asked by the duplicate, the kept card answers; and a card that took in
     // two answers for both. A few rows, so walked until nothing is added.
     for (let grown = true; grown; ) {
       const size = ids.size;
       for (const m of merges) {
-        const closed = closedAccount(m.payload);
+        const { closed } = m;
         if ([m.keptId, m.mergedId, closed].some((x) => x && ids.has(x))) {
           ids.add(m.keptId).add(m.mergedId);
           if (closed) ids.add(closed);
@@ -857,6 +957,16 @@ export class JournalService {
     return names;
   }
 }
+
+/** Meetings kept under their week's Monday. */
+const MEETINGS: ReadonlySet<string> = new Set([
+  'midweek',
+  'weekend',
+  'memorial',
+  'special',
+]);
+/** The journal's word for a merge that can no longer be undone. */
+export const MERGE_FINAL = 'mergeFinal';
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 /** The journal and the statuses began on one day (b8dfcef). */

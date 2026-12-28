@@ -18,6 +18,7 @@ import { ServiceGroup } from '../entities/service-group.entity';
 import { UserRole } from '../common/enums/user-role.enum';
 import { PioneerType } from '../common/enums/pioneer-type.enum';
 import { refusal } from '../common/errors/refusal';
+import { MERGE_FINAL } from '../audit-log/journal.service';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { UsersService } from '../users/users.service';
 import { PublishersService } from './publishers.service';
@@ -582,10 +583,38 @@ export class CardMergeService {
     return { restoredId: rec.rec.mergedId, notReturned };
   }
 
-  /** Thirty days on, a merge is final and its record goes. */
+  /**
+   * Thirty days on, a merge is final and its record goes — the duplicate's
+   * whole card with it. Which card it was stays in the journal, by id only,
+   * or the kept card would lose half of its history that night (R-03).
+   */
   async expire(now: Date = new Date()): Promise<number> {
-    const r = await this.merges.delete({ expiresAt: LessThan(now) });
-    return r.affected ?? 0;
+    const gone = await this.merges.find({
+      where: { expiresAt: LessThan(now) },
+    });
+    for (const m of gone) {
+      if (m.undoneAt === null) {
+        const payload = m.payload
+          ? (JSON.parse(m.payload) as Partial<MergePayload>)
+          : null;
+        await this.auditLog.logRawUpdate({
+          tenantId: m.congregationId,
+          entityType: 'publisher',
+          entityId: m.keptId,
+          actorUserId: null,
+          subjectId: null,
+          changedFields: [MERGE_FINAL],
+          before: {},
+          after: {
+            [MERGE_FINAL]: String(payload?.mergedRow?.['display_name'] ?? ''),
+            mergedId: m.mergedId,
+            closedUserId: payload?.accounts?.closedUserId ?? null,
+          },
+        });
+      }
+      await this.merges.delete({ id: m.id });
+    }
+    return gone.length;
   }
 
   /** Cards merged into this one, still on record — for its history. */

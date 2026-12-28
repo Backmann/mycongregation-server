@@ -1,4 +1,5 @@
 import { Harness, startHarness } from './harness';
+import { CardMergeService } from '../../src/publishers/card-merge.service';
 
 /**
  * The journal says whom, what and by whose hand (R-03, 28 December 2026).
@@ -24,7 +25,12 @@ describe('journal: whom an entry is about (real database)', () => {
     changedFields: string[];
     actor: { name: string | null } | null;
     subject: { id: string; name: string | null } | null;
-    context: { title?: string; month?: string; date?: string } | null;
+    context: {
+      title?: string;
+      month?: string;
+      date?: string;
+      day?: string;
+    } | null;
   };
   const list = async (query = ''): Promise<Entry[]> => {
     const res = await h.as('admin').get(`/journal?limit=200${query}`);
@@ -278,6 +284,79 @@ describe('journal: whom an entry is about (real database)', () => {
       expect(ids).toEqual(expect.arrayContaining([a, b, c]));
     }
     await h.sql(`DELETE FROM publisher_merges WHERE kept_id = $1`, [kept]);
+  });
+
+  it('keeps the history of a duplicate after its merge is final', async () => {
+    const kept = await card('Навсегда', 'Один');
+    const twin = await card('Навсегда', 'Второй');
+    const undone = await card('Навсегда', 'Разъединённый');
+    const [{ tenant }] = await h.sql<{ tenant: string }>(
+      `SELECT congregation_id AS tenant FROM publishers WHERE id = $1`,
+      [kept],
+    );
+    const its = await row({ entity: twin, fields: ['serviceGroupId'] });
+    const other = await row({ entity: undone, fields: ['serviceGroupId'] });
+    for (const [id, back] of [
+      [twin, null],
+      [undone, '2026-12-01T00:00:00Z'],
+    ]) {
+      await h.sql(
+        `INSERT INTO publisher_merges (congregation_id, kept_id, merged_id, expires_at, undone_at, summary, payload)
+         VALUES ($1, $2, $3, now() - interval '1 day', $4, '{}', $5)`,
+        [
+          tenant,
+          kept,
+          id,
+          back,
+          JSON.stringify({
+            mergedRow: { display_name: 'Второй Навсегда' },
+            accounts: { closedUserId: null },
+          }),
+        ],
+      );
+    }
+    expect(await h.app.get(CardMergeService).expire()).toBe(2);
+    const [{ n }] = await h.sql<{ n: number }>(
+      `SELECT count(*)::int AS n FROM publisher_merges WHERE kept_id = $1`,
+      [kept],
+    );
+    expect(n).toBe(0);
+    const ids = (await list(`&personId=${kept}`)).map((e) => e.id);
+    expect(ids).toContain(its);
+    expect(ids).not.toContain(other);
+  });
+
+  it('says the day the meeting is held, not the Monday of its week', async () => {
+    const who = await card('День', 'Встречи');
+    await h.sql(
+      `INSERT INTO meeting_settings (congregation_id, effective_from, midweek_dow, midweek_time, weekend_dow, weekend_time, address, microphone_slots)
+       SELECT congregation_id, '2020-01-01', 3, '19:00', 7, '10:00', 'Saal', 2 FROM publishers LIMIT 1`,
+    );
+    const made = await h.as('admin').post('/assignments', {
+      weekStartDate: '2099-08-03',
+      eventType: 'midweek',
+      partKey: 'bible_reading',
+      publisherId: who,
+    });
+    expect(made.status).toBe(201);
+    const seen = (await list(`&personId=${who}`)).find(
+      (e) => e.entityType === 'assignment',
+    );
+    expect(seen?.context).toMatchObject({
+      date: '2099-08-03',
+      day: '2099-08-05',
+    });
+  });
+
+  it('offers whoever changed something, and nobody to a publisher', async () => {
+    const res = await h.as('admin').get('/journal/authors');
+    expect(res.status).toBe(200);
+    const people = res.body as { id: string; name: string }[];
+    expect(people.map((p) => p.id)).toContain(await adminId());
+    expect(people.every((p) => !!p.name)).toBe(true);
+    expect((await h.as('petr.journal').get('/journal/authors')).status).toBe(
+      403,
+    );
   });
 
   it("keeps a shepherding call's address out", async () => {
