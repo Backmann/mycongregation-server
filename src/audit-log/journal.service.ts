@@ -408,6 +408,7 @@ export class JournalService {
                 row.entityType,
                 row.redactedAt !== null,
                 row.changedFields ?? [],
+                row.source,
               ),
         restoredAt:
           row.action === 'DELETE'

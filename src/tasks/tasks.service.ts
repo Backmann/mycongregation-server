@@ -269,13 +269,17 @@ export class TasksService {
       createdById: userId,
     });
     const saved = await this.meetings.save(entity);
-    const { noteSet, ...facts } = await this.meetingFacts(saved);
+    const facts = await this.meetingFacts(saved);
     await this.auditLog.logCreate({
       tenantId: congregationId,
       entityType: 'elders_meeting',
       entityId: saved.id,
       actorUserId: userId,
-      after: { ...facts, ...(noteSet ? { note: '<redacted>' } : {}) },
+      after: {
+        ...facts,
+        ...(saved.placeText ? { placeText: '<redacted>' } : {}),
+        ...(saved.note ? { note: '<redacted>' } : {}),
+      },
     });
     return saved;
   }
@@ -350,6 +354,7 @@ export class TasksService {
     );
     const before = await this.meetingFacts(entity);
     const noteWas = entity.note ?? null;
+    const placeWas = entity.placeText ?? null;
     if (dto.date !== undefined) entity.date = dto.date;
     if (dto.startTime !== undefined) entity.startTime = dto.startTime ?? null;
     if (dto.note !== undefined) entity.note = dto.note ?? null;
@@ -362,21 +367,25 @@ export class TasksService {
       entity.closingPrayerPublisherId = dto.closingPrayerPublisherId ?? null;
     }
     const saved = await this.meetings.save(entity);
-    // The note is the elders' own: that it changed, never what it says.
+    // The note is the elders' own, and the place they typed may be a home:
+    // that they changed, never what they say.
     const noted = noteWas !== (saved.note ?? null);
+    const moved = placeWas !== (saved.placeText ?? null);
     await this.auditLog.logUpdate({
       tenantId: congregationId,
       entityType: 'elders_meeting',
       entityId: saved.id,
-      before: { ...before, note: null },
+      before: { ...before, placeText: null, note: null },
       after: {
         ...(await this.meetingFacts(saved)),
+        placeText: moved ? '<redacted>' : null,
         note: noted ? '<redacted>' : null,
       },
       fields: [
         'date',
         'startTime',
         'place',
+        'placeText',
         'openingPrayerPublisherId',
         'closingPrayerPublisherId',
         'note',
@@ -395,10 +404,9 @@ export class TasksService {
     return {
       date: m.date,
       startTime: m.startTime?.slice(0, 5) ?? null,
-      place: hall?.name ?? m.placeText ?? null,
+      place: hall?.name ?? null,
       openingPrayerPublisherId: m.openingPrayerPublisherId ?? null,
       closingPrayerPublisherId: m.closingPrayerPublisherId ?? null,
-      noteSet: !!m.note,
     };
   }
 

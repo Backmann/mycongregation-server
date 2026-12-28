@@ -677,7 +677,12 @@ export class CoVisitTemplateService {
         const was = slotSnapshot(a);
         a.speakerName = newName;
         await this.assignmentRepo.save(a);
-        await logSlotFollowed(this.auditLog, was, a);
+        try {
+          await logSlotFollowed(this.auditLog, was, a);
+        } catch (e) {
+          // The other talks must still get the new name.
+          this.logger.error(`CO visit ${event.id}: journal: ${String(e)}`);
+        }
       }
     }
   }

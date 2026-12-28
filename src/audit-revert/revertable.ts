@@ -110,7 +110,11 @@ export function isRevertable(
   entityType: string,
   redacted: boolean,
   changedFields: string[],
+  source?: string,
 ): boolean {
+  // What followed by itself is put back by putting back its cause: one line
+  // of a visit's week returned alone would stand against the visit (R-05).
+  if (source === 'computed') return false;
   if (action !== 'UPDATE' || redacted) return false;
   const allowed = REVERTABLE_FIELDS[entityType];
   if (!allowed) return false;

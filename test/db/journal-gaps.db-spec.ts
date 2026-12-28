@@ -11,6 +11,8 @@ describe('journal: nothing changes in silence (real database)', () => {
   let paul: string;
 
   type Entry = {
+    id: string;
+    canRevert: boolean;
     entityType: string;
     entityId: string;
     action: string;
@@ -143,6 +145,44 @@ describe('journal: nothing changes in silence (real database)', () => {
     expect(JSON.stringify(set)).not.toContain('Quite-New');
   });
 
+  it('a new person’s card, by whoever made it, without his contacts', async () => {
+    const lines = await during(() =>
+      h.addPublisher({
+        firstName: 'Новый',
+        lastName: 'Человек',
+        mobilePhone: '+49 170 0000001',
+      }),
+    );
+    const made = lines.find((e) => e.action === 'CREATE');
+    expect(made).toMatchObject({
+      entityType: 'publisher',
+      source: 'user',
+      detail: { lastName: 'Человек', firstName: 'Новый' },
+    });
+    expect(JSON.stringify(lines)).not.toContain('0000001');
+  });
+
+  it('a month of reports closed and opened again', async () => {
+    const press = (what: string) =>
+      during(() =>
+        ok(
+          admin().post(`/service-reports/${what}`, {
+            reportMonth: '2026-09-01',
+          }),
+        ),
+      );
+    const of = (lines: Entry[]) =>
+      lines.filter((e) => e.entityType === 'report_month').map((e) => e.detail);
+    expect(of(await press('close'))).toEqual([
+      { reportMonth: '2026-09-01', monthState: 'closed' },
+    ]);
+    expect(of(await press('reopen'))).toEqual([
+      { reportMonth: '2026-09-01', monthState: 'reopened' },
+    ]);
+    // Open already: nothing done, nothing said.
+    expect(of(await press('reopen'))).toEqual([]);
+  });
+
   it('contacts confirmed', async () => {
     expect(
       await during(() =>
@@ -272,9 +312,18 @@ describe('journal: nothing changes in silence (real database)', () => {
         }),
       ),
     );
-    expect(lines.filter((e) => e.entityId === slot)).toMatchObject([
-      { source: 'computed', subject: { id: paul } },
+    const followed = lines.filter((e) => e.entityId === slot);
+    expect(followed).toMatchObject([
+      { source: 'computed', subject: { id: paul }, canRevert: false },
     ]);
+    // Put back alone it would stand against the coordinator's entry.
+    const back = await admin().post(`/journal/${followed[0].id}/revert`, {});
+    expect(back.status).toBeGreaterThanOrEqual(400);
+    const [{ who }] = await h.sql<{ who: string }>(
+      `SELECT publisher_id AS who FROM assignments WHERE id = $1`,
+      [slot],
+    );
+    expect(who).toBe(paul);
   });
 
   it('songs, talks, the month’s theme and the number of microphones', async () => {
@@ -336,7 +385,7 @@ describe('journal: nothing changes in silence (real database)', () => {
         admin().post('/tasks/meetings', {
           date: '2099-11-04',
           startTime: '19:00',
-          placeText: 'Saal',
+          placeText: 'bei Familie Beispiel, Geheimweg 3',
           note: 'Тайное слово',
           openingPrayerPublisherId: anna,
         }),
@@ -346,7 +395,7 @@ describe('journal: nothing changes in silence (real database)', () => {
       {
         entityType: 'elders_meeting',
         action: 'CREATE',
-        detail: { place: 'Saal', openingPrayerPublisherId: anna },
+        detail: { openingPrayerPublisherId: anna },
       },
     ]);
     const id = made[0].entityId;
@@ -363,7 +412,10 @@ describe('journal: nothing changes in silence (real database)', () => {
       ok(admin().post(`/tasks/meetings/${id}/approve`, {})),
     );
     expect(approved).toMatchObject([{ detail: { approved: true } }]);
-    expect(JSON.stringify([made, changed, approved])).not.toMatch(/айное/);
+    // Such a meeting is often at somebody's home.
+    expect(JSON.stringify([made, changed, approved])).not.toMatch(
+      /айное|Geheimweg/,
+    );
   });
 
   it('helpers of the pioneer school, all the way round', async () => {

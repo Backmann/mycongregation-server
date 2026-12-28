@@ -205,6 +205,7 @@ describe('PublishersService.recomputeStatus + overrideStatus', () => {
   let closuresRepo: jest.Mocked<Repository<ReportMonthClosure>>;
   let auditLogService: {
     logUpdate: jest.Mock;
+    logCreate: jest.Mock;
     findForEntity: jest.Mock;
     logRawUpdate: jest.Mock;
     logEvent: jest.Mock;
@@ -253,6 +254,7 @@ describe('PublishersService.recomputeStatus + overrideStatus', () => {
     } as unknown as jest.Mocked<Repository<ReportMonthClosure>>;
     auditLogService = {
       logUpdate: jest.fn(),
+      logCreate: jest.fn(),
       findForEntity: jest.fn(),
       logRawUpdate: jest.fn(),
       logEvent: jest.fn(),

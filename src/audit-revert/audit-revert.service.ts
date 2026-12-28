@@ -409,6 +409,14 @@ export class AuditRevertService implements OnModuleInit {
         changedAfter: 0,
       };
     }
+    if (log.source === 'computed') {
+      return {
+        supported: false,
+        reason: 'notAnEdit',
+        fields: [],
+        changedAfter: 0,
+      };
+    }
     if (log.redactedAt) {
       return {
         supported: false,

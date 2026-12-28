@@ -1234,6 +1234,7 @@ export class TalkExchangeService {
       before: { setAsideBy: null },
       after: { setAsideBy: visit.id },
       fields: ['setAsideBy'],
+      computed: true,
     });
     if (!entry.publisherId) {
       await this.attention?.guestSetAside(tenantId, entry);
@@ -2305,6 +2306,7 @@ export class TalkExchangeService {
       talkExchangeId: a.talkExchangeId,
     });
     const slotOriginal = slotFields(slot);
+    let told = false;
     // Новый докладчик занимает слот программы — с этой секунды председатель
     // читает верное имя.
     const name = dto.speakerName?.trim() || null;
@@ -2426,6 +2428,7 @@ export class TalkExchangeService {
         after: slotSnapshot(slot),
         fields: SLOT_FIELDS,
       });
+      told = true;
 
       // Зеркало заводит запись нового визита. Прежняя ему уже не видна.
       // The line still points at the visit just closed: that link goes, so
@@ -2461,8 +2464,11 @@ export class TalkExchangeService {
       }
     } catch (err) {
       try {
+        const undone = slotSnapshot(slot);
         Object.assign(slot, slotOriginal);
         await this.assignmentRepo.save(slot);
+        // The line above it said he was replaced; he is not.
+        if (told) await logSlotFollowed(this.auditLog, undone, slot);
         if (previous && closed) {
           const fresh = await this.weekEntry(tenantId, dto.weekStartDate);
           if (fresh && fresh.id !== previous.id) {
@@ -2559,6 +2565,7 @@ export class TalkExchangeService {
     const closedHospitality = closed.hospitalityPublisherId;
     let slotWas: Partial<Assignment> | null = null;
     let slotRow: Assignment | null = null;
+    let told = false;
     try {
       if (live && liveHasOwnWork) {
         live.status = TalkExchangeStatus.DID_NOT_HAPPEN;
@@ -2652,12 +2659,15 @@ export class TalkExchangeService {
           after: slotSnapshot(slot),
           fields: SLOT_FIELDS,
         });
+        told = true;
       }
     } catch (err) {
       try {
         if (slotRow && slotWas) {
+          const undone = slotSnapshot(slotRow);
           Object.assign(slotRow, slotWas);
           await this.assignmentRepo.save(slotRow);
+          if (told) await logSlotFollowed(this.auditLog, undone, slotRow);
         }
         if (closed.status !== TalkExchangeStatus.DID_NOT_HAPPEN) {
           closed.status = TalkExchangeStatus.DID_NOT_HAPPEN;
@@ -2966,6 +2976,7 @@ export class TalkExchangeService {
       entityId: saved.id,
       subjectId: saved.publisherId ?? saved.hospitalityPublisherId,
       after: snapshot(saved),
+      computed: true,
     });
   }
 
@@ -2984,6 +2995,7 @@ export class TalkExchangeService {
       before,
       after: snapshot(saved),
       fields: Object.keys(before),
+      computed: true,
     });
   }
 

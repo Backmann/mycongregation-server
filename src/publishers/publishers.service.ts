@@ -1388,6 +1388,22 @@ export class PublishersService {
     });
     publisher.pioneerMonthGoal = monthGoalFor(publisher);
     const saved = await this.publishersRepo.save(publisher);
+    // Who added him, before anything the app works out about him (R-05). His
+    // contacts and dates of life are his card's, not the journal's.
+    await this.auditLogService.logCreate({
+      tenantId,
+      entityType: 'publisher',
+      entityId: saved.id,
+      subjectId: saved.id,
+      after: {
+        lastName: saved.lastName,
+        firstName: saved.firstName,
+        appointment: saved.appointment,
+        pioneerType: saved.pioneerType,
+        serviceGroupId: saved.serviceGroupId,
+        memberSince: saved.memberSince,
+      },
+    });
     // His standing at once, not the column's default «inactive» until the
     // night (1 November 2026): an inactive card is in nobody's list but the
     // elders', and a brother just entered would vanish from the planners'.

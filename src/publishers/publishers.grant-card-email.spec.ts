@@ -31,6 +31,7 @@ describe('PublishersService.grantAccess — the card address', () => {
     ) as PublishersService;
     Object.assign(service, {
       publishersRepo: { save },
+      auditLogService: { logRawUpdate: jest.fn() },
       findOne: jest.fn(async () => publisher),
       getAccess: jest.fn(async () => ({ hasAccess: true })),
       usersService: {

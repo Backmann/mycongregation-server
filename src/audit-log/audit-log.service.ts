@@ -148,6 +148,8 @@ export class AuditLogService {
     actorUserId?: string | null;
     subjectId?: string | null;
     after: Record<string, any>;
+    /** Followed from what the actor did — not his own choice. */
+    computed?: boolean;
   }): Promise<void> {
     const setValues = Object.fromEntries(
       Object.entries(opts.after).filter(
@@ -160,7 +162,7 @@ export class AuditLogService {
         entityType: opts.entityType,
         entityId: opts.entityId,
         action: 'CREATE',
-        ...this.actorOf(opts.actorUserId),
+        ...this.actorOf(opts.actorUserId, false, opts.computed),
         subjectId: opts.subjectId ?? null,
         beforeJson: null,
         // Only what was actually SET. Listing every empty field turned a

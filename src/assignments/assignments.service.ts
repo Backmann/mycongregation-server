@@ -739,6 +739,10 @@ export class AssignmentsService {
             (dto.speakerCongregation !== undefined &&
               dto.speakerCongregation !== existing.speakerCongregation))));
     const beforeSnapshot = {
+      weekStartDate: existing.weekStartDate.slice(0, 10),
+      eventType: existing.eventType,
+      partKey: existing.partKey,
+      publicTalkId: existing.publicTalkId ?? null,
       publisherId: prevPublisherId ?? null,
       assistantPublisherId: existing.assistantPublisherId ?? null,
       speakerName: existing.speakerName ?? null,
@@ -798,6 +802,10 @@ export class AssignmentsService {
       subjectId: saved.publisherId ?? prevPublisherId ?? null,
       before: { ...beforeSnapshot, retroactive: false },
       after: {
+        weekStartDate: saved.weekStartDate.slice(0, 10),
+        eventType: saved.eventType,
+        partKey: saved.partKey,
+        publicTalkId: saved.publicTalkId ?? null,
         publisherId: saved.publisherId ?? null,
         assistantPublisherId: saved.assistantPublisherId ?? null,
         speakerName: saved.speakerName ?? null,
@@ -813,9 +821,14 @@ export class AssignmentsService {
         'assistantPublisherId',
         'speakerName',
         'speakerCongregation',
+        'publicTalkId',
         'partTitle',
         'partDurationMin',
         'status',
+        // Moved to another week, meeting or part (R-05).
+        'weekStartDate',
+        'eventType',
+        'partKey',
         'retroactive',
       ],
     });
@@ -1241,6 +1254,20 @@ export class AssignmentsService {
         to: dto.targetWeekStartDate,
       },
     });
+    // The other brother went the other way: his line is his own (R-05).
+    if (dto.mode === 'swap') {
+      await this.auditLog.logEvent({
+        tenantId: congregationId,
+        entityType: 'assignment',
+        entityId: source.id,
+        action: 'UPDATE' as never,
+        subjectId: source.publisherId ?? null,
+        detail: {
+          from: dto.targetWeekStartDate,
+          to: dto.sourceWeekStartDate,
+        },
+      });
+    }
     await this.talkExchange.moveWeekEntries(congregationId, [
       ...(sourceEntry
         ? [{ entry: sourceEntry, toWeek: dto.targetWeekStartDate }]

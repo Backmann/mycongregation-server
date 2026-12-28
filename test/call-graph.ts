@@ -142,7 +142,7 @@ export function readCallGraph(root: string): {
     for (const { expression: e } of ts.getDecorators(decl) ?? []) {
       if (!ts.isCallExpression(e)) continue;
       const kind = e.expression.getText();
-      if (!/^(Post|Put|Patch|Delete|Cron|Interval|OnEvent)$/.test(kind))
+      if (!/^(Get|Post|Put|Patch|Delete|Cron|Interval|OnEvent)$/.test(kind))
         continue;
       const ctrl = ts
         .getDecorators(decl.parent as ts.ClassDeclaration)
@@ -164,17 +164,38 @@ export function readCallGraph(root: string): {
   return { functions: [...fns.values()], entries };
 }
 
-/** Everything reached from here, the journal's own code left out. */
-export function reached(from: Fn, within?: (f: Fn) => boolean): Set<Fn> {
-  const start = 'route' in from ? (Object.getPrototypeOf(from) as Fn) : from;
+const fileOf = (f: Fn) => f.id.split('#')[0];
+
+/**
+ * Whether the function sees to the journal itself: writes a line, or calls a
+ * helper that does nothing else. A callee that writes rows of its own and
+ * logs those says nothing about ours — a new person's card once hid behind
+ * the status worked out for it.
+ */
+export const speaks = (f: Fn, depth = 2): boolean =>
+  f.logs ||
+  (depth > 0 &&
+    [...f.calls].some(
+      (c) =>
+        c !== f &&
+        c.writes.size === 0 &&
+        (fileOf(c) === fileOf(f) ||
+          fileOf(c) === 'assignments/slot-journal.ts') &&
+        speaks(c, depth - 1),
+    ));
+
+/** Functions reached from here before anyone has spoken, that write. */
+export function silentWriters(from: Entry): Set<Fn> {
   const seen = new Set<Fn>();
-  const next = [start];
+  const out = new Set<Fn>();
+  const next = [Object.getPrototypeOf(from) as Fn];
   while (next.length) {
     const f = next.pop()!;
     if (seen.has(f) || f.id.startsWith('audit-log/')) continue;
-    if (f !== start && within && !within(f)) continue;
     seen.add(f);
+    if (speaks(f)) continue;
+    if (f.writes.size) out.add(f);
     next.push(...f.calls);
   }
-  return seen;
+  return out;
 }
