@@ -148,12 +148,12 @@ describe('JournalService', () => {
     );
   });
 
-  it('looks for a person on both sides — as actor and as subject', async () => {
+  it('looks for a person as the subject and as the record itself', async () => {
     await service.find('cong-1', { personId: 'p-9' });
     const conditions = whereOf(auditRepo.find.mock.calls[0]);
     expect(conditions).toHaveLength(2);
-    expect(conditions[0].subjectId).toBe('p-9');
-    expect(conditions[1].entityId).toBe('p-9');
+    expect(conditions[0].subjectId).toEqual(In(['p-9']));
+    expect(conditions[1].entityId).toEqual(In(['p-9']));
   });
 
   it('combines a date range with a cursor instead of losing one', async () => {

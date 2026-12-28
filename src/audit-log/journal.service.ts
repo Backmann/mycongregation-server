@@ -18,6 +18,7 @@ import { ElderTask } from '../entities/elder-task.entity';
 import { ReportSnapshot } from '../entities/report-snapshot.entity';
 import { MeetingAttendance } from '../entities/meeting-attendance.entity';
 import { isRevertable } from '../audit-revert/revertable';
+import { aboutFor, kindOf } from './journal-about';
 
 export interface JournalPerson {
   id: string;
@@ -43,13 +44,17 @@ export interface JournalContext {
   kind?: string;
   /** Free text that is already human: a part title, a label, an address. */
   title?: string;
+  /** «2026-11»: a report's or a service period's month (28 December 2026). */
+  month?: string;
 }
 
 export interface JournalEntry {
   id: string;
   occurredAt: string;
   action: string;
-  /** 'user' or 'system' — see the source column on the entity. */
+  /**
+   * 'user', 'system' or 'computed' — see the source column on the entity.
+   */
   source: string;
   entityType: string;
   entityId: string;
@@ -122,7 +127,10 @@ export interface JournalFilters {
   before?: string;
   entityType?: string;
   actorUserId?: string;
+  /** Everything ABOUT this person: his card, his account, his places. */
   personId?: string;
+  /** What this person did himself; his card's id or his account's. */
+  doneBy?: string;
   action?: string;
   from?: string;
   to?: string;
@@ -204,6 +212,8 @@ export class JournalService {
       .map((t) => t.trim())
       .filter(Boolean)
       .slice(0, 12);
+    // Reports of the first weeks were written under another name.
+    if (types.includes('service_report')) types.push('servicereport');
     if (types.length === 1) where.entityType = types[0];
     else if (types.length > 1) where.entityType = In(types);
     if (filters.actorUserId) where.actorUserId = filters.actorUserId;
@@ -254,31 +264,29 @@ export class JournalService {
       where.createdAt = LessThan(upper);
     }
 
-    // "Everything touching this person" means either they did it or it was
-    // about them — two columns, so two conditions.
-    // A card that took in a duplicate (1 November 2026) answers for the
-    // duplicate's entries too while the merge is on record: its history is
-    // his history.
-    const canAsk = typeof this.publishersRepo.manager?.query === 'function';
-    const people = filters.personId
-      ? [
-          filters.personId,
-          ...(canAsk
-            ? ((await this.publishersRepo.manager.query(
-                `SELECT merged_id AS id FROM publisher_merges
-                WHERE congregation_id = $1 AND kept_id = $2 AND undone_at IS NULL`,
-                [tenantId, filters.personId],
-              )) as { id: string }[])
-            : []
-          ).map((r) => r.id),
-        ]
-      : [];
-    const conditions: FindOptionsWhere<AuditLog>[] = filters.personId
-      ? [
-          { ...where, subjectId: people.length > 1 ? In(people) : people[0] },
-          { ...where, entityId: people.length > 1 ? In(people) : people[0] },
-        ]
-      : [where];
+    // Everything ABOUT this person. He is written under two ids — places in
+    // the programme under his card, his sign-in under his account — so asking
+    // for one of them showed half of his history (R-03, 28 December 2026).
+    // What he did himself is another question (`doneBy`): an administrator's
+    // own history would drown in what he did for others.
+    if (filters.doneBy) {
+      where.actorUserId = In(await this.idsOfPerson(tenantId, filters.doneBy));
+    }
+    const conditions: FindOptionsWhere<AuditLog>[] = [];
+    if (filters.personId) {
+      const ids = await this.idsOfPerson(tenantId, filters.personId);
+      conditions.push(
+        { ...where, subjectId: In(ids) },
+        { ...where, entityId: In(ids) },
+      );
+      // …and where he stands only among the values: taken off a part, put on
+      // it as the assistant. `where.id` already narrows the restorable ones.
+      const within = await this.entriesNaming(tenantId, ids);
+      const allowed = wantRestorable
+        ? within.filter((id) => deletions.restorable.has(id))
+        : within;
+      if (allowed.length) conditions.push({ ...where, id: In(allowed) });
+    } else conditions.push(where);
 
     const rows = await this.auditRepo.find({
       where: conditions,
@@ -299,22 +307,32 @@ export class JournalService {
         ? page[page.length - 1].createdAt.toISOString()
         : null;
 
-    const names = await this.namesFor(tenantId, page);
+    const about = await aboutFor(this.auditRepo.manager, tenantId, page);
+    const names = await this.namesFor(
+      tenantId,
+      page,
+      [...about.values()].map((a) => a.personId),
+    );
     const contexts = await this.contextsFor(tenantId, page);
+    const computed = await this.computedStatuses(tenantId, page);
+    // Emptied at the person's own request: he is not named again from here.
+    const whom = (row: AuditLog) =>
+      row.subjectId ??
+      (row.redactedAt === null ? (about.get(row.id)?.personId ?? null) : null);
 
     return {
       items: page.map((row) => ({
         id: row.id,
         occurredAt: row.createdAt.toISOString(),
         action: row.action,
-        source: row.source,
-        entityType: row.entityType,
+        source: computed.has(row.id) ? 'computed' : row.source,
+        entityType: kindOf(row.entityType),
         entityId: row.entityId,
         actor: row.actorUserId
           ? { id: row.actorUserId, name: names.get(row.actorUserId) ?? null }
           : null,
-        subject: row.subjectId
-          ? { id: row.subjectId, name: names.get(row.subjectId) ?? null }
+        subject: whom(row)
+          ? { id: whom(row)!, name: names.get(whom(row)!) ?? null }
           : null,
         changedFields: row.changedFields ?? [],
         before: parseDetail(row.beforeJson),
@@ -339,11 +357,115 @@ export class JournalService {
         ...(refusals.has(row.id)
           ? { restoreRefusal: refusals.get(row.id) }
           : {}),
-        context: contexts.get(row.id) ?? null,
+        context:
+          contexts.get(row.id) ??
+          (row.redactedAt === null ? about.get(row.id)?.context : null) ??
+          null,
       })),
       nextCursor,
       names: Object.fromEntries(names),
     };
+  }
+
+  /** A person's card, account and the duplicates his card took in. */
+  private async idsOfPerson(tenantId: string, id: string): Promise<string[]> {
+    const manager = this.publishersRepo.manager;
+    if (typeof manager?.query !== 'function') return [id];
+    const rows = (await manager.query(
+      `WITH him AS (
+         SELECT id, user_id FROM publishers
+          WHERE congregation_id = $1 AND (id = $2 OR user_id = $2)
+       ), twins AS (
+         SELECT m.merged_id AS id FROM publisher_merges m JOIN him ON m.kept_id = him.id
+          WHERE m.congregation_id = $1 AND m.undone_at IS NULL
+       )
+       SELECT id FROM him UNION SELECT user_id FROM him WHERE user_id IS NOT NULL
+        UNION SELECT id FROM twins`,
+      [tenantId, id],
+    )) as { id: string }[];
+    return [...new Set([id, ...rows.map((r) => r.id)])];
+  }
+
+  /**
+   * Entries that name one of these ids among their values. The values are
+   * kept encrypted, so they are opened here rather than searched by the
+   * database: only entries that changed or removed a person's place, about a
+   * thousand a year.
+   */
+  private async entriesNaming(
+    tenantId: string,
+    ids: string[],
+  ): Promise<string[]> {
+    if (typeof this.auditRepo.createQueryBuilder !== 'function') return [];
+    const rows = await this.auditRepo
+      .createQueryBuilder('a')
+      .select(['a.id', 'a.beforeJson', 'a.afterJson'])
+      .where('a.congregationId = :tenantId', { tenantId })
+      .andWhere('a.redactedAt IS NULL')
+      .andWhere(
+        `(a.action = 'DELETE' OR EXISTS (
+           SELECT 1 FROM unnest(a.changedFields) f WHERE f ~* 'publisherId|userId'))`,
+      )
+      .getMany();
+    return rows
+      .filter((r) =>
+        ids.some(
+          (id) => r.beforeJson?.includes(id) || r.afterJson?.includes(id),
+        ),
+      )
+      .map((r) => r.id);
+  }
+
+  /**
+   * A status the app worked out from the reports, written until 28 December
+   * 2026 under whoever entered the report — it read as if he had made
+   * somebody irregular. Provable from the journal itself: a status set by
+   * hand always wrote its mark (`statusManuallyOverridden`), while the mark
+   * stood nothing was worked out, and both were journalled from the same day
+   * (15 May 2026). So a lone status is worked out unless the mark stood.
+   */
+  private async computedStatuses(
+    tenantId: string,
+    rows: AuditLog[],
+  ): Promise<Set<string>> {
+    const lone = rows.filter(
+      (r) =>
+        r.entityType === 'publisher' &&
+        r.action === 'UPDATE' &&
+        r.source === 'user' &&
+        r.redactedAt === null &&
+        r.changedFields?.length === 1 &&
+        r.changedFields[0] === 'status',
+    );
+    if (
+      lone.length === 0 ||
+      typeof this.auditRepo.createQueryBuilder !== 'function'
+    ) {
+      return new Set();
+    }
+    const marks = await this.auditRepo
+      .createQueryBuilder('a')
+      .where('a.congregationId = :tenantId', { tenantId })
+      .andWhere(`a.entityType = 'publisher'`)
+      .andWhere('a.entityId IN (:...ids)', {
+        ids: [...new Set(lone.map((r) => r.entityId))],
+      })
+      .andWhere(`'statusManuallyOverridden' = ANY(a.changedFields)`)
+      .orderBy('a.createdAt', 'DESC')
+      .getMany();
+    return new Set(
+      lone
+        .filter((r) => {
+          const last = marks.find(
+            (m) => m.entityId === r.entityId && m.createdAt < r.createdAt,
+          );
+          return (
+            parseDetail(last?.afterJson ?? null)?.statusManuallyOverridden !==
+              true && !(last && last.redactedAt)
+          );
+        })
+        .map((r) => r.id),
+    );
   }
 
   /**
@@ -592,8 +714,9 @@ export class JournalService {
   private async namesFor(
     tenantId: string,
     rows: AuditLog[],
+    also: (string | null | undefined)[] = [],
   ): Promise<Map<string, string>> {
-    const ids = new Set<string>();
+    const ids = new Set<string>(also.filter((x): x is string => !!x));
     for (const row of rows) {
       if (row.actorUserId) ids.add(row.actorUserId);
       if (row.subjectId) ids.add(row.subjectId);
@@ -629,9 +752,12 @@ export class JournalService {
       await Promise.all([
         this.publishersRepo.find({
           where: { congregationId: tenantId, id: In(wanted) },
+          // Whoever moved away is still who it was about.
+          withDeleted: true,
         }),
         this.publishersRepo.find({
           where: { congregationId: tenantId, userId: In(wanted) },
+          withDeleted: true,
         }),
         this.usersRepo.find({
           where: { congregationId: tenantId, id: In(wanted) },

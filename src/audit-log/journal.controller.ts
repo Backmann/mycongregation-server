@@ -49,13 +49,27 @@ export class ListJournalDto {
   @IsUUID()
   actorUserId?: string;
 
-  /** Everything touching this person, whether they acted or were acted upon. */
+  /** What this person did himself — his card's id or his account's. */
+  @IsOptional()
+  @IsUUID()
+  doneBy?: string;
+
+  /** Everything about this person, under his card and his account. */
   @IsOptional()
   @IsUUID()
   personId?: string;
 
   @IsOptional()
-  @IsIn(['CREATE', 'UPDATE', 'DELETE', 'VIEW', 'DOWNLOAD', 'DENY'])
+  @IsIn([
+    'CREATE',
+    'UPDATE',
+    'DELETE',
+    'RESTORE',
+    'PUBLISH',
+    'VIEW',
+    'DOWNLOAD',
+    'DENY',
+  ])
   action?: string;
 
   /** Only deletions «Вернуть» can still bring back (undo R-03). */

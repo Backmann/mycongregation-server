@@ -67,13 +67,15 @@ export class AuditLogService {
   private actorOf(
     explicit?: string | null,
     system?: boolean,
+    computed?: boolean,
   ): {
     actorUserId: string | null;
-    source: 'user' | 'system';
+    source: 'user' | 'system' | 'computed';
   } {
     if (system) return { actorUserId: null, source: 'system' };
     const actorUserId = explicit ?? requestContext.get()?.userId ?? null;
-    return { actorUserId, source: actorUserId ? 'user' : 'system' };
+    if (!actorUserId) return { actorUserId, source: 'system' };
+    return { actorUserId, source: computed ? 'computed' : 'user' };
   }
 
   constructor(
@@ -99,6 +101,8 @@ export class AuditLogService {
     fields: (keyof T)[];
     /** The app decided this by itself — file it under «Система». */
     system?: boolean;
+    /** Worked out by the app from what the actor did — not his own choice. */
+    computed?: boolean;
   }): Promise<void> {
     const changed: string[] = [];
     const beforeChanged: Record<string, any> = {};
@@ -121,7 +125,7 @@ export class AuditLogService {
         entityType: opts.entityType,
         entityId: opts.entityId,
         action: 'UPDATE',
-        ...this.actorOf(opts.actorUserId, opts.system),
+        ...this.actorOf(opts.actorUserId, opts.system, opts.computed),
         subjectId: opts.subjectId ?? null,
         beforeJson: JSON.stringify(beforeChanged),
         afterJson: JSON.stringify(afterChanged),
