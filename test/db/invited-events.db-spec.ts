@@ -1,3 +1,4 @@
+import { EventNotificationsService } from '../../src/special-events/event-notifications.service';
 import { Harness, startHarness } from './harness';
 
 /**
@@ -26,13 +27,22 @@ describe('events for the invited only (real database)', () => {
     return (r.body as { id: string; invitedCount?: number }[]).map((e) => e);
   };
   const ids = async (who: string) => (await listOf(who)).map((e) => e.id);
-  const toldTo = async (eventId: string) =>
-    (
+  const toldTo = async (eventId: string) => {
+    // Told once it settles: as if by noon tomorrow.
+    await h.app
+      .get(EventNotificationsService)
+      .tellSettled(
+        new Date(
+          `${new Date(Date.now() + 86400000).toISOString().slice(0, 10)}T11:00:00Z`,
+        ),
+      );
+    return (
       await h.sql<{ user_id: string }>(
         `SELECT DISTINCT user_id FROM notification_outbox WHERE dedupe_key LIKE $1`,
         [`event:${eventId}:%`],
       )
     ).map((r) => r.user_id);
+  };
   const users: Record<string, string> = {};
   const userOf = async (login: string) => Promise.resolve(users[login]);
 

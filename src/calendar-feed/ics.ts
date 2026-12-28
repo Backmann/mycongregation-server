@@ -377,8 +377,10 @@ export function buildIcs(
       );
     } else {
       const start = zonedToUtc(e.date, e.start!, ctx.timezone);
+      // From 18:00 on one day to 10:00 on another: the end is on the last.
+      const endDay = e.end && e.end <= e.start! ? e.endDate : e.date;
       const end = e.end
-        ? zonedToUtc(e.date, e.end, ctx.timezone)
+        ? zonedToUtc(endDay, e.end, ctx.timezone)
         : new Date(start.getTime() + 60 * 60000);
       lines.push(
         `DTSTART:${stamp(start)}`,

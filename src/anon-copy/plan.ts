@@ -364,6 +364,9 @@ export const PLAN: Record<string, TablePlan> = {
       meeting_address: 'label:Адрес',
     },
     remove('address map_url note co_accommodation_address meeting_note'),
+    // What was last told, the title and address in it; nothing to tell a copy.
+    remove('told tell_changed_at'),
+    as('false', 'tell_asked'),
   ),
   co_visit_items: table(
     copy(`id congregation_id special_event_id kind for_wife item_date

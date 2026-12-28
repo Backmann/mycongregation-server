@@ -487,6 +487,19 @@ export class ScheduledJobsService {
   }
 
   /**
+   * Events entered, changed or removed — every minute: told once their
+   * keeper has left them alone (special-events/event-told.ts).
+   */
+  @Cron('* * * * *', { name: 'event-changes', timeZone: 'UTC' })
+  async handleEventChanges(): Promise<void> {
+    try {
+      await this.eventNotifications.tellSettled();
+    } catch (err) {
+      this.logger.error('[EventChanges] pass failed', err as Error);
+    }
+  }
+
+  /**
    * «Tomorrow — …» for the congregation's events — every 15 minutes, sent
    * between 18:00 and 21:00 in the congregation's own time on the evening
    * before. The key carries the day, so a repeated tick sends nothing.

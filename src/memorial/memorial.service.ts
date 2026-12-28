@@ -1,3 +1,4 @@
+import { noteLine } from '../special-events/event-messages';
 import {
   ConflictException,
   Injectable,
@@ -719,10 +720,17 @@ export class MemorialService {
           tenantId: congregationId,
           userIds: [publisher.userId],
           title: strings.title,
-          body: strings.body({
-            day: formatDay(event.date, lang),
-            parts: mine.join(', '),
-          }),
+          body: [
+            strings.body({
+              day: formatDay(event.date, lang),
+              parts: mine.join(', '),
+            }),
+            // Everybody else gets the note with the general reminder, which
+            // leaves out those with a part.
+            kind === 'memorialTomorrow' ? noteLine(event.note) : null,
+          ]
+            .filter(Boolean)
+            .join(' '),
           kind: 'memorial',
           key: `memorial:${event.id}:${kind}:${publisher.userId}`,
           data: {

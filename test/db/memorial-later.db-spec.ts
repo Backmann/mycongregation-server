@@ -1,3 +1,4 @@
+import { EventNotificationsService } from '../../src/special-events/event-notifications.service';
 import { Harness, startHarness } from './harness';
 import {
   MEMORIAL_DETAILS_DUE_DAYS,
@@ -134,6 +135,13 @@ describe('the Memorial: the hour and the place later', () => {
   });
 
   it('the push says what is still to be told', async () => {
+    await h.app
+      .get(EventNotificationsService)
+      .tellSettled(
+        new Date(
+          `${new Date(Date.now() + 86400000).toISOString().slice(0, 10)}T11:00:00Z`,
+        ),
+      );
     const [{ body }] = await h.sql<{ body: string }>(
       `SELECT body FROM notification_outbox WHERE kind = 'special_event' ORDER BY created_at DESC LIMIT 1`,
     );

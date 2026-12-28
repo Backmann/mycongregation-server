@@ -26,6 +26,9 @@ import {
  * it waits for the morning instead. These are deliberately generous — the aim
  * is to never wake anybody, not to ration the day.
  */
+/** How long a row taken to be sent is left to whoever took it. */
+const CLAIM_MS = 10 * 60 * 1000;
+
 export const QUIET_UNTIL_HOUR = 8; // nothing before 08:00 local
 export const QUIET_FROM_HOUR = 21; // nothing after 21:00 local
 
@@ -488,7 +491,14 @@ export class NotificationsService {
   }
 
   /** Send one row and record what happened. */
-  private async deliver(row: NotificationOutbox): Promise<DeliveryOutcome> {
+  private async deliver(
+    row: NotificationOutbox,
+    now = new Date(),
+  ): Promise<DeliveryOutcome> {
+    const held = row.notBefore ?? null;
+    if (!(await this.claim(row, now))) {
+      return { status: 'sent', channel: null }; // another hand has it
+    }
     try {
       // The dedupe key travels WITH the message.
       //
@@ -530,15 +540,46 @@ export class NotificationsService {
           status: outcome.status,
           channel: outcome.channel,
           sentAt: outcome.status === 'sent' ? new Date() : null,
+          notBefore: held,
         },
       );
       return outcome;
     } catch (err: any) {
-      await this.outboxRepo.update({ id: row.id }, { status: 'failed' });
+      await this.outboxRepo.update(
+        { id: row.id },
+        { status: 'failed', notBefore: held },
+      );
       this.logger.warn(
         `delivery failed for outbox=${row.id}: ${err?.message ?? err}`,
       );
       return { status: 'failed', channel: null };
+    }
+  }
+
+  /**
+   * Takes one row to send, or says that somebody else has it.
+   *
+   * A message to the whole congregation is written down at once and sent one
+   * by one; a sweep that came by after a minute took everyone still waiting
+   * and sent it a second time (review, 28 December 2026). The row is put off
+   * for a while in one statement that only one of the two can win; when the
+   * server stops in the middle, the sweep finds it again afterwards.
+   */
+  private async claim(row: NotificationOutbox, now: Date): Promise<boolean> {
+    try {
+      const res = await this.outboxRepo.update(
+        {
+          id: row.id,
+          status: 'pending',
+          notBefore: row.notBefore ? LessThanOrEqual(now) : IsNull(),
+        },
+        { notBefore: new Date(Math.max(now.getTime(), Date.now()) + CLAIM_MS) },
+      );
+      return res?.affected !== 0;
+    } catch (err: any) {
+      // Not taken: it stays where it was, and the sweep sends it.
+      this.logger.warn(`claim failed for outbox=${row.id}: ${err?.message}`);
+      return false;
     }
   }
 
@@ -665,7 +706,7 @@ export class NotificationsService {
       take: 500,
       order: { createdAt: 'ASC' },
     });
-    for (const row of due) await this.deliver(row);
+    for (const row of due) await this.deliver(row, now);
     return { sent: due.length };
   }
 

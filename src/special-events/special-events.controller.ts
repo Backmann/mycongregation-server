@@ -19,6 +19,7 @@ import { QuerySpecialEventsDto } from './dto/query-special-events.dto';
 import { MarkCleaningDoneDto } from './dto/mark-cleaning-done.dto';
 import { UpdateAccommodationDto } from './dto/update-accommodation.dto';
 import { QueryBusyDto } from './dto/query-busy.dto';
+import { QueryInvitedCountDto } from './dto/query-invited-count.dto';
 import {
   CurrentUser,
   type AuthenticatedUser,
@@ -63,6 +64,20 @@ export class SpecialEventsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.service.busyFor(tenantId, user, query.from, query.to);
+  }
+
+  /**
+   * How many would be invited to an event of this kind on this day — for the
+   * form, before it is saved (28 December 2026).
+   */
+  @Get('invited-count')
+  @UseGuards(ResponsibilityGuard)
+  @RequireResponsibility(ResponsibilityType.BODY_COORDINATOR)
+  invitedCount(
+    @TenantId() tenantId: string,
+    @Query() query: QueryInvitedCountDto,
+  ) {
+    return this.service.invitedCountFor(tenantId, query.type, query.date);
   }
 
   @Get(':id')

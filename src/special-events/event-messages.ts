@@ -44,7 +44,55 @@ export interface Message {
   body: string;
 }
 
+/** What a message about a change says besides the day, hour and place. */
+export interface ChangeExtras {
+  /** The days, hours and place are as they were: not «Now: …». */
+  samePlan?: boolean;
+  /** The name it was told under, when that is another one. */
+  wasTitle?: string | null;
+  /** The note, when the keeper asked to tell it. */
+  note?: string | null;
+  /** A link to the programme was added. */
+  programme?: boolean;
+  /** … or taken away, and the note likewise. */
+  programmeGone?: boolean;
+  noteGone?: boolean;
+}
+
+/** How much of a note a message carries; the rest is on the event's page. */
+export const NOTE_IN_MESSAGE = 160;
+
+/**
+ * A note in a message: one line, without the marks the form writes for bold
+ * and italics, cut at a word.
+ */
+export function noteLine(note: string | null | undefined): string | null {
+  const flat = (note ?? '')
+    .replace(/\*\*/g, '')
+    // Italics, but never inside a web address.
+    .split(/(https?:\/\/\S+)/)
+    .map((x, i) =>
+      i % 2
+        ? x
+        : x.replace(/(^|[^\p{L}\p{N}])_([^_\n]+)_(?![\p{L}\p{N}])/gu, '$1$2'),
+    )
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!flat) return null;
+  const chars = [...flat];
+  if (chars.length <= NOTE_IN_MESSAGE) return flat;
+  const cut = chars.slice(0, NOTE_IN_MESSAGE).join('');
+  const space = cut.lastIndexOf(' ');
+  return `${(space > NOTE_IN_MESSAGE / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
 type Strings = {
+  /** «Раньше: «…»» — the name it was told under. */
+  was: (t: string) => string;
+  programmeAdded: string;
+  programmeGone: string;
+  noteGone: string;
   created: (t: string) => string;
   changed: (t: string) => string;
   cancelled: (t: string) => string;
@@ -75,6 +123,10 @@ type Strings = {
 
 const STR: Record<SupportedLanguage, Strings> = {
   ru: {
+    was: (t) => `Раньше называлось: «${t}».`,
+    programmeAdded: 'Есть ссылка на программу.',
+    programmeGone: 'Ссылки на программу больше нет.',
+    noteGone: 'Прежняя заметка больше не действует.',
     created: (t) => `Новое событие: ${t}`,
     changed: (t) => `Изменение: ${t}`,
     cancelled: (t) => `Отменено: ${t}`,
@@ -103,6 +155,10 @@ const STR: Record<SupportedLanguage, Strings> = {
     meetingBack: 'Встреча собрания в этот день идёт как обычно.',
   },
   en: {
+    was: (t) => `Previously: “${t}”.`,
+    programmeAdded: 'A link to the programme has been added.',
+    programmeGone: 'The link to the programme has been removed.',
+    noteGone: 'The earlier note no longer applies.',
     created: (t) => `New event: ${t}`,
     changed: (t) => `Changed: ${t}`,
     cancelled: (t) => `Cancelled: ${t}`,
@@ -131,6 +187,10 @@ const STR: Record<SupportedLanguage, Strings> = {
     meetingBack: 'The congregation meeting that day is held as usual.',
   },
   de: {
+    was: (t) => `Bisher: „${t}“.`,
+    programmeAdded: 'Der Link zum Programm ist da.',
+    programmeGone: 'Der Link zum Programm wurde entfernt.',
+    noteGone: 'Die bisherige Notiz gilt nicht mehr.',
     created: (t) => `Neues Ereignis: ${t}`,
     changed: (t) => `Geändert: ${t}`,
     cancelled: (t) => `Abgesagt: ${t}`,
@@ -283,6 +343,7 @@ export function eventMessage(
   change: EventChange,
   e: EventForMessage,
   lang: SupportedLanguage,
+  extras: ChangeExtras = {},
 ): Message {
   const s = STR[lang];
   const when = capitalize(whenOf(e, lang));
@@ -302,7 +363,14 @@ export function eventMessage(
     case 'changed':
       return {
         title: s.changed(e.title),
-        body: sentence([`${s.now}: ${head}`, effectOf(e, s, lang)]),
+        body: sentence([
+          extras.wasTitle ? s.was(extras.wasTitle) : null,
+          extras.samePlan ? head : `${s.now}: ${head}`,
+          extras.samePlan ? null : effectOf(e, s, lang),
+          extras.programme ? s.programmeAdded : null,
+          extras.programmeGone ? s.programmeGone : null,
+          extras.noteGone ? s.noteGone : noteLine(extras.note),
+        ]),
       };
     case 'cancelled': {
       const back = isCongressEvent({ type: e.type, date: e.date })
@@ -322,24 +390,33 @@ export function eventMessage(
 
 /** «Завтра — …», sent the evening before. */
 export function reminderMessage(
-  e: EventForMessage,
+  e: EventForMessage & { note?: string | null },
   lang: SupportedLanguage,
 ): Message {
   const s = STR[lang];
   if (e.type === VISIT) {
     const who = [e.coFirstName, e.coLastName].filter(Boolean).join(' ');
-    return { title: s.tomorrow(e.title), body: s.visitTomorrow(who) };
+    return {
+      title: s.tomorrow(e.title),
+      body: sentence([s.visitTomorrow(who), noteLine(e.note)]),
+    };
   }
   const tp = timePlace(e, s);
   return {
     title: s.tomorrow(e.title),
-    body: sentence([tp ? `${capitalize(tp)}.` : null, effectOf(e, s, lang)]),
+    body: sentence([
+      tp ? `${capitalize(tp)}.` : null,
+      effectOf(e, s, lang),
+      // What to bring, where to come in: worth most on the evening before
+      // (28 December 2026). A special meeting's note stays on its page.
+      e.type === SPECIAL_MEETING_TYPE ? null : noteLine(e.note),
+    ]),
   };
 }
 
 /** «Через неделю — …», to the invited of an event for the invited only. */
 export function weekBeforeMessage(
-  e: EventForMessage,
+  e: EventForMessage & { note?: string | null },
   lang: SupportedLanguage,
 ): Message {
   const s = STR[lang];
@@ -347,14 +424,14 @@ export function weekBeforeMessage(
   const tp = timePlace(e, s);
   return {
     title: s.inAWeek(e.title),
-    body: tp ? `${when} · ${tp}.` : `${when}.`,
+    body: sentence([tp ? `${when} · ${tp}.` : `${when}.`, noteLine(e.note)]),
   };
 }
 
 /**
  * What a change must touch for the congregation to be told again: the days,
- * the hours, the place, the kind, whether the meeting goes — not a note or a
- * link. Also the key that makes the same change said once.
+ * the hours, the place, the kind, whether the meeting goes — not a name, a
+ * note or a link: those are told when the keeper asks (event-told.ts).
  */
 export function signatureOf(e: EventForMessage): string {
   return [

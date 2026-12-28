@@ -1,6 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, IsNull, LessThanOrEqual, Repository } from 'typeorm';
+import {
+  EntityManager,
+  In,
+  IsNull,
+  LessThanOrEqual,
+  Repository,
+} from 'typeorm';
 import { Publisher } from '../entities/publisher.entity';
 import { SpecialEvent } from '../entities/special-event.entity';
 import { User } from '../entities/user.entity';
@@ -37,10 +43,13 @@ export class InvitationsService {
   /** The cards invited to this event; empty for an event for everybody. */
   async invitedPublishers(
     e: Pick<SpecialEvent, 'congregationId' | 'type' | 'date'>,
+    /** Inside a transaction: over its own connection. */
+    em?: EntityManager,
   ): Promise<Publisher[]> {
     const who = inviteesOf(e.type);
     if (!who) return [];
-    const cards = await this.publishers.find({
+    const repo = em?.getRepository(Publisher) ?? this.publishers;
+    const cards = await repo.find({
       where: { congregationId: e.congregationId, deletedAt: IsNull() },
     });
     return cards.filter((p) => isInvited(p, who, e.date.slice(0, 10)));
