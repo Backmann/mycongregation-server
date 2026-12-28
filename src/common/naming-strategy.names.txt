@@ -198,11 +198,13 @@ column cart_weeks.created_at
 column cart_weeks.created_by_id
 column cart_weeks.end_time
 column cart_weeks.id
+column cart_weeks.plan_changed_at
 column cart_weeks.published_at
 column cart_weeks.signup_until
 column cart_weeks.start_time
 column cart_weeks.status
 column cart_weeks.step_minutes
+column cart_weeks.told_plan
 column cart_weeks.updated_at
 column cart_weeks.week_start_date
 column circuit_overseers.congregation_id
