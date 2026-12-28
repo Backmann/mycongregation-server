@@ -10,6 +10,7 @@ import {
   JoinColumn,
 } from 'typeorm';
 import { Congregation } from './congregation.entity';
+import type { ToldEvent } from '../special-events/event-told';
 
 /**
  * Congregation-wide special events shown in the upcoming-events feed:
@@ -227,6 +228,28 @@ export class SpecialEvent {
 
   @Column({ type: 'varchar', length: 300, nullable: true })
   cleaningShortage!: string | null;
+
+  /**
+   * What people were last told about it, and since when a change waits to be
+   * told (28 December 2026, special-events/event-told.ts). Never read with
+   * the event and never written by its save (`select`, `update`: false): a
+   * save turns an unread nullable column into null in the object, and the
+   * next save of the same object would wipe it out.
+   */
+  @Column({ type: 'jsonb', nullable: true, select: false, update: false })
+  told!: ToldEvent | null;
+
+  @Column({
+    type: 'timestamptz',
+    nullable: true,
+    select: false,
+    update: false,
+  })
+  tellChangedAt!: Date | null;
+
+  /** The keeper asked to tell a new name, note or programme link as well. */
+  @Column({ type: 'boolean', default: false, select: false, update: false })
+  tellAsked!: boolean;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;

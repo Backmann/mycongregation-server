@@ -95,7 +95,7 @@ function build(opts: {
   const responsibilities = {
     count: jest.fn().mockResolvedValue(opts.responsibilities ?? 0),
   };
-  const notices = { announce: jest.fn() };
+  const notices = { touch: jest.fn() };
   const journal = {
     circuitVisitApplied: jest.fn(),
     circuitVisitRemoved: jest.fn(),
@@ -456,52 +456,52 @@ describe('what leaves the server', () => {
   });
 });
 
-describe('telling the congregation', () => {
-  it('a new event is announced', async () => {
-    const { svc, notices } = build({});
-    await svc.create(TENANT, {
+describe('what is told once the event settles', () => {
+  it('a new event waits to be told from the moment it is saved', async () => {
+    const { svc, repo } = build({});
+    const out = await svc.create(TENANT, {
       title: 'Конгресс',
       type: 'circuit_assembly',
       date: '2026-11-08',
     });
-    expect(notices.announce).toHaveBeenCalledWith(expect.anything(), 'created');
+    expect(repo.create.mock.calls[0][0].tellChangedAt).toBeInstanceOf(Date);
+    // Its bookkeeping is nobody's to read.
+    expect(out).not.toHaveProperty('tellChangedAt');
   });
 
-  it('a new hour is announced; a corrected note is not', async () => {
+  it('a change is marked BEFORE it is saved, with what the keeper asked', async () => {
     const other = () =>
       row({ type: 'other', coRevertData: null, time: '09:00' });
     const a = build({ event: other() });
-    await a.svc.update(TENANT, 'e1', { note: 'Перчатки' });
-    expect(a.notices.announce).not.toHaveBeenCalled();
+    const out = await a.svc.update(TENANT, 'e1', {
+      note: 'Перчатки',
+      tell: true,
+    });
+    expect(a.notices.touch).toHaveBeenCalledWith('e1', true);
+    expect(out).not.toHaveProperty('tell');
+    expect(a.notices.touch.mock.invocationCallOrder[0]).toBeLessThan(
+      a.repo.save.mock.invocationCallOrder[0],
+    );
     const b = build({ event: other() });
     await b.svc.update(TENANT, 'e1', { time: '10:00' });
-    expect(b.notices.announce).toHaveBeenCalledWith(
-      expect.anything(),
-      'changed',
-    );
+    expect(b.notices.touch).toHaveBeenCalledWith('e1', false);
   });
 
-  it('a coming event removed is announced as cancelled; one that is over, not', async () => {
+  it('a coming event removed is marked; one that is over, not', async () => {
     const a = build({ responsibilities: 1 });
     await a.svc.remove(TENANT, 'e1', user(UserRole.ELDER));
-    expect(a.notices.announce).toHaveBeenCalledWith(
-      expect.anything(),
-      'cancelled',
-    );
+    expect(a.notices.touch).toHaveBeenCalledWith('e1');
     const b = build({
       event: row({ date: '2026-03-10', endDate: null, coRevertData: [] }),
     });
     await b.svc.remove(TENANT, 'e1', user(UserRole.ADMIN));
-    expect(b.notices.announce).not.toHaveBeenCalled();
+    expect(b.notices.touch).not.toHaveBeenCalled();
   });
 
-  it('an event brought back from the bin is announced as on again', async () => {
+  it('an event brought back from the bin is marked', async () => {
     const { svc, notices } = build({ event: row({ deletedAt: new Date() }) });
     await svc.restore(TENANT, 'e1');
-    expect(notices.announce).toHaveBeenCalledWith(
-      expect.anything(),
-      'restored',
-    );
+    expect(notices.touch).toHaveBeenCalledWith('e1');
   });
 });
 
@@ -529,7 +529,7 @@ describe('how the meeting goes that day', () => {
         replacesMeeting: false,
       }),
     );
-    expect(notices.announce).toHaveBeenCalledWith(expect.anything(), 'changed');
+    expect(notices.touch).toHaveBeenCalledWith('e1', false);
   });
 
   it('у прошедшего не меняется, была ли встреча', async () => {

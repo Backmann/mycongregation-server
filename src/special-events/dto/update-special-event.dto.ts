@@ -18,6 +18,14 @@ import {
 } from '../../entities/special-event.entity';
 
 export class UpdateSpecialEventDto {
+  /**
+   * «Сообщить всем об этой правке»: a new name, note or programme link is
+   * told as well. The days, hours and place are told without asking.
+   */
+  @IsOptional()
+  @IsBoolean()
+  tell?: boolean;
+
   /** A campaign only: auxiliary pioneers may take 15 hours in its months. */
   @IsOptional()
   @IsBoolean()

@@ -34,13 +34,13 @@ import { MemorialService } from '../memorial/memorial.service';
 import { SpecialMeetingService } from '../memorial/special-meeting.service';
 import { SPECIAL_MEETING_TYPE } from '../common/week-rules';
 import { TalkExchangeService } from '../talk-exchange/talk-exchange.service';
-import { signatureOf } from './event-messages';
 import { settleMeeting } from './meeting-mode';
 import { inviteesOf } from './invitations';
 import { InvitationsService } from './invitations.service';
 import { SchoolAbsencesService } from './school-absences.service';
 import {
   GENERAL_CLEANING_TYPE,
+  assertEventDates,
   assertEventShape,
   serviceYearOf,
 } from './event-shape';
@@ -397,6 +397,10 @@ export class SpecialEventsService {
           : null;
     }
     delete out.coRevertData;
+    // What people were told is the messages' own bookkeeping.
+    delete out.told;
+    delete out.tellChangedAt;
+    delete out.tellAsked;
     if (!sees.accommodation) {
       out.coAccommodationAddress = null;
       out.coAccommodationPublisherId = null;
@@ -460,6 +464,21 @@ export class SpecialEventsService {
     // day, hour and place, as the Memorial's (special-events R-13, Lionel
     // 10 December 2026); only its programme waits for publication.
     return (await this.visibleTo(user, rows)).map((e) => this.present(e, sees));
+  }
+
+  /** How many this kind of event would invite on this day. */
+  async invitedCountFor(
+    tenantId: string,
+    type: string,
+    date: string,
+  ): Promise<{ count: number }> {
+    const count =
+      (await this.invitations?.invitedCount({
+        congregationId: tenantId,
+        type,
+        date,
+      })) ?? 0;
+    return { count };
   }
 
   async findOne(tenantId: string, id: string): Promise<SpecialEvent> {
@@ -556,15 +575,6 @@ export class SpecialEventsService {
     const [shown] = await this.visibleTo(user, [event]);
     if (!shown) throw new NotFoundException('Special event not found');
     return this.present(shown, await this.seesFor(user));
-  }
-
-  private assertDates(date: string, endDate: string | null | undefined) {
-    if (endDate && endDate < date) {
-      throw new BadRequestException({
-        code: 'EVENT_END_BEFORE_START',
-        message: 'The event cannot end before it starts',
-      });
-    }
   }
 
   /**
@@ -718,7 +728,7 @@ export class SpecialEventsService {
       await this.assertKeeps(user, undefined, dto.type ?? null);
       this.assertSetsReducedHours(user, false, dto.auxReducedHours === true);
     }
-    this.assertDates(dto.date, dto.endDate);
+    assertEventDates(dto, null);
     assertEventShape(dto, null);
     await this.assertMemorial(tenantId, dto);
     if (dto.type === CIRCUIT_OVERSEER_VISIT_TYPE) {
@@ -739,6 +749,8 @@ export class SpecialEventsService {
       auxReducedHours: dto.type === 'campaign' && dto.auxReducedHours === true,
       // Only the Memorial is «elsewhere»: any other event says its address.
       elsewhere: dto.type === 'memorial' && dto.elsewhere === true,
+      // Told once it settles (event-notifications.service.ts, tellSettled).
+      tellChangedAt: new Date(),
     });
     Object.assign(
       event,
@@ -772,7 +784,7 @@ export class SpecialEventsService {
     }
     // A visit entered for the record — its week already held — changes
     // nothing: the template never touches a week that is over. Nor is it
-    // announced: the announcement, too, is only for what is ahead.
+    // told: that, too, is only for what is ahead.
     const applied = await this.coVisitTemplate.apply(saved);
     if (await this.journalFollows(applied)) {
       await this.talkExchange.circuitVisitApplied(
@@ -780,7 +792,6 @@ export class SpecialEventsService {
         mondayOf(applied.date),
       );
     }
-    await this.eventNotifications.announce(applied, 'created');
     await this.schoolsFollow(tenantId);
     await this.absencesFollow(applied.id);
     return this.present(applied, KEEPER_SEES);
@@ -805,9 +816,11 @@ export class SpecialEventsService {
   async update(
     tenantId: string,
     id: string,
-    dto: UpdateSpecialEventDto,
+    asked: UpdateSpecialEventDto,
     user?: AuthenticatedUser,
   ): Promise<SpecialEvent> {
+    // «Сообщить всем об этой правке» is about the message, not the event.
+    const { tell, ...dto } = asked;
     oneOther(dto);
     const event = await this.findOne(tenantId, id);
     if (event.deletedAt) {
@@ -880,7 +893,10 @@ export class SpecialEventsService {
         message: 'An event cannot be moved into the past',
       });
     }
-    this.assertDates(nextDate, nextEnd);
+    assertEventDates(
+      { type: nextType, date: nextDate, endDate: nextEnd },
+      event,
+    );
     assertEventShape({ ...event, ...dto }, event);
     // Its special meeting must stay inside the visit's days (R-12): moved
     // first, or removed — never left behind.
@@ -920,11 +936,14 @@ export class SpecialEventsService {
       await this.assertVisitWeekFree(tenantId, nextDate, event.id);
     }
 
+    // Whether there is anything to tell is seen when it settles: the event is
+    // compared with what people were last told, not with the save before.
+    await this.eventNotifications.touch(event.id, tell === true);
+
     const prevName = this.coVisitTemplate.displayName(event);
     const before = journalView(event);
     const memorialFromWeek =
       event.type === 'memorial' ? mondayOf(event.date) : null;
-    const signatureBefore = signatureOf(event);
 
     // Where the visit stood, for the journal: the entry of the old week
     // moves with the visit, or goes when the event stops being one.
@@ -1014,11 +1033,6 @@ export class SpecialEventsService {
       );
     }
 
-    // Told again only when what people plan by has changed — the days, the
-    // hours, the place, the kind, whether the meeting goes. A corrected note
-    // or link is not worth a message on every phone.
-    const told = signatureOf(saved) !== signatureBefore;
-
     if (templateMoves) {
       const applied = await this.coVisitTemplate.apply(saved);
       if (wasVisit && oldWeekGivenBack) {
@@ -1045,7 +1059,6 @@ export class SpecialEventsService {
           mondayOf(applied.date),
         );
       }
-      if (told) await this.eventNotifications.announce(applied, 'changed');
       await this.schoolsFollow(tenantId);
       await this.absencesFollow(applied.id);
       return this.present(applied, KEEPER_SEES);
@@ -1069,7 +1082,6 @@ export class SpecialEventsService {
         prevName,
       );
     }
-    if (told) await this.eventNotifications.announce(saved, 'changed');
     await this.schoolsFollow(tenantId);
     await this.absencesFollow(saved.id);
     return this.present(saved, KEEPER_SEES);
@@ -1153,6 +1165,7 @@ export class SpecialEventsService {
           'An event that is over is history; only an administrator can remove it',
       });
     }
+    if (!over) await this.eventNotifications.touch(event.id);
     if (!over && !(await this.coVisitTemplate.weekIsOver(event))) {
       await this.coVisitTemplate.revert(event);
       if (event.type === CIRCUIT_OVERSEER_VISIT_TYPE) {
@@ -1174,7 +1187,6 @@ export class SpecialEventsService {
     await this.specialEventsRepo.softDelete({ id, congregationId: tenantId });
     // Its special meeting goes with it, and comes back with it (R-12).
     await this.specialMeetings?.followVisit(tenantId, id, true);
-    if (!over) await this.eventNotifications.announce(event, 'cancelled');
     await this.schoolsFollow(tenantId);
     await this.absencesFollow(id);
   }
@@ -1224,6 +1236,7 @@ export class SpecialEventsService {
       await this.assertMemorial(tenantId, found, found.id);
     }
     stopIfDryRun(opts);
+    if (found.deletedAt) await this.eventNotifications.touch(id);
     await this.specialEventsRepo.restore({ id, congregationId: tenantId });
     if (found.deletedAt)
       await this.specialMeetings?.followVisit(
@@ -1249,7 +1262,6 @@ export class SpecialEventsService {
         action: 'RESTORE',
         detail: { title: applied.title, date: applied.date },
       });
-      await this.eventNotifications.announce(applied, 'restored');
     }
     await this.schoolsFollow(tenantId);
     await this.absencesFollow(applied.id);

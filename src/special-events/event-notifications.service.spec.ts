@@ -51,73 +51,6 @@ function build(
   return { svc, notify };
 }
 
-describe('announcing an event', () => {
-  it('tells everyone, each in their own language, under the events category', async () => {
-    const { svc, notify } = build([]);
-    await svc.announce(ev({}), 'created');
-    expect(notify).toHaveBeenCalledTimes(2);
-    const ru = notify.mock.calls.find((c) => c[0].userIds.includes('u-ru'))[0];
-    expect(ru.userIds).toEqual(['u-ru', 'u-ru2']);
-    expect(ru.kind).toBe('special_event');
-    expect(ru.key).toBe('event:e1:created');
-    expect(ru.data).toEqual({ type: 'special_event', eventId: 'e1' });
-    const de = notify.mock.calls.find((c) => c[0].userIds.includes('u-de'))[0];
-    expect(de.title).toMatch(/^Neues Ereignis/);
-  });
-
-  it('tells nobody about an event that is over', async () => {
-    const { svc, notify } = build([]);
-    await svc.announce(ev({ date: '2026-09-13' }), 'created');
-    expect(notify).not.toHaveBeenCalled();
-  });
-
-  it('a change is said once per what it changed to', async () => {
-    const a = EventNotificationsService.keyOf(
-      'changed',
-      ev({ time: '09:30' }),
-      new Date(),
-    );
-    const b = EventNotificationsService.keyOf(
-      'changed',
-      ev({ time: '09:30' }),
-      new Date(),
-    );
-    const c = EventNotificationsService.keyOf(
-      'changed',
-      ev({ time: '10:00' }),
-      new Date(),
-    );
-    expect(a).toBe(b);
-    expect(a).not.toBe(c);
-  });
-
-  it('every key fits the outbox column, address and meeting note included', () => {
-    // A key longer than 96 failed to insert and was taken for «already said».
-    const long = ev({
-      id: '9f6ac9b3-0000-4000-8000-000000000000',
-      type: 'branch_representative_visit',
-      endDate: '2026-11-09',
-      time: '09:40',
-      timeEnd: '16:00',
-      address: 'Westfalenhallen, Rheinlanddamm 200, 44139 Dortmund, Halle 3',
-      meetingMode: 'changed',
-      meetingNote: 'Речь представителя филиала вместо публичной речи',
-      meetingTime: '10:00',
-      meetingAddress: 'Königreichssaal Hamm, Ostenallee 1',
-    } as never);
-    for (const change of [
-      'created',
-      'changed',
-      'cancelled',
-      'restored',
-    ] as const) {
-      expect(
-        EventNotificationsService.keyOf(change, long, new Date()).length,
-      ).toBeLessThanOrEqual(96);
-    }
-  });
-});
-
 describe('the evening before', () => {
   // Saturday 7 November 2026; Berlin is UTC+1 after the clocks change.
   const at = (utc: string) => new Date(`2026-11-07T${utc}:00Z`);
@@ -213,22 +146,6 @@ describe('an event for the invited only (10 November 2026)', () => {
     );
     return { svc, notify };
   }
-
-  it('is announced to the invited only, as an invitation', async () => {
-    const { svc, notify } = withInvited([], ['u-elder']);
-    await svc.announce(school, 'created');
-    expect(notify).toHaveBeenCalledTimes(1);
-    expect(notify.mock.calls[0][0].userIds).toEqual(['u-elder']);
-    expect(notify.mock.calls[0][0].title).toBe(
-      'Вас приглашают: Школа Священного Служения для старейшин',
-    );
-  });
-
-  it('without a way to know who is invited, is told to nobody — never to all', async () => {
-    const { svc, notify } = withInvited([], null);
-    await svc.announce(school, 'created');
-    expect(notify).not.toHaveBeenCalled();
-  });
 
   it('is reminded a week ahead, in the evening, once', async () => {
     const { svc, notify } = withInvited([school], ['u-elder']);

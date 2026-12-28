@@ -162,6 +162,8 @@ const UNSAID: Record<string, string> = {
     "a person's own hours, seen by nobody else",
   'service-log/service-log.service.ts#ServiceLogService.remove':
     "a person's own hours, seen by nobody else",
+  'special-events/event-notifications.service.ts#EventNotificationsService.tellOne':
+    'remembers what people were told about an event; the change itself has its line',
   'special-events/school-absences.service.ts#SchoolAbsencesService.syncIn':
     'absences that follow a school; the invitation has its line',
   'tasks/admin-not-elder.service.ts#AdminNotElderService.sync': OWN_TASKS,

@@ -982,9 +982,12 @@ column special_events.parent_event_id
 column special_events.program_url
 column special_events.replaces_kind
 column special_events.replaces_meeting
+column special_events.tell_asked
+column special_events.tell_changed_at
 column special_events.time
 column special_events.time_end
 column special_events.title
+column special_events.told
 column special_events.translate_to
 column special_events.type
 column special_events.updated_at

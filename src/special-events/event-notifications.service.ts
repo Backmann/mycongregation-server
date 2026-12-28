@@ -1,5 +1,4 @@
 import { SPECIAL_MEETING_TYPE } from '../common/week-rules';
-import { createHash } from 'crypto';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Between, IsNull, Repository } from 'typeorm';
@@ -15,13 +14,12 @@ import {
   SupportedLanguage,
 } from '../common/i18n/supported-languages';
 import {
-  EventChange,
   eventMessage,
   reminderDayOf,
   reminderMessage,
-  signatureOf,
   weekBeforeMessage,
 } from './event-messages';
+import { toldOf, whatToSay } from './event-told';
 import { inviteesOf } from './invitations';
 import { InvitationsService } from './invitations.service';
 
@@ -37,6 +35,14 @@ export const REMINDER_FROM_HOUR = 18;
  */
 export const REMINDER_UNTIL_HOUR = 21;
 
+/** Left alone this long after the last change, an event is told … */
+export const EVENT_SETTLE_MS = 5 * 60 * 1000;
+/**
+ * … and this long when it is today or tomorrow, or was removed: soon enough
+ * to matter, long enough for «Вернуть» after a removal by mistake.
+ */
+export const EVENT_SOON_SETTLE_MS = 60 * 1000;
+
 /** The notification kind — its category, «События собрания», can be turned off. */
 export const EVENT_KIND = 'special_event';
 
@@ -46,7 +52,8 @@ export const EVENT_KIND = 'special_event';
  * An event is the one thing that changes every member's week — a convention
  * takes the meetings away, a visit moves one — and it used to be learned by
  * opening the right screen at the right time. Now a new event, a change to
- * its days, hours or place, and a cancellation are announced to everyone; and
+ * its days, hours or place, and a cancellation are announced to everyone —
+ * once, when the keeper has finished (28 December 2026, event-told.ts); and
  * the evening before, everyone is reminded.
  *
  * Only what is still ahead: an event entered for the record, or corrected
@@ -104,58 +111,105 @@ export class EventNotificationsService {
     return out;
   }
 
-  /** The key that makes one announcement be said once to each person. */
-  static keyOf(change: EventChange, e: SpecialEvent, at: Date): string {
-    switch (change) {
-      case 'created':
-        return `event:${e.id}:created`;
-      // The signature is hashed: written out it carries the address and the
-      // meeting note, and a key longer than the outbox column (96) failed to
-      // insert — which notify() reads as «already said», so a change to an
-      // event with an address was never announced.
-      case 'changed':
-        return `event:${e.id}:changed:${createHash('sha1')
-          .update(signatureOf(e))
-          .digest('hex')
-          .slice(0, 16)}`;
-      // A cancellation and a return can each happen more than once (cancelled,
-      // restored, cancelled again): the moment tells them apart.
-      case 'cancelled':
-      case 'restored':
-        return `event:${e.id}:${change}:${at.toISOString().slice(0, 16)}`;
+  /**
+   * An event is about to be changed: its people are told once it settles.
+   *
+   * Called BEFORE the change is saved, so a server that stops in between
+   * looks at an event with nothing new rather than keeping silent about a
+   * change. `ask`: also tell a new name, note or programme link.
+   */
+  async touch(eventId: string, ask = false): Promise<void> {
+    await this.events.query(
+      `UPDATE special_events SET tell_changed_at = $2, tell_asked = tell_asked OR $3 WHERE id = $1`,
+      [eventId, new Date(), ask],
+    );
+  }
+
+  /** Every minute: the events left alone since their last change are told. */
+  async tellSettled(at: Date = new Date()): Promise<number> {
+    const due = await this.events
+      .createQueryBuilder('e')
+      .withDeleted()
+      .addSelect(['e.tellChangedAt', 'e.told'])
+      .where('e.tell_changed_at <= :soon', {
+        soon: new Date(at.getTime() - EVENT_SOON_SETTLE_MS),
+      })
+      .getMany();
+    let said = 0;
+    for (const e of due) {
+      try {
+        if (await this.tellOne(e, at)) said += 1;
+      } catch (err) {
+        // Nothing was written down: the next minute tries again.
+        this.logger.error(`event ${e.id}: not told: ${(err as Error).message}`);
+      }
     }
+    return said;
   }
 
   /**
-   * Announces a change. Never throws — whatever saved the event has saved it,
-   * and a failed message must not undo that.
+   * Says one event as it stands against what its people were told, and
+   * remembers it as told — in one transaction, so that a failure leaves
+   * neither. Whoever is to be told is looked up before it: inside, every
+   * read goes over the one connection.
    */
-  async announce(
-    e: SpecialEvent,
-    change: EventChange,
-    now: Date = new Date(),
-  ): Promise<void> {
-    try {
-      const today = await this.clock.todayFor(e.congregationId);
-      if ((e.endDate ?? e.date) < today) return;
-      const byLang = await this.audienceByLanguage(e);
-      for (const [lang, userIds] of byLang) {
-        const msg = eventMessage(change, e, lang);
-        await this.notifications.notify({
-          tenantId: e.congregationId,
-          userIds,
-          title: msg.title,
-          body: msg.body,
-          kind: EVENT_KIND,
-          key: EventNotificationsService.keyOf(change, e, now),
-          data: { type: 'special_event', eventId: e.id },
-        });
-      }
-    } catch (err) {
-      this.logger.warn(
-        `event ${e.id} ${change}: not announced: ${(err as Error).message}`,
+  private async tellOne(seen: SpecialEvent, at: Date): Promise<boolean> {
+    const tz = await this.clock.timezoneOf(seen.congregationId);
+    // At night nothing is said, and nothing is settled either: an evening of
+    // changes is one message in the morning, not a pile of them.
+    if (NotificationsService.computeNotBefore(at, tz)) return false;
+    const today = todayIn(at, tz);
+    // By the day it has now, or by the day people still expect it on: moved
+    // from tomorrow to next month is as urgent as moved to tomorrow.
+    const first = [seen.date.slice(0, 10), seen.told?.date ?? '9999'].sort()[0];
+    const soon = !!seen.deletedAt || first <= addDaysISO(today, 1);
+    if (!soon && seen.tellChangedAt!.getTime() + EVENT_SETTLE_MS > at.getTime())
+      return false;
+    const userIds = [...(await this.audienceByLanguage(seen)).values()].flat();
+
+    const rows = await this.events.manager.transaction(async (em) => {
+      const e = await em
+        .getRepository(SpecialEvent)
+        .createQueryBuilder('e')
+        .withDeleted()
+        .addSelect(['e.told', 'e.tellChangedAt', 'e.tellAsked'])
+        .where('e.id = :id', { id: seen.id })
+        .setLock('pessimistic_write')
+        .getOne();
+      // Changed again meanwhile: that is another moment, still to settle.
+      if (
+        !e?.tellChangedAt ||
+        e.tellChangedAt.getTime() !== seen.tellChangedAt!.getTime()
+      )
+        return null;
+      const on = !e.deletedAt;
+      // Only what is still ahead: an event entered for the record, or put
+      // right afterwards, is told to nobody.
+      const over = (e.endDate ?? e.date).slice(0, 10) < today;
+      const say = over ? null : whatToSay(e.told, e, on, e.tellAsked);
+      const out = say
+        ? await this.notifications.prepare(
+            {
+              tenantId: e.congregationId,
+              userIds,
+              text: (lang) =>
+                eventMessage(say.change, say.about, lang, say.extras),
+              kind: EVENT_KIND,
+              key: `event:${e.id}:${say.change}:${e.tellChangedAt.getTime()}`,
+              data: { type: 'special_event', eventId: e.id },
+            },
+            em,
+          )
+        : [];
+      await em.query(
+        `UPDATE special_events SET told = COALESCE($2::jsonb, told), tell_changed_at = NULL, tell_asked = false WHERE id = $1`,
+        [e.id, say ? JSON.stringify(toldOf(e, on)) : null],
       );
-    }
+      return { out, said: !!say };
+    });
+    if (!rows) return false;
+    await this.notifications.deliverPrepared(rows.out);
+    return rows.said;
   }
 
   /**
