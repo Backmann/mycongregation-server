@@ -222,6 +222,123 @@ describe('journal: whom an entry is about (real database)', () => {
     ]);
   });
 
+  it('names no cause where the old journal wrote the man himself, nor lists it as his doing', async () => {
+    const id = await card('Ночной', 'Пересчёт');
+    await h.addUser({
+      login: 'nochnoy.journal',
+      role: 'publisher',
+      publisherId: id,
+    });
+    const [{ id: own }] = await h.sql<{ id: string }>(
+      `SELECT user_id AS id FROM publishers WHERE id = $1`,
+      [id],
+    );
+    const old = await row({
+      entity: id,
+      actor: own,
+      at: '2026-07-01T02:00:00Z',
+    });
+    const later = await row({
+      entity: id,
+      actor: own,
+      at: '2026-09-01T10:00:00Z',
+    });
+    const items = await list(`&personId=${id}`);
+    const seen = (x: string) => items.find((e) => e.id === x);
+    expect(seen(old)).toMatchObject({ source: 'computed', actor: null });
+    expect(seen(later)?.actor?.name).toBe('Пересчёт Ночной');
+    const his = (await list(`&doneBy=${id}`)).map((e) => e.id);
+    expect(his).not.toContain(old);
+    expect(his).not.toContain(later);
+  });
+
+  it('answers for the duplicate a card took in, whichever is asked', async () => {
+    const kept = await card('Двойник', 'Главный');
+    const twin = await card('Двойник', 'Лишний');
+    const [{ tenant }] = await h.sql<{ tenant: string }>(
+      `SELECT congregation_id AS tenant FROM publishers WHERE id = $1`,
+      [kept],
+    );
+    const a = await row({ entity: kept, fields: ['serviceGroupId'] });
+    const b = await row({ entity: twin, fields: ['serviceGroupId'] });
+    const closed = '99999999-9999-4999-8999-999999999999';
+    const c = await row({ type: 'user', entity: closed, fields: ['isActive'] });
+    await h.sql(
+      `INSERT INTO publisher_merges (congregation_id, kept_id, merged_id, expires_at, summary, payload)
+       VALUES ($1, $2, $3, now() + interval '1 day', '{}', $4)`,
+      [
+        tenant,
+        kept,
+        twin,
+        JSON.stringify({ accounts: { closedUserId: closed } }),
+      ],
+    );
+    for (const asked of [kept, twin, closed]) {
+      const ids = (await list(`&personId=${asked}`)).map((e) => e.id);
+      expect(ids).toEqual(expect.arrayContaining([a, b, c]));
+    }
+    await h.sql(`DELETE FROM publisher_merges WHERE kept_id = $1`, [kept]);
+  });
+
+  it("keeps a shepherding call's address out", async () => {
+    const [{ tenant }] = await h.sql<{ tenant: string }>(
+      `SELECT congregation_id AS tenant FROM publishers LIMIT 1`,
+    );
+    const [{ id: event }] = await h.sql<{ id: string }>(
+      `INSERT INTO special_events (congregation_id, title, date) VALUES ($1, 'Визит', '2099-07-01') RETURNING id`,
+      [tenant],
+    );
+    const item = async (kind: string) =>
+      (
+        await h.sql<{ id: string }>(
+          `INSERT INTO co_visit_items (congregation_id, special_event_id, kind, item_date, place_text)
+           VALUES ($1, $2, $3, '2099-07-02', 'Musterweg 7') RETURNING id`,
+          [tenant, event, kind],
+        )
+      )[0].id;
+    const at = async (kind: string) => {
+      const log = await row({
+        type: 'co_visit_item',
+        entity: await item(kind),
+        action: 'DELETE',
+        fields: [],
+      });
+      return (await list()).find((e) => e.id === log);
+    };
+    expect((await at('field_service'))?.context?.title).toBe('Musterweg 7');
+    const pastoral = await at('pastoral');
+    expect(pastoral?.context?.date).toBe('2099-07-02');
+    expect(JSON.stringify(pastoral)).not.toContain('Musterweg');
+  });
+
+  it('turns the pages of one person without losing or repeating any', async () => {
+    const id = await card('Листы', 'Много');
+    const made: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      made.push(
+        await row({
+          entity: id,
+          fields: ['serviceGroupId'],
+          at: `2026-09-1${i}T10:00:00Z`,
+        }),
+      );
+    }
+    const seen: string[] = [];
+    let cursor = '';
+    do {
+      const res = await h
+        .as('admin')
+        .get(`/journal?limit=2&personId=${id}${cursor}`);
+      const body = res.body as { items: Entry[]; nextCursor: string | null };
+      seen.push(...body.items.map((e) => e.id));
+      cursor = body.nextCursor
+        ? `&before=${encodeURIComponent(body.nextCursor)}`
+        : '';
+    } while (cursor);
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(seen).toEqual(expect.arrayContaining(made));
+  });
+
   it('is for administrators only', async () => {
     expect((await h.as('petr.journal').get('/journal?limit=1')).status).toBe(
       403,

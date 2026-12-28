@@ -137,9 +137,14 @@ const READERS: Record<string, Reader> = {
   },
   co_visit_item: {
     entity: CoVisitItem,
-    fields: ['itemDate', 'placeText'],
+    fields: ['itemDate', 'placeText', 'kind'],
+    // A shepherding call's place is somebody's home: kept out of the journal
+    // where it is written (co-visit-items), so out of here as well.
     read: (r) => ({
-      context: { date: day(r.itemDate), title: text(r.placeText) },
+      context: {
+        date: day(r.itemDate),
+        title: r.kind === 'pastoral' ? undefined : text(r.placeText),
+      },
     }),
   },
   meeting_announcement: {
@@ -263,7 +268,11 @@ export async function aboutFor(
 
   for (const row of rows) {
     const about = byEntity.get(`${kindOf(row.entityType)}:${row.entityId}`);
-    if (about) out.set(row.id, about);
+    if (!about) continue;
+    // Most territory lines carry their number already: not said twice.
+    const told =
+      WORKED.has(row.entityType) && !!row.afterJson?.includes('"number"');
+    out.set(row.id, told ? { personId: about.personId } : about);
   }
   return out;
 }

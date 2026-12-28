@@ -2,7 +2,17 @@ import { Injectable, Optional } from '@nestjs/common';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { JOURNAL_RESTORABLE } from './journal-restorable';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Between, FindOptionsWhere, In, LessThan, Repository } from 'typeorm';
+import {
+  ArrayContains,
+  Between,
+  FindOptionsWhere,
+  In,
+  IsNull,
+  LessThan,
+  Not,
+  Repository,
+} from 'typeorm';
+import { PublisherMerge } from '../entities/publisher-merge.entity';
 import { AuditLog } from '../entities/audit-log.entity';
 import { Publisher } from '../entities/publisher.entity';
 import { User } from '../entities/user.entity';
@@ -270,7 +280,28 @@ export class JournalService {
     // What he did himself is another question (`doneBy`): an administrator's
     // own history would drown in what he did for others.
     if (filters.doneBy) {
-      where.actorUserId = In(await this.idsOfPerson(tenantId, filters.doneBy));
+      const ids = await this.idsOfPerson(tenantId, filters.doneBy);
+      where.actorUserId = In(
+        filters.actorUserId
+          ? ids.filter((id) => id === filters.actorUserId)
+          : ids,
+      );
+      // Not what the app worked out from what he entered.
+      where.source = 'user';
+      if (!where.id) {
+        const lone = await this.auditRepo.find({
+          where: {
+            congregationId: tenantId,
+            entityType: 'publisher',
+            action: 'UPDATE',
+            source: 'user',
+            actorUserId: In(ids),
+            changedFields: ArrayContains(['status']),
+          },
+        });
+        const worked = await this.computedStatuses(tenantId, lone);
+        if (worked.size) where.id = Not(In([...worked.keys()]));
+      }
     }
     const conditions: FindOptionsWhere<AuditLog>[] = [];
     if (filters.personId) {
@@ -281,11 +312,8 @@ export class JournalService {
       );
       // …and where he stands only among the values: taken off a part, put on
       // it as the assistant. `where.id` already narrows the restorable ones.
-      const within = await this.entriesNaming(tenantId, ids);
-      const allowed = wantRestorable
-        ? within.filter((id) => deletions.restorable.has(id))
-        : within;
-      if (allowed.length) conditions.push({ ...where, id: In(allowed) });
+      const within = await this.entriesNaming(where, ids);
+      if (within.length) conditions.push({ ...where, id: In(within) });
     } else conditions.push(where);
 
     const rows = await this.auditRepo.find({
@@ -328,9 +356,10 @@ export class JournalService {
         source: computed.has(row.id) ? 'computed' : row.source,
         entityType: kindOf(row.entityType),
         entityId: row.entityId,
-        actor: row.actorUserId
-          ? { id: row.actorUserId, name: names.get(row.actorUserId) ?? null }
-          : null,
+        actor:
+          row.actorUserId && computed.get(row.id)?.causeKnown !== false
+            ? { id: row.actorUserId, name: names.get(row.actorUserId) ?? null }
+            : null,
         subject: whom(row)
           ? { id: whom(row)!, name: names.get(whom(row)!) ?? null }
           : null,
@@ -371,19 +400,38 @@ export class JournalService {
   private async idsOfPerson(tenantId: string, id: string): Promise<string[]> {
     const manager = this.publishersRepo.manager;
     if (typeof manager?.query !== 'function') return [id];
-    const rows = (await manager.query(
-      `WITH him AS (
-         SELECT id, user_id FROM publishers
-          WHERE congregation_id = $1 AND (id = $2 OR user_id = $2)
-       ), twins AS (
-         SELECT m.merged_id AS id FROM publisher_merges m JOIN him ON m.kept_id = him.id
-          WHERE m.congregation_id = $1 AND m.undone_at IS NULL
-       )
-       SELECT id FROM him UNION SELECT user_id FROM him WHERE user_id IS NOT NULL
-        UNION SELECT id FROM twins`,
-      [tenantId, id],
-    )) as { id: string }[];
-    return [...new Set([id, ...rows.map((r) => r.id)])];
+    const cards = async (some: string[]) =>
+      (await manager.query(
+        `SELECT id, user_id AS "userId" FROM publishers
+          WHERE congregation_id = $1 AND (id = ANY($2::uuid[]) OR user_id = ANY($2::uuid[]))`,
+        [tenantId, some],
+      )) as { id: string; userId: string | null }[];
+    const ids = new Set<string>([id]);
+    const add = (rows: { id: string; userId: string | null }[]) => {
+      for (const r of rows) {
+        ids.add(r.id);
+        if (r.userId) ids.add(r.userId);
+      }
+    };
+    add(await cards([id]));
+    const merges = await manager.getRepository(PublisherMerge).find({
+      where: { congregationId: tenantId, undoneAt: IsNull() },
+    });
+    // Asked by the duplicate, the kept card answers; and a card that took in
+    // two answers for both. A few rows, so walked until nothing is added.
+    for (let grown = true; grown; ) {
+      const size = ids.size;
+      for (const m of merges) {
+        const closed = closedAccount(m.payload);
+        if ([m.keptId, m.mergedId, closed].some((x) => x && ids.has(x))) {
+          ids.add(m.keptId).add(m.mergedId);
+          if (closed) ids.add(closed);
+        }
+      }
+      add(await cards([...ids]));
+      grown = ids.size > size;
+    }
+    return [...ids];
   }
 
   /**
@@ -393,18 +441,19 @@ export class JournalService {
    * thousand a year.
    */
   private async entriesNaming(
-    tenantId: string,
+    where: FindOptionsWhere<AuditLog>,
     ids: string[],
   ): Promise<string[]> {
     if (typeof this.auditRepo.createQueryBuilder !== 'function') return [];
     const rows = await this.auditRepo
       .createQueryBuilder('a')
       .select(['a.id', 'a.beforeJson', 'a.afterJson'])
-      .where('a.congregationId = :tenantId', { tenantId })
+      // The page's own bounds: nothing is opened that it could not show.
+      .where(where)
       .andWhere('a.redactedAt IS NULL')
       .andWhere(
         `(a.action = 'DELETE' OR EXISTS (
-           SELECT 1 FROM unnest(a.changedFields) f WHERE f ~* 'publisherId|userId'))`,
+           SELECT 1 FROM unnest(a.changedFields) f WHERE f ~ 'Ids?$'))`,
       )
       .getMany();
     return rows
@@ -419,53 +468,63 @@ export class JournalService {
   /**
    * A status the app worked out from the reports, written until 28 December
    * 2026 under whoever entered the report — it read as if he had made
-   * somebody irregular. Provable from the journal itself: a status set by
-   * hand always wrote its mark (`statusManuallyOverridden`), while the mark
-   * stood nothing was worked out, and both were journalled from the same day
-   * (15 May 2026). So a lone status is worked out unless the mark stood.
+   * somebody irregular. Told by the journal itself: a status set by hand
+   * wrote its mark (`statusManuallyOverridden`), and while the mark stood
+   * nothing was worked out. Since the standing comes from the reports only
+   * (1 November 2026) nobody can set one at all.
+   *
+   * Where a mark may have left with the journal's year, nothing is claimed:
+   * the entry stays as it was written.
    */
   private async computedStatuses(
     tenantId: string,
     rows: AuditLog[],
-  ): Promise<Set<string>> {
-    const lone = rows.filter(
-      (r) =>
-        r.entityType === 'publisher' &&
-        r.action === 'UPDATE' &&
-        r.source === 'user' &&
-        r.redactedAt === null &&
-        r.changedFields?.length === 1 &&
-        r.changedFields[0] === 'status',
-    );
+  ): Promise<Map<string, { causeKnown: boolean }>> {
+    const out = new Map<string, { causeKnown: boolean }>();
+    const lone = rows.filter(isLoneStatus);
     if (
       lone.length === 0 ||
       typeof this.auditRepo.createQueryBuilder !== 'function'
     ) {
-      return new Set();
+      return out;
     }
+    const cards = [...new Set(lone.map((r) => r.entityId))];
     const marks = await this.auditRepo
       .createQueryBuilder('a')
       .where('a.congregationId = :tenantId', { tenantId })
       .andWhere(`a.entityType = 'publisher'`)
-      .andWhere('a.entityId IN (:...ids)', {
-        ids: [...new Set(lone.map((r) => r.entityId))],
-      })
+      .andWhere('a.entityId IN (:...cards)', { cards })
       .andWhere(`'statusManuallyOverridden' = ANY(a.changedFields)`)
       .orderBy('a.createdAt', 'DESC')
       .getMany();
-    return new Set(
-      lone
-        .filter((r) => {
-          const last = marks.find(
-            (m) => m.entityId === r.entityId && m.createdAt < r.createdAt,
-          );
-          return (
-            parseDetail(last?.afterJson ?? null)?.statusManuallyOverridden !==
-              true && !(last && last.redactedAt)
-          );
+    const accounts = new Map(
+      (
+        await this.publishersRepo.find({
+          where: { congregationId: tenantId, id: In(cards) },
+          select: { id: true, userId: true },
+          withDeleted: true,
         })
-        .map((r) => r.id),
+      ).map((p) => [p.id, p.userId]),
     );
+    const marksMayBeGone = Date.now() - YEAR_MS > JOURNAL_BEGAN;
+    for (const r of lone) {
+      const at = r.createdAt.getTime();
+      if (at < BY_HAND_ENDED) {
+        const last = marks.find(
+          (m) => m.entityId === r.entityId && m.createdAt < r.createdAt,
+        );
+        if (!last && marksMayBeGone) continue;
+        if (parseDetail(last?.afterJson ?? null)?.statusManuallyOverridden) {
+          continue;
+        }
+      }
+      // Before 3 August the card's own account was written as the actor, the
+      // nightly job's changes included: he may have done nothing at all.
+      const ownName =
+        at < ACTOR_NAMED_RIGHT && accounts.get(r.entityId) === r.actorUserId;
+      out.set(r.id, { causeKnown: !ownName });
+    }
+    return out;
   }
 
   /**
@@ -808,6 +867,33 @@ export class JournalService {
     }
     return names;
   }
+}
+
+const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+/** The journal and the statuses began on one day (b8dfcef). */
+const JOURNAL_BEGAN = Date.parse('2026-05-15T00:00:00Z');
+/** f38640f: the author of a worked-out status named right. */
+const ACTOR_NAMED_RIGHT = Date.parse('2026-08-04T00:00:00Z');
+/** 0d4bd76: a status can no longer be set by hand. */
+const BY_HAND_ENDED = Date.parse('2026-11-02T00:00:00Z');
+
+/** A changed status and nothing else, written under a person's name. */
+const isLoneStatus = (r: AuditLog): boolean =>
+  r.entityType === 'publisher' &&
+  r.action === 'UPDATE' &&
+  r.source === 'user' &&
+  r.redactedAt === null &&
+  r.changedFields?.length === 1 &&
+  r.changedFields[0] === 'status';
+
+/** The sign-in a merge closed: the duplicate's own, kept in its payload. */
+function closedAccount(payload: string | null): string | null {
+  const accounts = parseDetail(payload)?.accounts as
+    | { closedUserId?: unknown }
+    | undefined;
+  return typeof accounts?.closedUserId === 'string'
+    ? accounts.closedUserId
+    : null;
 }
 
 const UUID_RE =
