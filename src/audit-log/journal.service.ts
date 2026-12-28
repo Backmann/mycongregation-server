@@ -497,15 +497,6 @@ export class JournalService {
       .andWhere(`'statusManuallyOverridden' = ANY(a.changedFields)`)
       .orderBy('a.createdAt', 'DESC')
       .getMany();
-    const accounts = new Map(
-      (
-        await this.publishersRepo.find({
-          where: { congregationId: tenantId, id: In(cards) },
-          select: { id: true, userId: true },
-          withDeleted: true,
-        })
-      ).map((p) => [p.id, p.userId]),
-    );
     const marksMayBeGone = Date.now() - YEAR_MS > JOURNAL_BEGAN;
     for (const r of lone) {
       const at = r.createdAt.getTime();
@@ -518,11 +509,9 @@ export class JournalService {
           continue;
         }
       }
-      // Before 3 August the card's own account was written as the actor, the
-      // nightly job's changes included: he may have done nothing at all.
-      const ownName =
-        at < ACTOR_NAMED_RIGHT && accounts.get(r.entityId) === r.actorUserId;
-      out.set(r.id, { causeKnown: !ownName });
+      // Until 3 August the card's own account was written as the actor, for
+      // the nightly job's changes too: he may have done nothing at all.
+      out.set(r.id, { causeKnown: at >= ACTOR_NAMED_RIGHT });
     }
     return out;
   }
