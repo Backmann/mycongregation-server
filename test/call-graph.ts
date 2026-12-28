@@ -84,6 +84,19 @@ export function readCallGraph(root: string): {
       : '?';
   };
 
+  /** A refusal, a look, a copy taken: lines of no change (second review). */
+  const isNoChange = (call: ts.CallExpression, name: string): boolean => {
+    if (name === 'logViewOnce') return true;
+    const [opts] = call.arguments;
+    if (!opts || !ts.isObjectLiteralExpression(opts)) return false;
+    return opts.properties.some(
+      (p) =>
+        ts.isPropertyAssignment(p) &&
+        p.name.getText() === 'action' &&
+        /^'(DENY|VIEW|DOWNLOAD)'$/.test(p.initializer.getText()),
+    );
+  };
+
   for (const [decl, fn] of fns) {
     const visit = (n: ts.Node) => {
       if (ts.isCallExpression(n)) {
@@ -94,7 +107,8 @@ export function readCallGraph(root: string): {
         const d = target(name);
         const text = member ? name.getText() : '';
         if (isDecl(d) && ours(d)) {
-          if (inJournal(d) && /^log/.test(text)) fn.logs = true;
+          if (inJournal(d) && /^log/.test(text) && !isNoChange(n, text))
+            fn.logs = true;
           const called = fns.get(d);
           if (called) fn.calls.add(called);
         } else if (

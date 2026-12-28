@@ -326,6 +326,130 @@ describe('journal: nothing changes in silence (real database)', () => {
     expect(who).toBe(paul);
   });
 
+  it('a trip with a talk: the absence it makes and takes away', async () => {
+    let trip = '';
+    const made = await during(async () => {
+      const [{ id: host }] = await h.sql<{ id: string }>(
+        `INSERT INTO external_congregations (congregation_id, name) VALUES ($1, 'Nord') RETURNING id`,
+        [tenant],
+      );
+      trip = (
+        await ok(
+          admin().post('/talk-exchange', {
+            direction: 'outgoing',
+            date: '2099-10-25',
+            publisherId: anna,
+            hostCongregationId: host,
+          }),
+        )
+      ).id;
+    });
+    const away = (lines: Entry[]) =>
+      lines.filter((e) => e.entityType === 'absence');
+    expect(away(made)).toMatchObject([
+      { action: 'CREATE', source: 'computed', subject: { id: anna } },
+    ]);
+    const gone = await during(() =>
+      ok(admin().delete(`/talk-exchange/${trip}`)),
+    );
+    // It comes back with its trip, never alone.
+    expect(away(gone)).toMatchObject([
+      { action: 'DELETE', source: 'computed', canRevert: false },
+    ]);
+  });
+
+  it('a new place on the sheet with a brother on it, and the Memorial’s theme', async () => {
+    expect(
+      await during(() =>
+        ok(
+          admin().post('/duties/custom', {
+            weekStartDate: '2099-08-03',
+            eventType: 'midweek',
+            customLabel: 'Гардероб',
+            publisherId: paul,
+          }),
+        ),
+      ),
+    ).toMatchObject([
+      {
+        entityType: 'duty',
+        action: 'CREATE',
+        subject: { id: paul },
+        detail: { label: 'Гардероб' },
+      },
+    ]);
+    const [{ id }] = await h.sql<{ id: string }>(
+      `INSERT INTO special_events (congregation_id, title, type, date) VALUES ($1, 'Вечеря', 'memorial', '2099-04-05') RETURNING id`,
+      [tenant],
+    );
+    expect(
+      await during(() =>
+        ok(admin().patch(`/memorial/${id}/theme`, { theme: 'Тема' })),
+      ),
+    ).toMatchObject([{ detail: { memorialTheme: 'Тема' } }]);
+  });
+
+  it('the overseer’s timetable: people and places, but nothing of a shepherding call', async () => {
+    const [{ id: visit }] = await h.sql<{ id: string }>(
+      `INSERT INTO special_events (congregation_id, title, type, date, end_date, co_first_name, co_last_name)
+       VALUES ($1, 'Визит', 'circuit_overseer_visit', '2099-11-17', '2099-11-22', 'Пётр', 'Районный') RETURNING id`,
+      [tenant],
+    );
+    // Shepherding calls are planned by elders only.
+    const planner = await h.addUser({
+      login: 'quiet.planner',
+      role: 'elder',
+      publisherId: paul,
+    });
+    await h.sql(
+      `INSERT INTO responsibilities (congregation_id, type, user_id) VALUES ($1, 'service_overseer', $2)`,
+      [tenant, planner],
+    );
+    const add = (body: Record<string, unknown>) =>
+      during(() =>
+        ok(
+          h.as('quiet.planner').post('/co-visit-items', {
+            specialEventId: visit,
+            itemDate: '2099-11-18',
+            startTime: '10:00',
+            ...body,
+          }),
+        ),
+      );
+    const lunch = await add({ kind: 'lunch', assigneePublisherId: anna });
+    expect(lunch).toMatchObject([
+      { entityType: 'co_visit_item', action: 'CREATE', subject: { id: anna } },
+    ]);
+    const changed = await during(() =>
+      ok(
+        admin().patch(`/co-visit-items/${lunch[0].entityId}`, {
+          assigneePublisherId: paul,
+          note: 'Тихое слово',
+        }),
+      ),
+    );
+    expect(changed).toMatchObject([
+      {
+        before: { assigneePublisherId: anna },
+        detail: { assigneePublisherId: paul },
+      },
+    ]);
+    // The mark must never be written back over the note.
+    expect(changed[0].canRevert).toBe(false);
+    const call = await add({
+      kind: 'pastoral',
+      assigneePublisherId: anna,
+      placeText: 'Geheimweg 9',
+      assigneeText: 'семья Тайных',
+      note: 'Тихое слово',
+    });
+    expect(call).toMatchObject([{ action: 'CREATE', subject: null }]);
+    expect(JSON.stringify([changed, call])).not.toMatch(
+      /Geheimweg|Тайных|Тихое/,
+    );
+    expect(JSON.stringify(call)).not.toContain(anna);
+  });
+
   it('songs, talks, the month’s theme and the number of microphones', async () => {
     const song = await during(() =>
       ok(admin().post('/songs', { number: 990, title: 'Тестовая' })),

@@ -18,6 +18,7 @@ import { AuditLog } from '../entities/audit-log.entity';
 import { Publisher } from '../entities/publisher.entity';
 import { User } from '../entities/user.entity';
 import { Assignment } from '../entities/assignment.entity';
+import { CartLocation } from '../entities/cart-location.entity';
 import { Duty } from '../entities/duty.entity';
 import { CleaningAssignment } from '../entities/cleaning-assignment.entity';
 import { FieldServiceMeeting } from '../entities/field-service-meeting.entity';
@@ -706,6 +707,8 @@ export class JournalService {
          SELECT id, entity_type, entity_id, created_at FROM audit_logs
           WHERE congregation_id = $1 AND action = 'DELETE'
             AND entity_type = ANY($2::text[])
+            -- What followed by itself comes back with its cause (R-05).
+            AND source <> 'computed'
        ), last AS (
          SELECT DISTINCT ON (l.entity_type, l.entity_id)
                 l.entity_type, l.entity_id, l.id, l.action, l.created_at
@@ -988,6 +991,15 @@ export class JournalService {
       ]);
 
     const names = new Map<string, string>();
+    // A stand's place in the overseer's timetable (R-05).
+    const manager = this.auditRepo.manager;
+    if (typeof manager?.getRepository === 'function') {
+      const places = await manager.getRepository(CartLocation).find({
+        where: { congregationId: tenantId, id: In(wanted) },
+        withDeleted: true,
+      });
+      for (const p of places) names.set(p.id, p.name);
+    }
     for (const g of groups) names.set(g.id, g.name);
     for (const c of congregations) {
       names.set(

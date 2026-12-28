@@ -547,9 +547,21 @@ export class MemorialService {
   ): Promise<MemorialSheet> {
     const event = await this.getEvent(congregationId, specialEventId);
     await this.assertEditable(congregationId, event);
+    const before = {
+      memorialTheme: event.memorialTheme ?? null,
+      memorialThemeUrl: event.memorialThemeUrl ?? null,
+    };
     event.memorialTheme = theme;
     event.memorialThemeUrl = themeUrl;
     await this.eventsRepo.save(event);
+    await this.auditLog.logUpdate({
+      tenantId: congregationId,
+      entityType: 'special_event',
+      entityId: event.id,
+      before,
+      after: { memorialTheme: theme, memorialThemeUrl: themeUrl },
+      fields: ['memorialTheme', 'memorialThemeUrl'],
+    });
     return this.sheet(congregationId, specialEventId);
   }
 

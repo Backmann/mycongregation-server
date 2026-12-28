@@ -107,6 +107,7 @@ describe('DutiesService', () => {
             logCreate: jest.fn(),
             logUpdate: jest.fn(),
             logEvent: jest.fn(),
+            logFact: jest.fn(),
             logFieldsChanged: jest.fn(),
           },
         },

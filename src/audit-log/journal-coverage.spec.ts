@@ -17,7 +17,9 @@ import { readCallGraph, silentWriters, speaks } from '../../test/call-graph';
  * (independent review).
  *
  * What it still cannot see: a function that writes two things and tells of
- * one, and an `if` between the change and the line. Those are held by
+ * one, an `if` between the change and the line, and a silent function called
+ * by one that speaks (the second test looks at those where people are moved
+ * about). Those are held by
  * test/db/journal-gaps.db-spec.ts.
  */
 jest.setTimeout(180_000);
@@ -56,6 +58,12 @@ const BY_CODE =
 
 /** function → who says it instead, or why it need not be said. */
 const UNSAID: Record<string, string> = {
+  'duties/duties.service.ts#DutiesService.generateWeek':
+    'the empty sheet the screen makes by itself; whoever is put on it has his line',
+  'duties/duties.service.ts#DutiesService.movePlace':
+    "the order of the sheet's rows; nobody's place changes",
+  'memorial/memorial.service.ts#MemorialService.reorder':
+    "the order of the lines; nobody's place changes",
   'announcements/announcements.service.ts#AnnouncementsService.mark':
     "the chairman's tick while he reads; it holds who and when itself",
   'announcements/convention-rules.service.ts#ConventionRulesService.ensureTask':

@@ -26,6 +26,8 @@ export const REVERTABLE_FIELDS: Record<string, string[]> = {
     'assistantPublisherId',
     'speakerName',
     'speakerCongregation',
+    // The talk with its title: one without the other named talk B by A.
+    'publicTalkId',
     'partTitle',
     'partDurationMin',
   ],

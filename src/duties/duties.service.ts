@@ -817,6 +817,18 @@ export class DutiesService {
       sortOrder,
     });
     const saved = await this.repo.save(duty);
+    await this.auditLog.logFact({
+      tenantId: congregationId,
+      entityType: 'duty',
+      entityId: saved.id,
+      action: 'CREATE',
+      subjectId: saved.publisherId,
+      detail: {
+        weekStartDate: saved.weekStartDate,
+        eventType: saved.eventType,
+        label: saved.customLabel,
+      },
+    });
     const warnings = saved.publisherId
       ? await this.conflicts(congregationId, saved, saved.publisherId)
       : [];
