@@ -166,7 +166,7 @@ export interface CountedRule {
 
 export type RetentionRule = DatedRule | SoftDeletedRule | CountedRule;
 
-/** Announcements of weeks before `before` — the removal, not yet switched on. */
+/** Announcements of weeks before `before`: the removal, every night. */
 export async function deleteAnnouncementsBefore(
   ds: DataSource,
   congregationId: string,
@@ -218,6 +218,10 @@ const ERASED_NOW: ReadonlySet<string> = new Set([
   'special-events',
   'talk-exchange',
   'visiting-speakers',
+  // A line taken out of a circuit overseer's week: nothing points at it —
+  // what a person was told of it is kept as text (co_visit_told) — and a
+  // call's line names a family (28 December 2026).
+  'co-visit-items',
   // Undo stage 3 (3 December 2026): a business's marks are its own
   // (CASCADE); nothing points at a division; a proposal's remarks go with
   // it (CASCADE).
@@ -570,9 +574,9 @@ export const RETENTION_RULES: RetentionRule[] = [
           )
         )[0]?.n ?? 0,
       ),
-    // Counting only, as every new rule begins (retention.service.ts): the
-    // removal, deleteAnnouncementsBefore above, is switched on here once the
-    // counts have been seen on the live data.
+    // Switched on 28 December 2026: 0 on the live data, the first
+    // announcements (24 November) come of age in the next nights.
+    apply: deleteAnnouncementsBefore,
   },
 
   // «Deleted» rows stay in the table so a deletion can be undone. After

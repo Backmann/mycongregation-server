@@ -1,5 +1,10 @@
 import { MEETING_NAMES, PART_NAMES } from '../common/i18n/push-strings';
-import { HALL, hallWord, whatOf } from '../co-visit-items/co-visit-notice';
+import {
+  HALL,
+  hallWord,
+  noteToSay,
+  whatOf,
+} from '../co-visit-items/co-visit-notice';
 import { SupportedLanguage } from '../common/i18n/supported-languages';
 
 /**
@@ -876,7 +881,9 @@ export function writeDigest(
         lang,
       );
       const place = it.place === HALL ? hallWord(lang) : it.place?.trim();
-      const where = [place, c.note].filter(Boolean).join(' · ');
+      const where = [place, noteToSay({ kind: it.labelKey, note: c.note })]
+        .filter(Boolean)
+        .join(' · ');
       groups.push({
         head: `${day}${whenOf(l)}${at}: ${what}${where ? `, ${where}` : ''}`,
         tail: '',

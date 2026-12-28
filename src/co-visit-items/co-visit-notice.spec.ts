@@ -85,6 +85,31 @@ describe('what a person is told about a visit', () => {
     );
   });
 
+  it('a shepherding call never names the family outside the app, new or changed', () => {
+    const call = (note: string | null, startTime = '16:00') =>
+      linesByPerson([
+        item({ kind: 'pastoral', placeKind: null, note, startTime }),
+      ]).get('p1')!;
+    for (const lang of ['ru', 'de', 'en'] as const) {
+      const said = [
+        diffLines([], call('Сафоновы')),
+        diffLines(call('Сафоновы'), call('Орловы')),
+        diffLines(call('Сафоновы'), call('Орловы', '17:00')),
+        diffLines(call('Сафоновы'), call(null)),
+        diffLines(call('Сафоновы'), []),
+      ].map((d) => messageOf(d, v, lang)!);
+      for (const m of said)
+        expect(`${m.title} ${m.body}`).not.toMatch(/Сафонов|Орлов/);
+    }
+    // A changed family is still news: he is sent to look.
+    expect(
+      messageOf(diffLines(call('Сафоновы'), call('Орловы')), v, 'ru'),
+    ).toEqual({
+      title: 'Изменено — визит районного старейшины',
+      body: 'ср 24 · 16:00 — пастырский визит с районным старейшиной, кого посещаете — смотрите в приложении',
+    });
+  });
+
   it('a line taken away says so, in plain words for a sister too', () => {
     const was = linesByPerson([item({})]).get('p1')!;
     const msg = messageOf(diffLines(was, []), v, 'ru')!;

@@ -702,6 +702,24 @@ describe('a circuit overseer visit line (18 November 2026)', () => {
     );
   });
 
+  it('a shepherding call is reminded of without the family', () => {
+    const call = {
+      ...co,
+      labelKey: 'pastoral',
+      place: null,
+      co: { ...co.co!, side: null, note: 'Сафоновы' },
+    };
+    const plan = planDigest({
+      today: '2026-10-21',
+      ladder: 'full',
+      items: [call],
+      marks: [],
+    });
+    expect(writeDigest(plan.lines, 'ru')!.body).toBe(
+      'Чт 22 октября, 10:00: пастырский визит с районным старейшиной',
+    );
+  });
+
   it("the wife's partner hears of the wife, a group meeting of the group", () => {
     const wife = {
       ...co,

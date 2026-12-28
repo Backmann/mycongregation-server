@@ -342,6 +342,53 @@ describe('retention: the switched-on rules remove (real database)', () => {
     expect(onSlot).toEqual({ visiting_speaker_id: cardOfVisit });
   });
 
+  it('a line taken out of a standing visit goes after thirty days, its neighbours stay', async () => {
+    const visit = await one(
+      `INSERT INTO special_events (congregation_id, title, date, type)
+       VALUES ($1, 'Визит', current_date + 300, 'circuit_overseer_visit') RETURNING id`,
+      [tenantId],
+    );
+    const line = (deleted: string) =>
+      one(
+        `INSERT INTO co_visit_items (congregation_id, special_event_id, kind, item_date, deleted_at)
+         VALUES ($1, $2, 'pastoral', current_date + 301, ${deleted}) RETURNING id`,
+        [tenantId, visit],
+      );
+    const living = await line('NULL');
+    const lately = await line(`now() - interval '10 days'`);
+    const longAgo = await line(`now() - interval '40 days'`);
+    await h.app.get(RetentionService).applyDated(tenantId);
+    expect([
+      await exists('special_events', visit),
+      await exists('co_visit_items', living),
+      await exists('co_visit_items', lately),
+      await exists('co_visit_items', longAgo),
+    ]).toEqual([true, true, true, false]);
+  });
+
+  it('announcements go thirty days after their week — read, unread and deleted alike', async () => {
+    const put = (cong: string, back: number, deleted = false) =>
+      one(
+        `INSERT INTO meeting_announcements (congregation_id, week_start_date, event_type, position, text, deleted_at)
+         VALUES ($1, (date_trunc('week', current_date)::date - $2 * 7), 'midweek', ${++position}, 'x', ${deleted ? 'now()' : 'NULL'}) RETURNING id`,
+        [cong, back],
+      );
+    let position = 900;
+    const thisWeek = await put(tenantId, 0);
+    const inTime = await put(tenantId, 3);
+    const past = await put(tenantId, 7);
+    const pastDeleted = await put(tenantId, 7, true);
+    const others = await put(otherTenant, 7);
+    const done = await h.app.get(RetentionService).applyCounted(tenantId);
+    expect(done.announcements).toBe(2);
+    const left = await Promise.all(
+      [thisWeek, inTime, past, pastDeleted, others].map((id) =>
+        exists('meeting_announcements', id),
+      ),
+    );
+    expect(left).toEqual([true, true, false, false, true]);
+  });
+
   it('the preview says which rules remove', async () => {
     const rows = (await h.as('admin').get('/retention/preview')).body as {
       key: string;
@@ -351,6 +398,8 @@ describe('retention: the switched-on rules remove (real database)', () => {
     expect(on).toEqual(
       expect.arrayContaining([
         'absences',
+        'announcements',
+        'deleted:co-visit-items',
         'deleted:assignments',
         'deleted:absences',
         'deleted:special-events',
