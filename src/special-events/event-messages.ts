@@ -54,6 +54,9 @@ export interface ChangeExtras {
   note?: string | null;
   /** A link to the programme was added. */
   programme?: boolean;
+  /** … or taken away, and the note likewise. */
+  programmeGone?: boolean;
+  noteGone?: boolean;
 }
 
 /** How much of a note a message carries; the rest is on the event's page. */
@@ -66,7 +69,14 @@ export const NOTE_IN_MESSAGE = 160;
 export function noteLine(note: string | null | undefined): string | null {
   const flat = (note ?? '')
     .replace(/\*\*/g, '')
-    .replace(/(^|[^\p{L}\p{N}])_([^_\n]+)_(?![\p{L}\p{N}])/gu, '$1$2')
+    // Italics, but never inside a web address.
+    .split(/(https?:\/\/\S+)/)
+    .map((x, i) =>
+      i % 2
+        ? x
+        : x.replace(/(^|[^\p{L}\p{N}])_([^_\n]+)_(?![\p{L}\p{N}])/gu, '$1$2'),
+    )
+    .join('')
     .replace(/\s+/g, ' ')
     .trim();
   if (!flat) return null;
@@ -81,6 +91,8 @@ type Strings = {
   /** «Раньше: «…»» — the name it was told under. */
   was: (t: string) => string;
   programmeAdded: string;
+  programmeGone: string;
+  noteGone: string;
   created: (t: string) => string;
   changed: (t: string) => string;
   cancelled: (t: string) => string;
@@ -113,6 +125,8 @@ const STR: Record<SupportedLanguage, Strings> = {
   ru: {
     was: (t) => `Раньше называлось: «${t}».`,
     programmeAdded: 'Есть ссылка на программу.',
+    programmeGone: 'Ссылки на программу больше нет.',
+    noteGone: 'Прежняя заметка больше не действует.',
     created: (t) => `Новое событие: ${t}`,
     changed: (t) => `Изменение: ${t}`,
     cancelled: (t) => `Отменено: ${t}`,
@@ -143,6 +157,8 @@ const STR: Record<SupportedLanguage, Strings> = {
   en: {
     was: (t) => `Previously: “${t}”.`,
     programmeAdded: 'A link to the programme has been added.',
+    programmeGone: 'The link to the programme has been removed.',
+    noteGone: 'The earlier note no longer applies.',
     created: (t) => `New event: ${t}`,
     changed: (t) => `Changed: ${t}`,
     cancelled: (t) => `Cancelled: ${t}`,
@@ -173,6 +189,8 @@ const STR: Record<SupportedLanguage, Strings> = {
   de: {
     was: (t) => `Bisher: „${t}“.`,
     programmeAdded: 'Der Link zum Programm ist da.',
+    programmeGone: 'Der Link zum Programm wurde entfernt.',
+    noteGone: 'Die bisherige Notiz gilt nicht mehr.',
     created: (t) => `Neues Ereignis: ${t}`,
     changed: (t) => `Geändert: ${t}`,
     cancelled: (t) => `Abgesagt: ${t}`,
@@ -350,7 +368,8 @@ export function eventMessage(
           extras.samePlan ? head : `${s.now}: ${head}`,
           extras.samePlan ? null : effectOf(e, s, lang),
           extras.programme ? s.programmeAdded : null,
-          noteLine(extras.note),
+          extras.programmeGone ? s.programmeGone : null,
+          extras.noteGone ? s.noteGone : noteLine(extras.note),
         ]),
       };
     case 'cancelled': {

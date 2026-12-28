@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { Absence } from '../entities/absence.entity';
 import { SpecialEvent } from '../entities/special-event.entity';
 import { CongregationClock } from '../common/congregation-clock.service';
@@ -101,6 +101,7 @@ export class SchoolAbsencesService {
         m.getRepository(Absence),
         m.getRepository(SpecialEvent),
         eventId,
+        m,
       );
     });
   }
@@ -109,6 +110,9 @@ export class SchoolAbsencesService {
     absences: Repository<Absence>,
     events: Repository<SpecialEvent>,
     eventId: string,
+    // Everything over the one connection: a second one, asked for while this
+    // is held, can stop the server when enough saves do it at once.
+    m: EntityManager,
   ): Promise<void> {
     const event = await events.findOne({
       where: { id: eventId },
@@ -122,7 +126,7 @@ export class SchoolAbsencesService {
       if (existing.length) await absences.delete({ specialEventId: eventId });
       return;
     }
-    const today = await this.clock.todayFor(event.congregationId);
+    const today = await this.clock.todayFor(event.congregationId, m);
     const from = day(event.date)!;
     const to = day(event.endDate) ?? from;
     // History: a school that is over keeps the absences it had — unless it
@@ -132,7 +136,7 @@ export class SchoolAbsencesService {
 
     const wanted = new Map<string, true>();
     if (!event.deletedAt && ABSENT_EVENT_TYPES.includes(event.type ?? '')) {
-      for (const p of await this.invitations.invitedPublishers(event)) {
+      for (const p of await this.invitations.invitedPublishers(event, m)) {
         wanted.set(p.id, true);
       }
     }

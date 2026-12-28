@@ -111,7 +111,9 @@ export function whatToSay(
       samePlan: !planChanged,
       wasTitle: renamed ? told.title : null,
       note: asked && noted ? (now.note ?? null) : null,
+      noteGone: asked && noted && !now.note?.trim(),
       programme: asked && linked && !!now.programUrl?.trim(),
+      programmeGone: asked && linked && !now.programUrl?.trim(),
     },
   };
 }

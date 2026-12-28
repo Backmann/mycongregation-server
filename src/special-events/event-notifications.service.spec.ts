@@ -29,6 +29,7 @@ function build(
   events: SpecialEvent[],
   today = '2026-09-27',
   memorialAssignees: string[] = [],
+  waiting: SpecialEvent[] = [],
 ) {
   const notify = jest.fn();
   const users = {
@@ -38,7 +39,12 @@ function build(
       { id: 'u-de', uiLanguage: 'de' },
     ]),
   };
-  const eventsRepo = { find: jest.fn().mockResolvedValue(events) };
+  const eventsRepo = {
+    find: jest.fn().mockResolvedValue(events),
+    createQueryBuilder: () => ({
+      where: () => ({ getMany: async () => waiting }),
+    }),
+  };
   const clock = clockStub('Europe/Berlin');
   jest.spyOn(clock, 'todayFor').mockResolvedValue(today);
   const svc = new EventNotificationsService(
@@ -66,6 +72,14 @@ describe('the evening before', () => {
     expect(await svc.remindEveningBefore(at('17:00'))).toBe(1); // 18:00
     expect(notify.mock.calls[0][0].key).toBe('event:e1:eve:2026-11-08');
     expect(notify.mock.calls[0][0].title).toBe('Завтра — Районный конгресс');
+  });
+
+  it('waits while a change is still to be told — but not past the last tick', async () => {
+    const e = ev({});
+    const { svc, notify } = build([e], '2026-11-07', [], [e]);
+    expect(await svc.remindEveningBefore(at('17:00'))).toBe(0); // 18:00
+    expect(notify).not.toHaveBeenCalled();
+    expect(await svc.remindEveningBefore(at('19:45'))).toBe(1); // 20:45
   });
 
   it('not from 21:00 local — a missed evening does not become a wrong «tomorrow» in the morning', async () => {
@@ -138,7 +152,12 @@ describe('an event for the invited only (10 November 2026)', () => {
       : undefined;
     const svc = new EventNotificationsService(
       users as never,
-      { find: jest.fn().mockResolvedValue(events) } as never,
+      {
+        find: jest.fn().mockResolvedValue(events),
+        createQueryBuilder: () => ({
+          where: () => ({ getMany: async () => [] }),
+        }),
+      } as never,
       clock,
       { notify } as never,
       { assigneeUserIds: jest.fn(async () => []) } as never,

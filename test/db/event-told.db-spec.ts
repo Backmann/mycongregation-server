@@ -181,6 +181,52 @@ describe('what the congregation is told about an event (real database)', () => {
     expect(await said()).toEqual([]);
   });
 
+  it('a visit, the Memorial, a campaign and a convention from entry to cancellation', async () => {
+    const kinds: [Record<string, unknown>, Record<string, unknown>][] = [
+      [
+        { type: 'circuit_overseer_visit', title: 'Посещение', time: undefined },
+        { coMidweekDow: 4 },
+      ],
+      [
+        { type: 'memorial', title: 'Вечеря', elsewhere: true, time: undefined },
+        { time: '19:30' },
+      ],
+      [
+        {
+          type: 'campaign',
+          title: 'Кампания',
+          endDate: iso(80),
+          time: undefined,
+        },
+        { endDate: iso(90) },
+      ],
+      [
+        {
+          type: 'regional_convention',
+          title: 'Конгресс',
+          endDate: iso(62),
+          time: '09:20',
+        },
+        { address: 'Dortmund' },
+      ],
+    ];
+    for (const [body, change] of kinds) {
+      const { id } = await make(body);
+      await settle();
+      await edit(id, change);
+      await settle();
+      expect((await admin().delete(`/special-events/${id}`)).status).toBe(204);
+      await settle();
+      const all = await said();
+      expect([body.type, all.map((s) => s.split(':')[0])]).toEqual([
+        body.type,
+        ['Новое событие', 'Изменение', 'Отменено'],
+      ]);
+      await quiet();
+      await h.sql(`DELETE FROM special_events`);
+    }
+  });
+
   it('a past event entered for the record is told to nobody', async () => {
     await make({ date: iso(-30) });
     expect(await settle()).toBe(0);
@@ -201,6 +247,80 @@ describe('what the congregation is told about an event (real database)', () => {
     expect(await settle()).toBe(1);
     expect(await said()).toHaveLength(1);
     expect(id).toBeTruthy();
+  });
+
+  it('a convention cut short on its last evening: they hear it in the morning', async () => {
+    const { id } = await make({
+      type: 'regional_convention',
+      title: 'Конгресс',
+      date: iso(1),
+      endDate: iso(3),
+    });
+    await settle();
+    await quiet();
+    await edit(id, { endDate: iso(2) });
+    expect(await settle(at(2, '21:30'))).toBe(0);
+    expect(await settle(at(3))).toBe(1);
+    expect((await said())[0]).toMatch(/^Изменение: Конгресс/);
+  });
+
+  it('an event announced by the server before this one: its end is told', async () => {
+    const a = await make();
+    const b = await make();
+    await h.sql(
+      `UPDATE special_events SET told = NULL, tell_changed_at = NULL`,
+    );
+    await admin().delete(`/special-events/${a.id}`);
+    await edit(b.id, { time: '12:00' });
+    await settle();
+    expect((await said()).map((s) => s.split(':')[0]).sort()).toEqual([
+      'Изменение',
+      'Отменено',
+    ]);
+  });
+
+  it('what is tomorrow does not wait in the last minutes before the night', async () => {
+    const { id } = await make({ date: iso(2) });
+    const [{ off }] = await h.sql<{ off: number }>(
+      `SELECT extract(epoch FROM (($1::date + time '20:57') AT TIME ZONE 'Europe/Berlin'))::float8 AS off`,
+      [iso(1)],
+    );
+    const late = new Date(off * 1000);
+    await h.sql(
+      `UPDATE special_events SET tell_changed_at = $2 WHERE id = $1`,
+      [id, late],
+    );
+    expect(await settle(new Date(late.getTime() + 5000))).toBe(1);
+  });
+
+  it('a sweep in the middle of the sending does not send twice', async () => {
+    await h.addUser({ login: 'second', role: 'publisher' });
+    await make();
+    const n = h.app.get(NotificationsService);
+    const push = (
+      n as unknown as { push: { sendToUsers: (...a: unknown[]) => unknown } }
+    ).push;
+    const to: unknown[] = [];
+    let swept = false;
+    jest.spyOn(push, 'sendToUsers').mockImplementation(async (...a) => {
+      to.push((a[1] as string[])[0]);
+      if (!swept) {
+        swept = true;
+        await n.deliverDue(new Date(Date.now() + 120_000));
+      }
+      return new Map();
+    });
+    await h.sql(`UPDATE special_events SET tell_changed_at = $1`, [at(-1)]);
+    const rows = await h.sql<{ id: string }>(`SELECT id FROM users`);
+    // Whatever hour the test runs at: written down as in the day.
+    jest.spyOn(NotificationsService, 'computeNotBefore').mockReturnValue(null);
+    expect(await settle(new Date())).toBe(1);
+    expect(to).toHaveLength(rows.length);
+    expect(new Set(to).size).toBe(rows.length);
+    const left = await h.sql(
+      `SELECT 1 FROM notification_outbox WHERE status = 'pending' OR not_before IS NOT NULL`,
+    );
+    expect(left).toEqual([]);
   });
 
   it('two passes at once say it once', async () => {

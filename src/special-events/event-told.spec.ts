@@ -85,7 +85,23 @@ describe('what is to be said about an event', () => {
   });
 });
 
+describe('a note or a link taken away', () => {
+  it('is said, not left to be guessed', () => {
+    const was = told({ note: 'Лопаты', programUrl: 'https://example.org/p' });
+    const say = whatToSay(was, ev(), true, true)!;
+    const body = eventMessage('changed', say.about, 'ru', say.extras).body;
+    expect(body).toContain('Ссылки на программу больше нет.');
+    expect(body).toContain('Прежняя заметка больше не действует.');
+  });
+});
+
 describe('the note in a message', () => {
+  it('leaves a web address as it is', () => {
+    expect(noteLine('_вот_ https://x.org/_foo_/a и _там_')).toBe(
+      'вот https://x.org/_foo_/a и там',
+    );
+  });
+
   it('is one line without marks, cut at a word', () => {
     expect(noteLine(null)).toBeNull();
     expect(noteLine('  \n ')).toBeNull();

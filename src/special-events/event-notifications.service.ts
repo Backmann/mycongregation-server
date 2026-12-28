@@ -42,6 +42,11 @@ export const EVENT_SETTLE_MS = 5 * 60 * 1000;
  * to matter, long enough for «Вернуть» after a removal by mistake.
  */
 export const EVENT_SOON_SETTLE_MS = 60 * 1000;
+/** The last minutes before the quiet hours, when what is near does not wait. */
+export const EVENT_LAST_CALL_MS = 5 * 60 * 1000;
+
+/** From here on a reminder is not put off to the next quarter of an hour. */
+const REMINDER_LAST_MINUTE = REMINDER_UNTIL_HOUR * 60 - 15;
 
 /** The notification kind — its category, «События собрания», can be turned off. */
 export const EVENT_KIND = 'special_event';
@@ -119,6 +124,26 @@ export class EventNotificationsService {
    * change. `ask`: also tell a new name, note or programme link.
    */
   async touch(eventId: string, ask = false): Promise<void> {
+    // An event nobody wrote down as told and that is not waiting either was
+    // entered by the server before this one, which announced it at once: as
+    // it stands is how people know it.
+    const e = await this.events
+      .createQueryBuilder('e')
+      .addSelect(['e.told', 'e.tellChangedAt'])
+      .where('e.id = :id', { id: eventId })
+      .getOne();
+    if (
+      e &&
+      !e.told &&
+      !e.tellChangedAt &&
+      (e.endDate ?? e.date).slice(0, 10) >=
+        addDaysISO(todayIn(new Date(), 'UTC'), -1)
+    ) {
+      await this.events.query(
+        `UPDATE special_events SET told = $2::jsonb WHERE id = $1 AND told IS NULL AND tell_changed_at IS NULL`,
+        [eventId, JSON.stringify(toldOf(e, true))],
+      );
+    }
     await this.events.query(
       `UPDATE special_events SET tell_changed_at = $2, tell_asked = tell_asked OR $3 WHERE id = $1`,
       [eventId, new Date(), ask],
@@ -131,9 +156,7 @@ export class EventNotificationsService {
       .createQueryBuilder('e')
       .withDeleted()
       .addSelect(['e.tellChangedAt', 'e.told'])
-      .where('e.tell_changed_at <= :soon', {
-        soon: new Date(at.getTime() - EVENT_SOON_SETTLE_MS),
-      })
+      .where('e.tell_changed_at <= :at', { at })
       .getMany();
     let said = 0;
     for (const e of due) {
@@ -163,8 +186,20 @@ export class EventNotificationsService {
     // from tomorrow to next month is as urgent as moved to tomorrow.
     const first = [seen.date.slice(0, 10), seen.told?.date ?? '9999'].sort()[0];
     const soon = !!seen.deletedAt || first <= addDaysISO(today, 1);
-    if (!soon && seen.tellChangedAt!.getTime() + EVENT_SETTLE_MS > at.getTime())
-      return false;
+    // Something for tomorrow morning, changed in the last minutes before the
+    // night, does not wait: after eight it could be too late.
+    const beforeNight =
+      soon &&
+      !!NotificationsService.computeNotBefore(
+        new Date(at.getTime() + EVENT_LAST_CALL_MS),
+        tz,
+      );
+    const wait = beforeNight
+      ? 0
+      : soon
+        ? EVENT_SOON_SETTLE_MS
+        : EVENT_SETTLE_MS;
+    if (seen.tellChangedAt!.getTime() + wait > at.getTime()) return false;
     const userIds = [...(await this.audienceByLanguage(seen)).values()].flat();
 
     const rows = await this.events.manager.transaction(async (em) => {
@@ -185,7 +220,13 @@ export class EventNotificationsService {
       const on = !e.deletedAt;
       // Only what is still ahead: an event entered for the record, or put
       // right afterwards, is told to nobody.
-      const over = (e.endDate ?? e.date).slice(0, 10) < today;
+      // Ahead for the people, too: a convention cut short on its last evening
+      // is over by its own days, while they still mean to come tomorrow.
+      const last = [
+        (e.endDate ?? e.date).slice(0, 10),
+        e.told?.on ? (e.told.endDate ?? e.told.date) : '',
+      ].sort()[1];
+      const over = last < today;
       const say = over ? null : whatToSay(e.told, e, on, e.tellAsked);
       const out = say
         ? await this.notifications.prepare(
@@ -213,6 +254,18 @@ export class EventNotificationsService {
   }
 
   /**
+   * The events with a change still to be told: their reminder waits for the
+   * next quarter of an hour, or «Tomorrow — …» came before «New event: …».
+   */
+  private async waitingIds(): Promise<Set<string>> {
+    const rows = await this.events
+      .createQueryBuilder('e')
+      .where('e.tell_changed_at IS NOT NULL')
+      .getMany();
+    return new Set(rows.map((r) => r.id));
+  }
+
+  /**
    * «Tomorrow — …», on the evening before, from 18:00 to 21:00 by the
    * congregation's own clock. Called every quarter of an hour; the key carries
    * the day, so a repeated tick says nothing new.
@@ -227,6 +280,7 @@ export class EventNotificationsService {
       where: { date: Between(from, to), deletedAt: IsNull() },
     });
 
+    const waiting = await this.waitingIds();
     let sent = 0;
     for (const e of candidates) {
       const tz = await this.clock.timezoneOf(e.congregationId);
@@ -235,6 +289,7 @@ export class EventNotificationsService {
       const minutes = minutesOfDayIn(now, tz);
       if (minutes < REMINDER_FROM_HOUR * 60) continue;
       if (minutes >= REMINDER_UNTIL_HOUR * 60) continue;
+      if (waiting.has(e.id) && minutes < REMINDER_LAST_MINUTE) continue;
 
       const byLang = await this.audienceByLanguage(e);
       // Those with a part at the Memorial are told at 19:00 with their part.
@@ -273,6 +328,7 @@ export class EventNotificationsService {
     const candidates = await this.events.find({
       where: { date: Between(from, to), deletedAt: IsNull() },
     });
+    const waiting = await this.waitingIds();
     let sent = 0;
     for (const e of candidates) {
       if (!inviteesOf(e.type)) continue;
@@ -285,6 +341,7 @@ export class EventNotificationsService {
       const minutes = minutesOfDayIn(now, tz);
       if (minutes < REMINDER_FROM_HOUR * 60) continue;
       if (minutes >= REMINDER_UNTIL_HOUR * 60) continue;
+      if (waiting.has(e.id) && minutes < REMINDER_LAST_MINUTE) continue;
       for (const [lang, userIds] of await this.audienceByLanguage(e)) {
         if (userIds.length === 0) continue;
         const msg = weekBeforeMessage(e, lang);
