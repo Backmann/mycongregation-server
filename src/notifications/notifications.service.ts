@@ -566,15 +566,21 @@ export class NotificationsService {
    * server stops in the middle, the sweep finds it again afterwards.
    */
   private async claim(row: NotificationOutbox, now: Date): Promise<boolean> {
-    const res = await this.outboxRepo.update(
-      {
-        id: row.id,
-        status: 'pending',
-        notBefore: row.notBefore ? LessThanOrEqual(now) : IsNull(),
-      },
-      { notBefore: new Date(Math.max(now.getTime(), Date.now()) + CLAIM_MS) },
-    );
-    return res?.affected !== 0;
+    try {
+      const res = await this.outboxRepo.update(
+        {
+          id: row.id,
+          status: 'pending',
+          notBefore: row.notBefore ? LessThanOrEqual(now) : IsNull(),
+        },
+        { notBefore: new Date(Math.max(now.getTime(), Date.now()) + CLAIM_MS) },
+      );
+      return res?.affected !== 0;
+    } catch (err: any) {
+      // Not taken: it stays where it was, and the sweep sends it.
+      this.logger.warn(`claim failed for outbox=${row.id}: ${err?.message}`);
+      return false;
+    }
   }
 
   /**

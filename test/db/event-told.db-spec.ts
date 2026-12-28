@@ -293,6 +293,42 @@ describe('what the congregation is told about an event (real database)', () => {
     expect(await settle(new Date(late.getTime() + 5000))).toBe(1);
   });
 
+  it('a pass between the mark and the save loses nothing', async () => {
+    const { id } = await make();
+    await settle();
+    await quiet();
+    const touch = events.touch.bind(events);
+    jest.spyOn(events, 'touch').mockImplementation(async (...a) => {
+      await touch(...a);
+      if (!a[2]) await settle(); // as in the last minutes before the night
+    });
+    await edit(id, { time: '08:00' });
+    await settle();
+    await admin().delete(`/special-events/${id}`);
+    await settle();
+    expect((await said()).map((s) => s.split(':')[0])).toEqual([
+      'Изменение',
+      'Отменено',
+    ]);
+  });
+
+  it('one row that cannot be taken does not stop the others', async () => {
+    await h.addUser({ login: 'third', role: 'publisher' });
+    await make();
+    jest.spyOn(NotificationsService, 'computeNotBefore').mockReturnValue(null);
+    const n = h.app.get(NotificationsService);
+    const repo = (
+      n as unknown as { outboxRepo: { update: () => Promise<unknown> } }
+    ).outboxRepo;
+    jest.spyOn(repo, 'update').mockRejectedValueOnce(new Error('no'));
+    expect(await settle()).toBe(1);
+    const pending = () =>
+      h.sql(`SELECT 1 FROM notification_outbox WHERE status = 'pending'`);
+    expect(await pending()).toHaveLength(1);
+    await n.deliverDue(new Date(Date.now() + 120_000));
+    expect(await pending()).toHaveLength(0);
+  });
+
   it('a sweep in the middle of the sending does not send twice', async () => {
     await h.addUser({ login: 'second', role: 'publisher' });
     await make();

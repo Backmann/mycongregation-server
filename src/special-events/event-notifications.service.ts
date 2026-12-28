@@ -122,16 +122,22 @@ export class EventNotificationsService {
    * Called BEFORE the change is saved, so a server that stops in between
    * looks at an event with nothing new rather than keeping silent about a
    * change. `ask`: also tell a new name, note or programme link.
+   *
+   * And called AGAIN once it is saved (`saved`): in the last minutes before
+   * the night what is near does not wait, and a pass between the two would
+   * have looked at the event as it was and settled it.
    */
-  async touch(eventId: string, ask = false): Promise<void> {
+  async touch(eventId: string, ask = false, saved = false): Promise<void> {
     // An event nobody wrote down as told and that is not waiting either was
     // entered by the server before this one, which announced it at once: as
     // it stands is how people know it.
-    const e = await this.events
-      .createQueryBuilder('e')
-      .addSelect(['e.told', 'e.tellChangedAt'])
-      .where('e.id = :id', { id: eventId })
-      .getOne();
+    const e = saved
+      ? null
+      : await this.events
+          .createQueryBuilder('e')
+          .addSelect(['e.told', 'e.tellChangedAt'])
+          .where('e.id = :id', { id: eventId })
+          .getOne();
     if (
       e &&
       !e.told &&

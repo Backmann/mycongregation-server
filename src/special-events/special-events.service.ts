@@ -991,6 +991,7 @@ export class SpecialEventsService {
       event.cleaningShortage = null;
     }
     const saved = await this.specialEventsRepo.save(event);
+    await this.eventNotifications.touch(event.id, tell === true, true);
     await this.auditLog.logUpdate({
       tenantId,
       entityType: 'special_event',
@@ -1185,6 +1186,7 @@ export class SpecialEventsService {
       detail: { title: event.title, date: event.date },
     });
     await this.specialEventsRepo.softDelete({ id, congregationId: tenantId });
+    if (!over) await this.eventNotifications.touch(id, false, true);
     // Its special meeting goes with it, and comes back with it (R-12).
     await this.specialMeetings?.followVisit(tenantId, id, true);
     await this.schoolsFollow(tenantId);
@@ -1238,6 +1240,7 @@ export class SpecialEventsService {
     stopIfDryRun(opts);
     if (found.deletedAt) await this.eventNotifications.touch(id);
     await this.specialEventsRepo.restore({ id, congregationId: tenantId });
+    if (found.deletedAt) await this.eventNotifications.touch(id, false, true);
     if (found.deletedAt)
       await this.specialMeetings?.followVisit(
         tenantId,
