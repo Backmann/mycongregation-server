@@ -3,6 +3,7 @@ import {
   SECOND_PRAYER_LABEL,
   TALK_AND_PRAYER_LABEL,
   closingPrayers,
+  guestStays,
   partLabelKey,
 } from '../common/closing-prayer';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -85,9 +86,9 @@ export interface MyAssignmentItem {
   partKey?: string;
   /**
    * The weekend's closing prayer (R-87): «second» — it is his only if the
-   * guest speaker does not stay; «too» — he gives the talk and prays after.
+   * guest speaker does not stay; «free» — the guest stays; «too» — he gives the talk and prays after.
    */
-  closingPrayer?: 'second' | 'too';
+  closingPrayer?: 'second' | 'free' | 'too';
   /**
    * The part's whole text from the workbook, when its title is the import's
    * own and keeps only the beginning of it (23 November 2026).
@@ -658,7 +659,11 @@ export class MeService {
           ? { text: a.partText }
           : {}),
         ...(said === SECOND_PRAYER_LABEL
-          ? { closingPrayer: 'second' as const }
+          ? {
+              closingPrayer: guestStays(closing, a.weekStartDate)
+                ? ('free' as const)
+                : ('second' as const),
+            }
           : said === TALK_AND_PRAYER_LABEL
             ? { closingPrayer: 'too' as const }
             : {}),

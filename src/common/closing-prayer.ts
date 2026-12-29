@@ -143,3 +143,12 @@ export function partLabelKey(
     return TALK_AND_PRAYER_LABEL;
   return row.partKey;
 }
+
+/** It has been said that the guest of that week stays. */
+export function guestStays(
+  closing: Map<string, ClosingPrayer>,
+  week: string,
+): boolean {
+  const c = closing.get(String(week).slice(0, 10));
+  return c?.who === 'guest' && c.stays === true;
+}

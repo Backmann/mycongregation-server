@@ -141,6 +141,7 @@ describe('the closing prayer behind a guest speaker (real database)', () => {
   it('may be said again, and taken back', async () => {
     expect((await put('cp.chair', true)).body).toEqual({ stays: true });
     expect((await stored()).speaker_stays).toBe(true);
+    expect((await mine('cp.second'))[0].closingPrayer).toBe('free');
     expect((await put('cp.chair', null)).body).toEqual({ stays: null });
     expect(await stored()).toMatchObject({
       speaker_stays: null,
