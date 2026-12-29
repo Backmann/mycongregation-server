@@ -39,6 +39,10 @@ names, no personal data, no secrets.
 - Merging to `main` deploys (after `test`, `boot`, `db`); a backup is taken
   before each deploy (`scripts/pre-deploy-backup.sh`).
 - The server deploys before the app; a change the app depends on ships first.
+- Never merge while a meeting is held, nor half an hour before one: replacing the
+  server takes it away for some seconds. `scripts/release-container.sh` asks
+  the running server (`src/release-window`) and stops, changing nothing; run the
+  deploy again afterwards. A repair that cannot wait: `DURING_A_MEETING=yes`.
 - The deploy migrates the database while the OLD server still serves
   (`scripts/release-container.sh`). A migration that takes away, renames,
   retypes, puts a rule on existing rows or rewrites them carries
