@@ -149,6 +149,24 @@ describe('the second brother goes with the guest (real database)', () => {
     ]);
   });
 
+  it('off and on again before anybody was told: he hears nothing; after it, he does', async () => {
+    const { week, talk, prayer } = await weekend(null);
+    const programme = h.app.get(AssignmentsService);
+    await patch(talk, { speakerName: 'Guest One' });
+    await patch(prayer, { publisherId: card.second });
+    await programme.notifyChanges(tenantId, week, EventType.WEEKEND);
+    // By mistake, and put right within the ten minutes.
+    await patch(talk, { speakerName: null, publisherId: card.ours });
+    expect(await line(prayer)).toMatchObject({ who: null, news: true });
+    await patch(talk, { publisherId: null, speakerName: 'Guest One' });
+    expect(await line(prayer)).toMatchObject({ who: card.second, news: false });
+    // The removal was said: the return is said too.
+    await patch(talk, { speakerName: null, publisherId: card.ours });
+    await programme.notifyChanges(tenantId, week, EventType.WEEKEND);
+    await patch(talk, { publisherId: null, speakerName: 'Guest One' });
+    expect(await line(prayer)).toMatchObject({ who: card.second, news: true });
+  });
+
   it('another guest instead of the guest: the second stays', async () => {
     const { week, talk, prayer } = await weekend(null);
     await patch(talk, { speakerName: 'Guest One' });
