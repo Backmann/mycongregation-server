@@ -879,6 +879,28 @@ export class TerritoriesController {
   // ----------------------------- homes of a territory, keepers' marks ---
   // (15 November 2026)
 
+  /** Where the «не посещать» addresses stand on the territory's map. */
+  @Get(':id/no-call-places')
+  noCallPlaces(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.noCalls.places(user, id);
+  }
+
+  /**
+   * A two-hour link to the map of a territory whether it is given out or
+   * not, for those who see all of them.
+   */
+  @Post(':id/view-link')
+  @HttpCode(HttpStatus.OK)
+  territoryViewLink(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.links.territoryLink(user, id);
+  }
+
   @Get(':id/homes')
   homes(
     @CurrentUser() user: AuthenticatedUser,

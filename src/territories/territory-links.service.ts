@@ -29,6 +29,9 @@ const VIEW_SECONDS = 2 * 60 * 60;
 const SHARE_RE = /^[A-Za-z0-9_-]{32}$/;
 const VIEW_RE = /^v\.([0-9a-f]{32})\.([0-9a-z]{1,10})\.([0-9a-f]{32})$/;
 
+/** The same for a territory by itself, given out or not (29 December 2026). */
+const TERRITORY_RE = /^m\.([0-9a-f]{32})\.([0-9a-z]{1,10})\.([0-9a-f]{32})$/;
+
 const hashOf = (token: string) =>
   createHash('sha256').update(token).digest('hex');
 
@@ -51,7 +54,7 @@ export interface SharedTerritory {
 /**
  * Links without login to one territory's map (11 November 2026).
  *
- * Two kinds, one page:
+ * Three kinds, one page:
  *  - a VIEW link, made when someone who sees the territory in the app opens
  *    its map in the phone's browser (the app has no map of its own yet).
  *    Signed, not stored, good for two hours;
@@ -59,6 +62,9 @@ export interface SharedTerritory {
  *    with. Only its hash is kept; a new one replaces the old; it works until
  *    two months past the day the territory is due (a late holder still
  *    walks it) and stops the moment it comes back.
+ *
+ *  - a TERRITORY link, the first kind for a territory nobody holds: the
+ *    servant looks at what he is about to give out.
  *
  * The page shows the outline and the street map — never the «не
  * беспокоить» addresses, never a name. Every link that does not work gets
@@ -165,9 +171,14 @@ export class TerritoryLinksService {
     return s;
   }
 
-  private sign(hexId: string, exp: string): string {
+  private sign(
+    hexId: string,
+    exp: string,
+    // Each kind its own word: an assignment's link is no territory's.
+    kind: 'territory-view' | 'territory-map' = 'territory-view',
+  ): string {
     return createHmac('sha256', this.secret())
-      .update(`territory-view|${hexId}|${exp}`)
+      .update(`${kind}|${hexId}|${exp}`)
       .digest('hex')
       .slice(0, 32);
   }
@@ -197,6 +208,40 @@ export class TerritoryLinksService {
     const hexId = a.id.replace(/-/g, '');
     const exp = (Math.floor(Date.now() / 1000) + VIEW_SECONDS).toString(36);
     return { path: `/t/v.${hexId}.${exp}.${this.sign(hexId, exp)}` };
+  }
+
+  /** The same for a territory by itself: for those who see all of them. */
+  async territoryLink(user: AuthenticatedUser, territoryId: string) {
+    const access = await this.access.of(user);
+    const t =
+      access.seesAll && access.verified
+        ? await this.territories.findOne({
+            where: {
+              id: territoryId,
+              congregationId: user.congregationId,
+              archivedAt: IsNull(),
+            },
+            select: { id: true },
+          })
+        : null;
+    if (!t) throw new NotFoundException('Territory not found');
+    const hexId = t.id.replace(/-/g, '');
+    const exp = (Math.floor(Date.now() / 1000) + VIEW_SECONDS).toString(36);
+    return {
+      path: `/t/m.${hexId}.${exp}.${this.sign(hexId, exp, 'territory-map')}`,
+    };
+  }
+
+  /** The id in a signed link, or null: wrong, or its two hours are over. */
+  private signed(
+    m: RegExpExecArray,
+    kind: 'territory-view' | 'territory-map',
+  ): string | null {
+    const [, hexId, exp, sig] = m;
+    const want = Buffer.from(this.sign(hexId, exp, kind));
+    const got = Buffer.from(sig);
+    if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
+    return parseInt(exp, 36) * 1000 < Date.now() ? null : dashes(hexId);
   }
 
   /** The holder's own, or a keeper's: a link while the territory is out. */
@@ -250,18 +295,23 @@ export class TerritoryLinksService {
 
   /** The page behind a link; null for every link that does not work. */
   async shared(token: string): Promise<SharedTerritory | null> {
+    const m = TERRITORY_RE.exec(token);
+    if (m) {
+      const id = this.signed(m, 'territory-map');
+      const t =
+        id &&
+        (await this.territories.findOne({
+          where: { id, archivedAt: IsNull() },
+        }));
+      return t ? this.page(t, null) : null;
+    }
     let a: TerritoryAssignment | null = null;
     let view = false;
     const v = VIEW_RE.exec(token);
     if (v) {
-      const [, hexId, exp, sig] = v;
-      const want = Buffer.from(this.sign(hexId, exp));
-      const got = Buffer.from(sig);
-      if (want.length !== got.length || !timingSafeEqual(want, got)) {
-        return null;
-      }
-      if (parseInt(exp, 36) * 1000 < Date.now()) return null;
-      a = await this.assignments.findOne({ where: { id: dashes(hexId) } });
+      const id = this.signed(v, 'territory-view');
+      if (!id) return null;
+      a = await this.assignments.findOne({ where: { id } });
       view = true;
     } else if (SHARE_RE.test(token)) {
       a = await this.assignments.findOne({
@@ -286,24 +336,30 @@ export class TerritoryLinksService {
         archivedAt: IsNull(),
       },
     });
-    if (!t) return null;
+    return t ? this.page(t, a.dueOn) : null;
+  }
+
+  private async page(
+    t: Territory,
+    dueOn: string | null,
+  ): Promise<SharedTerritory | null> {
     // The records must be confirmed: before that nobody is told anything.
     const s = await this.settings.findOne({
-      where: { congregationId: a.congregationId },
+      where: { congregationId: t.congregationId },
     });
     if (!s?.verifiedAt) return null;
     // The «не посещать» addresses never leave the app by a link that can
     // be passed on; the page says how many there are, so the walker asks
     // the territory servant (13 November 2026).
     const noCalls = await this.noCalls.count({
-      where: { territoryId: t.id, congregationId: a.congregationId },
+      where: { territoryId: t.id, congregationId: t.congregationId },
     });
     return {
       number: t.number,
       locality: t.locality,
       geometry: t.geometry,
-      dueOn: a.dueOn,
-      congregationId: a.congregationId,
+      dueOn,
+      congregationId: t.congregationId,
       mapReady: !!s.mapBuiltAt,
       noCalls,
     };

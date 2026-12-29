@@ -183,7 +183,7 @@ export function parseAddress(raw: string): ParsedAddress | null {
 }
 
 /** Is the territory of that town: «Hamm», «Hamm-Heessen» and «Heessen» are all «Hamm - Heessen». */
-function isOf(label: string, town: string): boolean {
+export function isOf(label: string, town: string): boolean {
   const parts = label.split(/\s+-\s+/).map(townName);
   return (
     parts.includes(town) ||
