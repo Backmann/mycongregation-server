@@ -93,6 +93,10 @@ export async function startHarness(): Promise<Harness> {
   );
   await app.init();
   const db = app.get(DataSource);
+  // One port for the whole file (29 December 2026). Left to itself supertest
+  // opens one for each request and closes it with the first answer — under
+  // others sent at the same moment, which then met «connection refused».
+  await app.listen(0, '127.0.0.1');
   const server = app.getHttpServer();
   const tokens = new Map<string, string>();
 
