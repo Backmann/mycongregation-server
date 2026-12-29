@@ -56,6 +56,8 @@
 # printed; whole texts stay on the server in $COMPOSE_DIR/release-*.log, for
 # root alone.
 #
+# Never while a meeting is held, nor half an hour before one.
+#
 # Test hooks: COMPOSE_DIR, MIGRATIONS_DIR, BACKUP, HEALTH_SECONDS, HEALTH_PAUSE.
 set -euo pipefail
 
@@ -155,6 +157,25 @@ wait_for() {
     sleep "$HEALTH_PAUSE"
   done
 }
+
+# Not while a meeting is held (src/release-window): the running server knows
+# the hours. One that cannot say — it is down, or older than the question —
+# holds nothing up: this release may be the repair.
+echo "=== Is a meeting held now? ==="
+if [ "${DURING_A_MEETING:-}" = yes ]; then
+  echo "Not asked: DURING_A_MEETING=yes."
+else
+  WINDOW=$(timeout 40 docker compose exec -T server timeout 30 node dist/src/release-window/cli.js </dev/null 2>/dev/null | tail -c 20 || true)
+  case "$WINDOW" in
+    *meeting)
+      echo "Yes, or within half an hour. The running server and the database were not touched. Run this deploy again after the meeting."
+      echo "For a repair that cannot wait: DURING_A_MEETING=yes."
+      exit 1
+      ;;
+    *quiet) echo "No." ;;
+    *) echo "The running server cannot tell. Going on." ;;
+  esac
+fi
 
 echo "=== The server there is now ==="
 IMAGE_NAME=$(about '{{.Config.Image}}')

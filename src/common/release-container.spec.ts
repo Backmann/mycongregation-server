@@ -60,6 +60,7 @@ case "$*" in
   "tag sha256:old "*) echo "keep $3" >> "$LOG"; exit "$KEEP_RC" ;;
   "tag mycongregation-server:before-release"*" the-name") echo old-image >> "$LOG" ;;
   *" logs "*) printf "$LOGS" ;;
+  *release-window/cli.js*) printf "$WINDOW" ;;
   *"exec -T server timeout 5 wget"*)
     # Who answers: the old one until the first «up», and after its image has
     # its name back; the new one in between.
@@ -108,6 +109,7 @@ function env(over: Record<string, string>): Record<string, string> {
     KEEP_RC: '0',
     NAME: 'the-name',
     BUSY: '0',
+    WINDOW: 'quiet',
     BACKUP: join(dir, 'backup'),
     ...over,
   };
@@ -129,6 +131,24 @@ function release(over: Record<string, string> = {}) {
 describe('release-container.sh', () => {
   it('nothing pending: only the server is replaced', () => {
     expect(release()).toMatchObject({ code: 0, did: [...BEGUN, 'show', 'up'] });
+  });
+
+  describe('while a meeting is held (29 December 2026)', () => {
+    it('nothing is touched, and the deploy is red', () => {
+      const r = release({ WINDOW: 'meeting' });
+      expect(r).toMatchObject({ code: 1, did: [] });
+      expect(r.out).toMatch(/again after the meeting/);
+    });
+
+    it('unless it is a repair that cannot wait', () => {
+      expect(
+        release({ WINDOW: 'meeting', DURING_A_MEETING: 'yes' }),
+      ).toMatchObject({ code: 0, did: [...BEGUN, 'show', 'up'] });
+    });
+
+    it('a server that cannot tell holds nothing up', () => {
+      expect(release({ WINDOW: '' })).toMatchObject({ code: 0 });
+    });
   });
 
   it('pending: the database first, the old server serving meanwhile', () => {
