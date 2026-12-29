@@ -2,6 +2,8 @@ import { Logger } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { AuditLogService } from '../audit-log/audit-log.service';
 import type { Assignment } from '../entities/assignment.entity';
+import { isInactive } from '../common/inactive';
+import { Publisher } from '../entities/publisher.entity';
 import { AssignmentStatus } from '../common/enums/assignment-status.enum';
 import { EventType } from '../common/enums/event-type.enum';
 import {
@@ -51,7 +53,19 @@ export async function followSecondPrayer(
     if (!next) return;
     const prayer = rows.find((r) => r.id === next.id)!;
     const was = slotSnapshot(prayer);
-    const moved = prayer.publisherId !== next.publisherId;
+    // Coming back he is given the part anew: not to a brother who has become
+    // inactive, or whose card is gone. The line then waits for another.
+    if (next.publisherId && next.publisherId !== prayer.publisherId) {
+      const card = await assignments.manager.getRepository(Publisher).findOne({
+        where: { id: next.publisherId, congregationId },
+        select: { id: true, status: true },
+      });
+      if (!card || isInactive(card)) {
+        next.publisherId = null;
+        next.secondPublisherId = null;
+      }
+    }
+    const moved = (prayer.publisherId ?? null) !== next.publisherId;
     prayer.publisherId = next.publisherId;
     prayer.secondPublisherId = next.secondPublisherId;
     if (moved && prayer.status === AssignmentStatus.PUBLISHED)
@@ -99,7 +113,10 @@ export function secondAfter(
     return by === 'talk' ? set(second, second) : set(null, null);
   }
   // Nobody speaks yet: between two saves, or a guest still sought.
-  if (!talk.publisherId) return null;
+  // What a person does to the prayer meanwhile is his word: taken off by hand
+  // the second is forgotten, and does not come back with the next guest.
+  if (!talk.publisherId)
+    return by === 'prayer' ? set(now, now === second ? second : null) : null;
   if (by === 'prayer') return set(now, null);
   // Our own brother speaks and prays.
   return now && now === second && now !== talk.publisherId

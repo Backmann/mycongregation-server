@@ -654,6 +654,18 @@ export class AssignmentsService {
         'talk',
       );
     }
+    // A prayer's line added on its own, its brother already in it.
+    for (const a of saved) {
+      if (a.partKey !== CLOSING_PRAYER_PART || talkWeeks.has(a.weekStartDate))
+        continue;
+      await followSecondPrayer(
+        this.repo,
+        this.auditLog,
+        congregationId,
+        a.weekStartDate,
+        'prayer',
+      );
+    }
     return saved;
   }
 

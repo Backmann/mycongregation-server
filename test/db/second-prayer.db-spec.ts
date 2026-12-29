@@ -125,6 +125,30 @@ describe('the second brother goes with the guest (real database)', () => {
     expect(log.length).toBeGreaterThanOrEqual(3);
   });
 
+  it('taken off by hand, or inactive meanwhile, he does not come back', async () => {
+    const one = await weekend(null);
+    await patch(one.talk, { speakerName: 'Guest One' });
+    await patch(one.prayer, { publisherId: card.second });
+    await patch(one.talk, { speakerName: null });
+    await patch(one.prayer, { publisherId: null });
+    await patch(one.talk, { speakerName: 'Guest Two' });
+    expect(await line(one.prayer)).toMatchObject({ who: null, second: null });
+
+    const two = await weekend(null);
+    await patch(two.talk, { speakerName: 'Guest One' });
+    await patch(two.prayer, { publisherId: card.third });
+    await patch(two.talk, { speakerName: null, publisherId: card.ours });
+    expect((await line(two.prayer)).who).toBeNull();
+    await h.sql(`UPDATE publishers SET deleted_at = now() WHERE id = $1`, [
+      card.third,
+    ]);
+    await patch(two.talk, { publisherId: null, speakerName: 'Guest One' });
+    expect(await line(two.prayer)).toMatchObject({ who: null, second: null });
+    await h.sql(`UPDATE publishers SET deleted_at = NULL WHERE id = $1`, [
+      card.third,
+    ]);
+  });
+
   it('another guest instead of the guest: the second stays', async () => {
     const { week, talk, prayer } = await weekend(null);
     await patch(talk, { speakerName: 'Guest One' });

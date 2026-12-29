@@ -38,6 +38,12 @@ describe('the second brother goes with the guest (R-88)', () => {
     expect(after([guest, prayer(null, 'b')], 'prayer')).toEqual([null, null]);
     expect(after([ours, prayer(null, 'b')], 'prayer')).toEqual([null, null]);
   });
+  it('taken off by hand while nobody speaks, he does not come with the next guest', () => {
+    expect(after([nobody, prayer(null, 'b')], 'prayer')).toEqual([null, null]);
+    expect(after([guest, prayer(null, null)], 'talk')).toBeNull();
+    expect(after([nobody, prayer('c', 'b')], 'prayer')).toEqual(['c', null]);
+    expect(after([nobody, prayer('b', 'b')], 'prayer')).toBeNull();
+  });
   it('a brother named beside our own speaker on purpose stays', () => {
     expect(after([ours, prayer('b', null)], 'talk')).toBeNull();
     expect(after([ours, prayer('b', 'b')], 'prayer')).toEqual(['b', null]);
