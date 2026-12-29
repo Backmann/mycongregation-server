@@ -106,7 +106,12 @@ export class ConductLiveController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: GuestStaysDto,
   ) {
-    return this.service.guestStays(user, dto.weekStartDate, dto.stays);
+    return this.service.guestStays(
+      user,
+      dto.weekStartDate,
+      dto.stays,
+      dto.about,
+    );
   }
 
   @Post('take')

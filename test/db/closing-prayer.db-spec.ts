@@ -13,8 +13,19 @@ describe('the closing prayer behind a guest speaker (real database)', () => {
   let talkId: string;
   const card: Record<string, string> = {};
 
-  const put = (who: string, stays: unknown, w = week) =>
-    h.as(who).put('/conduct-live/guest-stays', { weekStartDate: w, stays });
+  const about = async () =>
+    (
+      await h.sql<{ k: string }>(
+        `SELECT coalesce(talk_exchange_id::text, '') || ':' || coalesce(visiting_speaker_id::text, '') AS k FROM assignments WHERE id = $1`,
+        [talkId],
+      )
+    )[0].k;
+  const put = async (who: string, stays: unknown, w = week, of?: string) =>
+    h.as(who).put('/conduct-live/guest-stays', {
+      weekStartDate: w,
+      stays,
+      about: of ?? (await about()),
+    });
   const part = async (
     partKey: string,
     order: number,
@@ -103,6 +114,25 @@ describe('the closing prayer behind a guest speaker (real database)', () => {
     });
   });
 
+  it('what he saw before the rule is no «changed»; the prayer becoming his is', async () => {
+    const changes = async () =>
+      (await h.as('cp.second').get('/me/agenda/changes')).body as {
+        changes: { id: string; fields: string[] }[];
+      };
+    await h.as('cp.second').post('/me/agenda/seen', {});
+    await h.sql(
+      `UPDATE agenda_seen SET title = 'Заключительная молитва' WHERE item_id = $1`,
+      [`part:${prayerId}`],
+    );
+    expect((await changes()).changes).toEqual([]);
+    await h.as('cp.second').post('/me/agenda/seen', {});
+    await put('cp.chair', false);
+    expect((await changes()).changes).toMatchObject([
+      { id: `part:${prayerId}`, fields: ['title'] },
+    ]);
+    await put('cp.chair', null);
+  });
+
   it('the chairman says he leaves: kept, seen at the next ask, nobody is announced', async () => {
     const live = () =>
       h.as('cp.chair').get(`/conduct-live?week=${week}&kind=weekend`);
@@ -125,7 +155,7 @@ describe('the closing prayer behind a guest speaker (real database)', () => {
       `SELECT * FROM audit_logs WHERE entity_id = $1`,
       [prayerId],
     );
-    expect(log).toHaveLength(1);
+    expect(log).toHaveLength(3);
   });
 
   it('another guest: the answer about the first stands no more', async () => {
@@ -135,6 +165,10 @@ describe('the closing prayer behind a guest speaker (real database)', () => {
       speakerName: 'Guest Two',
     });
     expect([200, 201]).toContain(r.status);
+    // His screen still showed the first guest when he tapped.
+    const late = await put('cp.chair', false, week, ':');
+    expect(late.status).toBe(409);
+    expect(late.body.code).toBe('CLOSING_PRAYER_OTHER_GUEST');
     expect((await mine('cp.second'))[0].closingPrayer).toBe('second');
   });
 

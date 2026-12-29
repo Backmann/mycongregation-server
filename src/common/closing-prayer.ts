@@ -152,3 +152,21 @@ export function guestStays(
   const c = closing.get(String(week).slice(0, 10));
   return c?.who === 'guest' && c.stays === true;
 }
+
+/**
+ * The closing prayer is called more exactly since R-87: «Closing prayer» in
+ * what a person last saw and «Closing prayer, if the speaker does not stay»
+ * now is the same part said better, and no «changed». The other way round is
+ * news: the prayer has become his.
+ */
+export function sameSaidBetter(
+  was: string,
+  now: string,
+  names: Record<string, string>,
+): boolean {
+  return (
+    (was === names[CLOSING_PRAYER_PART] &&
+      now === names[SECOND_PRAYER_LABEL]) ||
+    (was === names[PUBLIC_TALK_PART] && now === names[TALK_AND_PRAYER_LABEL])
+  );
+}

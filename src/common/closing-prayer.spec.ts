@@ -5,6 +5,7 @@ import {
   closingPrayers,
   guestKeyOf,
   partLabelKey,
+  sameSaidBetter,
 } from './closing-prayer';
 import { AssignmentStatus } from './enums/assignment-status.enum';
 import { countProgramme } from '../readiness/readiness.service';
@@ -114,6 +115,18 @@ describe('who says the closing prayer at the weekend (R-87)', () => {
     find.mockResolvedValue([ours, prayer()]);
     const own = await closingPrayers({ find } as never, 'c', [WEEK]);
     expect(partLabelKey(ours, own)).toBe(TALK_AND_PRAYER_LABEL);
+  });
+
+  it('the same part said better is no change; the prayer becoming his is', () => {
+    const n = PART_NAMES.ru;
+    const plain = n.weekend_closing_prayer;
+    const second = n[SECOND_PRAYER_LABEL];
+    expect(sameSaidBetter(plain, second, n)).toBe(true);
+    expect(
+      sameSaidBetter(n.public_talk_speaker, n[TALK_AND_PRAYER_LABEL], n),
+    ).toBe(true);
+    expect(sameSaidBetter(second, plain, n)).toBe(false);
+    expect(sameSaidBetter(n.weekend_chairman, second, n)).toBe(false);
   });
 
   it('asks nothing for weeks before the rule', async () => {

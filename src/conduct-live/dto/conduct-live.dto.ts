@@ -6,7 +6,9 @@ import {
   IsISO8601,
   IsObject,
   IsOptional,
+  IsString,
   Max,
+  MaxLength,
   Min,
   ValidateIf,
 } from 'class-validator';
@@ -55,6 +57,11 @@ export class GuestStaysDto {
   @ValidateIf((o: GuestStaysDto) => o.stays !== null)
   @IsBoolean()
   stays!: boolean | null;
+
+  /** The guest the asker had before him (common/closing-prayer.ts, guestKeyOf). */
+  @IsString()
+  @MaxLength(80)
+  about!: string;
 }
 
 /** Take the meeting over — optionally with the taker's own run. */

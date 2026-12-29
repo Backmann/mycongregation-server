@@ -536,6 +536,7 @@ export class ConductLiveService {
     user: AuthenticatedUser,
     weekStartDate: string,
     stays: boolean | null,
+    about: string,
     now = new Date(),
   ): Promise<{ stays: boolean | null }> {
     const week = this.monday(weekStartDate);
@@ -570,6 +571,16 @@ export class ConductLiveService {
         refusal(
           'CLOSING_PRAYER_NO_GUEST',
           'No guest speaker says the closing prayer at this meeting.',
+        ),
+      );
+    }
+    // Another guest was put on the talk while the question stood on the
+    // screen: what was said of the first is not said of him.
+    if (about !== guestKeyOf(talk)) {
+      throw new ConflictException(
+        refusal(
+          'CLOSING_PRAYER_OTHER_GUEST',
+          'The speaker has been replaced since; look again and answer about him.',
         ),
       );
     }

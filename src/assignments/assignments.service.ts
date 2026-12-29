@@ -68,7 +68,13 @@ import { canSeeProgrammeDrafts } from './programme-drafts';
 import { assertPartInItsMeeting } from './part-meeting';
 import { PublisherAppointment } from '../common/enums/publisher-appointment.enum';
 import { refusal } from '../common/errors/refusal';
-import { closingPrayers, partLabelKey } from '../common/closing-prayer';
+import {
+  CLOSING_PRAYER_PART,
+  SECOND_PRAYER_LABEL,
+  TALK_AND_PRAYER_LABEL,
+  closingPrayers,
+  partLabelKey,
+} from '../common/closing-prayer';
 import { OPENING_SONG_PART_KEY, songNumber } from '../talk-exchange/week-songs';
 import { logSlotFollowed, slotSnapshot } from './slot-journal';
 
@@ -1803,10 +1809,11 @@ export class AssignmentsService {
               type: 'part',
               partnerId: otherId,
             });
-            // The second brother for the closing prayer, and the speaker who
-            // prays himself, are told what it is and not the song or theme.
+            // The second brother for the closing prayer is told what it is,
+            // not the song in its title.
             const said = partLabelKey(m, closing);
-            const title = said === m.partKey ? (m.partTitle?.trim() ?? '') : '';
+            const title =
+              said === SECOND_PRAYER_LABEL ? '' : (m.partTitle?.trim() ?? '');
             // A part done by two is named by its head only — «Начинайте
             // разговор», not the imported note after it — or the pair would
             // sit at the end of 120 characters, cut off on a locked screen.
@@ -1836,9 +1843,14 @@ export class AssignmentsService {
               },
               lang,
             );
+            // The speaker who prays himself hears of both, the theme first.
+            const also =
+              said === TALK_AND_PRAYER_LABEL && title
+                ? `, ${PART_NAMES[lang][CLOSING_PRAYER_PART]}`
+                : '';
             return (
               withPair(
-                plain,
+                plain + also,
                 {
                   assistant: assisting,
                   with: other ? [other] : [],
