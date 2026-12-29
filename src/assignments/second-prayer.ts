@@ -3,6 +3,7 @@ import type { Repository } from 'typeorm';
 import type { AuditLogService } from '../audit-log/audit-log.service';
 import type { Assignment } from '../entities/assignment.entity';
 import { isInactive } from '../common/inactive';
+import { AssignmentNotice } from '../entities/assignment-notice.entity';
 import { Publisher } from '../entities/publisher.entity';
 import { AssignmentStatus } from '../common/enums/assignment-status.enum';
 import { EventType } from '../common/enums/event-type.enum';
@@ -69,7 +70,13 @@ export async function followSecondPrayer(
     prayer.publisherId = next.publisherId;
     prayer.secondPublisherId = next.secondPublisherId;
     if (moved && prayer.status === AssignmentStatus.PUBLISHED)
-      prayer.changedSincePublish = true;
+      // Off and on again before anybody was told: he knows what he knew, and
+      // hears nothing. Once his removal was said, his return is said too.
+      prayer.changedSincePublish = !(await stillTold(
+        assignments,
+        congregationId,
+        prayer,
+      ));
     await assignments.save(prayer);
     if (moved) await logSlotFollowed(auditLog, was, prayer);
   } catch (err) {
@@ -79,6 +86,32 @@ export async function followSecondPrayer(
       `the second brother did not follow the speaker, week ${weekStartDate}: ${String(err)}`,
     );
   }
+}
+
+/** The last word this brother had about this line is that it is his. */
+async function stillTold(
+  assignments: Repository<Assignment>,
+  congregationId: string,
+  prayer: Assignment,
+): Promise<boolean> {
+  if (!prayer.publisherId) return false;
+  const card = await assignments.manager.getRepository(Publisher).findOne({
+    where: { id: prayer.publisherId, congregationId },
+    select: { id: true, userId: true },
+  });
+  if (!card?.userId) return false;
+  // Told of a part he then lost, his mark is dropped (announceRemovals).
+  return (
+    (await assignments.manager.getRepository(AssignmentNotice).count({
+      where: {
+        congregationId,
+        userId: card.userId,
+        itemType: 'part',
+        itemId: prayer.id,
+        assistant: false,
+      },
+    })) > 0
+  );
 }
 
 type Next = Pick<Assignment, 'id' | 'publisherId' | 'secondPublisherId'>;
