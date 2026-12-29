@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsIn,
   ArrayMaxSize,
   ArrayMinSize,
@@ -58,6 +59,11 @@ export class ConductRunSegmentDto {
   @Min(0)
   @Max(6 * 60 * 60)
   startSec?: number | null;
+
+  /** False: nobody timed this part (R-85). Absent: measured. */
+  @IsOptional()
+  @IsBoolean()
+  measured?: boolean;
 }
 
 export class SaveConductRunDto {
@@ -92,4 +98,17 @@ export class SaveConductRunDto {
   @IsOptional()
   @IsIn(['midweek', 'weekend'])
   eventType?: 'midweek' | 'weekend';
+
+  /** How often the running device lost the server, and for how long (R-84). */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10_000)
+  linkDrops?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(6 * 60 * 60)
+  linkDropSec?: number;
 }

@@ -16,6 +16,7 @@ import { EventType } from '../common/enums/event-type.enum';
 import { DutyType } from '../common/enums/duty-type.enum';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { refusal } from '../common/errors/refusal';
+import { isUniqueViolation } from '../common/un-delete';
 import {
   isCongregationElder,
   isConductOverseer,
@@ -66,6 +67,12 @@ export interface ConductLiveRoles {
   isTimekeeper: boolean;
   hasTimekeeper: boolean;
   timekeeperName: string | null;
+  /**
+   * When the screen on the stage last asked for this meeting (R-84): the one
+   * who is to run it sees, before it begins, that the screen is on the line.
+   * Null: not since this server started, or the asker does not run it.
+   */
+  stageSeenAt: string | null;
 }
 
 /**
@@ -106,6 +113,13 @@ export class ConductLiveService {
     private readonly duties: Repository<Duty>,
     private readonly meetingDay: MeetingDayService,
   ) {}
+
+  /**
+   * When each congregation's stage screen last asked, and for which meeting.
+   * In memory on purpose: it asks every two seconds, so a new server knows
+   * it again at once, and nothing of it is worth keeping.
+   */
+  private readonly stageSeen = new Map<string, { of: string; at: Date }>();
 
   /**
    * When the meeting's programme last changed (22 October 2026): the newest
@@ -424,6 +438,10 @@ export class ConductLiveService {
       !(await isCongregationElder(user, this.publishers))
     )
       throw this.forbidden();
+    const of = `${week}|${kind}`;
+    if (user.role === UserRole.STAGE && !practice)
+      this.stageSeen.set(user.congregationId, { of, at: now });
+    const stage = mayRun ? this.stageSeen.get(user.congregationId) : undefined;
     const roles: ConductLiveRoles = {
       mayRun,
       isChairman,
@@ -432,6 +450,7 @@ export class ConductLiveService {
       timekeeperName: keeper
         ? await this.nameOf(user.congregationId, keeper)
         : null,
+      stageSeenAt: stage && stage.of === of ? stage.at.toISOString() : null,
     };
 
     // After the meeting's day there is no meeting «as it runs» to show — only
@@ -503,7 +522,7 @@ export class ConductLiveService {
     const state = this.checkState(stateIn);
     if (!(await this.mayRun(user, week, kind))) throw this.forbidden();
     await this.refuseOutOfTime(user.congregationId, week, kind, practice);
-    const row = await this.findRow(
+    let row = await this.findRow(
       user.congregationId,
       week,
       kind,
@@ -521,22 +540,36 @@ export class ConductLiveService {
           practice: true,
         });
       }
-      const created = await this.live.save(
-        this.live.create({
-          congregationId: user.congregationId,
-          weekStartDate: week,
-          eventType: kind,
-          room: MAIN_ROOM,
-          practice: practice === true,
-          state,
-          epoch: 1,
-          controllerUserId: user.id,
-          controllerDeviceId: deviceId,
-          controllerSeenAt: now,
-          chairmanSeenAt: null,
-        }),
-      );
-      return this.view(created, user, deviceId);
+      try {
+        const created = await this.live.save(
+          this.live.create({
+            congregationId: user.congregationId,
+            weekStartDate: week,
+            eventType: kind,
+            room: MAIN_ROOM,
+            practice: practice === true,
+            state,
+            epoch: 1,
+            controllerUserId: user.id,
+            controllerDeviceId: deviceId,
+            controllerSeenAt: now,
+            chairmanSeenAt: null,
+          }),
+        );
+        return this.view(created, user, deviceId);
+      } catch (e) {
+        // TWO BROTHERS IN THE SAME SECOND (R-84): both found no row, and one
+        // of them has made it by now. The other is told who runs the meeting,
+        // as with any later tap — not that the server broke.
+        if (!isUniqueViolation(e)) throw e;
+        row = await this.findRow(
+          user.congregationId,
+          week,
+          kind,
+          practice === true,
+        );
+        if (!row) throw e;
+      }
     }
     if (!this.isHand(row, user, deviceId) || row.epoch !== epoch) {
       throw new ConflictException(

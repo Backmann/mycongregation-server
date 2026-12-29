@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { WeekRulesService } from '../common/week-rules.service';
 import { CongregationClock } from '../common/congregation-clock.service';
+import { minutesOfDayIn, todayIn } from '../common/congregation-clock';
 import { EventType } from '../common/enums/event-type.enum';
 import type { ConductKind } from '../common/conduct-kind';
 
@@ -60,6 +61,30 @@ export class MeetingDayService {
     const date = await this.meetingDate(congregationId, week, kind);
     if (!date) return false;
     return date > (await this.clock.todayFor(congregationId));
+  }
+
+  /**
+   * Whether `end` lies before that week's meeting begins — by its day and the
+   * hour the week rules give, in the congregation's own time. False when the
+   * rules know no day or no hour.
+   */
+  async endedBeforeStart(
+    congregationId: string,
+    week: string,
+    kind: ConductKind,
+    end: Date,
+  ): Promise<boolean> {
+    const ctx = await this.weekRules.contextOf(congregationId);
+    const rules = this.weekRules.rulesFrom(ctx, week);
+    const meeting = rules.meetings.find((m) => (m.kind as string) === kind);
+    const at = /^(\d{1,2}):(\d{2})/.exec(
+      meeting ? (rules.timeOf(meeting.kind) ?? '') : '',
+    );
+    if (!meeting?.date || !at) return false;
+    const zone = await this.clock.timezoneOf(congregationId);
+    const day = todayIn(end, zone);
+    if (day !== meeting.date) return day < meeting.date;
+    return minutesOfDayIn(end, zone) < Number(at[1]) * 60 + Number(at[2]);
   }
 
   /** True on the day of that week's meeting (the congregation's today). */

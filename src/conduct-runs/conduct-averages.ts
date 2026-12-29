@@ -69,6 +69,12 @@ export function measuresOf(
   let prevEnd: number | null = null;
   const coWeek = segments.some((s) => CO_WEEK.has(s.key));
   for (const s of segments) {
+    // Nobody timed it (R-85): it teaches nothing, and no walk is measured
+    // from its end.
+    if (s.measured === false) {
+      prevEnd = null;
+      continue;
+    }
     if ((CLOSING.has(s.key) && !coWeek) || MIDDLE.has(s.key)) {
       const song = songSec(s);
       if (song !== null) {
