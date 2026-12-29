@@ -77,6 +77,7 @@ import {
 } from '../common/closing-prayer';
 import { OPENING_SONG_PART_KEY, songNumber } from '../talk-exchange/week-songs';
 import { logSlotFollowed, slotSnapshot } from './slot-journal';
+import { followSecondPrayer } from './second-prayer';
 
 const PUBLIC_TALK_PART_KEY = 'public_talk_speaker';
 
@@ -501,6 +502,14 @@ export class AssignmentsService {
       if (!lock.held) {
         await this.applyChairmanPrayerRule(congregationId, saved, null);
         await this.applyTreasuresPrayerLink(congregationId, saved, null);
+        if (saved.partKey === CLOSING_PRAYER_PART)
+          await followSecondPrayer(
+            this.repo,
+            this.auditLog,
+            congregationId,
+            saved.weekStartDate,
+            'prayer',
+          );
       }
     }
     // Keep the "К нам" journal in sync when the weekend public-talk slot is
@@ -545,6 +554,14 @@ export class AssignmentsService {
         congregationId,
         saved.weekStartDate,
       );
+      if (!(await this.freeze.lockOf(congregationId, saved)).held)
+        await followSecondPrayer(
+          this.repo,
+          this.auditLog,
+          congregationId,
+          saved.weekStartDate,
+          'talk',
+        );
     }
     return saved;
   }
@@ -629,6 +646,13 @@ export class AssignmentsService {
     // a week without a visit.
     for (const week of talkWeeks.keys()) {
       await this.talkExchange.circuitVisitApplied(congregationId, week);
+      await followSecondPrayer(
+        this.repo,
+        this.auditLog,
+        congregationId,
+        week,
+        'talk',
+      );
     }
     return saved;
   }
@@ -876,6 +900,26 @@ export class AssignmentsService {
     // held they would rewrite a neighbouring part — and the microphone in
     // the duties, which are frozen from the day after (13 October 2026).
     if (lock.held) return saved;
+    // The second brother for the closing prayer goes with the guest (R-88).
+    if (saved.partKey === PUBLIC_TALK_PART_KEY)
+      await followSecondPrayer(
+        this.repo,
+        this.auditLog,
+        congregationId,
+        saved.weekStartDate,
+        'talk',
+      );
+    else if (
+      saved.partKey === CLOSING_PRAYER_PART &&
+      (saved.publisherId ?? null) !== (prevPublisherId ?? null)
+    )
+      await followSecondPrayer(
+        this.repo,
+        this.auditLog,
+        congregationId,
+        saved.weekStartDate,
+        'prayer',
+      );
     // Congregation rule: chairman -> concluding/opening prayer auto-fill.
     const ruleWarnings = await this.applyChairmanPrayerRule(
       congregationId,
@@ -1293,6 +1337,14 @@ export class AssignmentsService {
       congregationId,
       dto.targetWeekStartDate,
     );
+    for (const week of [dto.sourceWeekStartDate, dto.targetWeekStartDate])
+      await followSecondPrayer(
+        this.repo,
+        this.auditLog,
+        congregationId,
+        week,
+        'talk',
+      );
     return { source, target };
   }
 
@@ -1435,6 +1487,13 @@ export class AssignmentsService {
         congregationId,
         restored.weekStartDate,
         { speakerChanged: false, lineRestored: true },
+      );
+      await followSecondPrayer(
+        this.repo,
+        this.auditLog,
+        congregationId,
+        restored.weekStartDate,
+        'talk',
       );
     }
     return restored;
