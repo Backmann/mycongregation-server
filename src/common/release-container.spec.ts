@@ -489,6 +489,15 @@ describe('release-container.sh', () => {
       process.kill(-child.pid!, 'SIGHUP');
       await until(() => /up|start/.test(done().at(-1) ?? ''));
       expect(done()).toEqual(did);
+      // It goes on to its own end, and leaves its words for whoever lost the
+      // connection — the last thing it writes. Waited for: the folder was
+      // removed under a script still at work (nightly, 29 December 2026).
+      const last = join(dir, 'release-last.log');
+      await until(
+        () =>
+          existsSync(last) && /Answers after/.test(readFileSync(last, 'utf8')),
+      );
+      expect(readFileSync(last, 'utf8')).toMatch(/Answers after/);
     },
     20_000,
   );
