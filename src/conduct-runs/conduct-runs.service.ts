@@ -234,8 +234,12 @@ export class ConductRunsService {
     row.totalSec = dto.totalSec;
     row.plannedSec = dto.plannedSec;
     row.startedAt = dto.startedAt ? new Date(dto.startedAt) : null;
-    row.linkDrops = dto.linkDrops ?? null;
-    row.linkDropSec = dto.linkDropSec ?? null;
+    row.linkDrops =
+      dto.linkDrops === undefined ? null : Math.min(dto.linkDrops, 9999);
+    row.linkDropSec =
+      dto.linkDropSec === undefined
+        ? null
+        : Math.min(dto.linkDropSec, dto.totalSec);
     row.savedBy = user.id;
     row.savedAt = now;
     const saved = await this.runs.save(row);

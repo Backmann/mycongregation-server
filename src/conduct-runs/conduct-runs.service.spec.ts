@@ -482,6 +482,10 @@ describe('what is kept of a meeting that began by itself (R-84, R-85)', () => {
     expect(
       await service.save(admin, { ...dto, linkDrops: 3, linkDropSec: 95 }),
     ).toMatchObject({ linkDrops: 3, linkDropSec: 95 });
+    // Out of range: cut to the meeting, never a refused result.
+    expect(
+      await service.save(admin, { ...dto, linkDrops: 1, linkDropSec: 90_000 }),
+    ).toMatchObject({ linkDropSec: dto.totalSec });
     expect(await service.save(admin, dto)).toMatchObject({
       linkDrops: null,
       linkDropSec: null,

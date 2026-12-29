@@ -44,6 +44,50 @@ describe('two first taps at once (real database)', () => {
     }
   });
 
+  it('a first tap over a row not begun takes it only as it was seen', async () => {
+    const week = monday(7);
+    const take = (device: string, extra: object) =>
+      h.as('admin').post('/conduct-live/take', {
+        weekStartDate: week,
+        eventType: 'midweek',
+        deviceId: device,
+        ...extra,
+      });
+    const running = { v: 1, index: 3, meetingStartedAt: 1 };
+    // The chairman holds the start; the keeper's phone sees it and sleeps.
+    const held = await tap(week, 'device-chair');
+    const seen = held.body.live.updatedAt as string;
+    // He begins and taps on; the epoch stays, the row does not.
+    const go = await h.as('admin').put('/conduct-live', {
+      weekStartDate: week,
+      eventType: 'midweek',
+      epoch: held.body.live.epoch,
+      deviceId: 'device-chair',
+      state: running,
+    });
+    expect(go.status).toBe(200);
+    const late = await take('device-keeper', {
+      seenUpdatedAt: seen,
+      state: { v: 1, index: 5, missed: ['a'] },
+    });
+    expect(late.status).toBe(409);
+    expect(late.body.code).toBe('CONDUCT_LIVE_NOT_YOURS');
+    const [row] = await h.sql<{ i: string; d: string }>(
+      `SELECT state->>'index' AS i, controller_device_id AS d FROM conduct_live
+        WHERE week_start_date = $1 AND event_type = 'midweek'`,
+      [week],
+    );
+    expect(row).toEqual({ i: '3', d: 'device-chair' });
+    // Seen as it is: taken, the epoch one further. Asked by a person: always.
+    const now = await take('device-keeper', {
+      seenUpdatedAt: go.body.live.updatedAt,
+      state: running,
+    });
+    expect(now.status).toBe(201);
+    expect(now.body.live).toMatchObject({ mine: true, epoch: 2 });
+    expect((await take('device-chair', {})).body.live.epoch).toBe(3);
+  });
+
   it('a result keeps how the link did, and which part nobody timed', async () => {
     const week = monday(1);
     const seg = {

@@ -608,6 +608,7 @@ export class ConductLiveService {
     kind: ConductKind = EventType.MIDWEEK,
     deviceId: string | null = null,
     practice?: boolean,
+    seenUpdatedAt: Date | null = null,
   ): Promise<ConductLiveView> {
     const week = this.monday(weekStartDate);
     if (!(await this.mayRun(user, week, kind))) throw this.forbidden();
@@ -629,6 +630,36 @@ export class ConductLiveService {
         deviceId,
         practice,
       );
+    }
+    if (seenUpdatedAt) {
+      // One statement, so a tap landing between a look and a write counts:
+      // the row is taken only as the taker saw it (to the millisecond, which
+      // is all the wire carries).
+      const taken = await this.live
+        .createQueryBuilder()
+        .update()
+        .set({ epoch: () => 'epoch + 1' })
+        .where('id = :id', { id: row.id })
+        .andWhere(
+          'abs(extract(epoch from (updated_at - :seen::timestamptz))) < 0.0015',
+          { seen: seenUpdatedAt.toISOString() },
+        )
+        .execute();
+      if (!taken.affected) {
+        throw new ConflictException(
+          refusal(
+            'CONDUCT_LIVE_NOT_YOURS',
+            'Somebody else runs this meeting now.',
+            {
+              controllerName: await this.nameOf(
+                user.congregationId,
+                row.controllerUserId,
+              ),
+              epoch: row.epoch,
+            },
+          ),
+        );
+      }
     }
     row.epoch += 1;
     row.controllerUserId = user.id;

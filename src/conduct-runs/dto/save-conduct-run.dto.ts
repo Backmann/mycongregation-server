@@ -99,16 +99,18 @@ export class SaveConductRunDto {
   @IsIn(['midweek', 'weekend'])
   eventType?: 'midweek' | 'weekend';
 
-  /** How often the running device lost the server, and for how long (R-84). */
+  /**
+   * How often the running device lost the server, and for how long (R-84).
+   * No upper bound here: a side number out of range must not cost the
+   * meeting its result — the service cuts it to the meeting's length.
+   */
   @IsOptional()
   @IsInt()
   @Min(0)
-  @Max(10_000)
   linkDrops?: number;
 
   @IsOptional()
   @IsInt()
   @Min(0)
-  @Max(6 * 60 * 60)
   linkDropSec?: number;
 }
