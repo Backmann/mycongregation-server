@@ -8,6 +8,7 @@ import {
   IsOptional,
   Max,
   Min,
+  ValidateIf,
 } from 'class-validator';
 
 /** A device's own id, as the app makes it (lib/device-id.ts). */
@@ -42,6 +43,18 @@ export class WriteConductLiveDto {
   @IsOptional()
   @IsBoolean()
   practice?: boolean;
+}
+
+/** Whether the guest speaker stays for the closing prayer (R-87). */
+export class GuestStaysDto {
+  /** The Monday of the meeting's week. */
+  @IsISO8601({ strict: true })
+  weekStartDate!: string;
+
+  /** He stays, he leaves; null — not known after all. */
+  @ValidateIf((o: GuestStaysDto) => o.stays !== null)
+  @IsBoolean()
+  stays!: boolean | null;
 }
 
 /** Take the meeting over — optionally with the taker's own run. */

@@ -109,6 +109,9 @@ export const PART_NAMES: Record<SupportedLanguage, Record<string, string>> = {
     watchtower_conductor: 'Изучение «Сторожевой башни» — ведущий',
     watchtower_reader: 'Изучение «Сторожевой башни» — чтец',
     weekend_closing_prayer: 'Заключительная молитва',
+    weekend_closing_prayer_second:
+      'Заключительная молитва, если докладчик не останется',
+    public_talk_and_closing_prayer: 'Публичная речь и заключительная молитва',
     co_service_talk: 'Служебная речь районного старейшины',
     co_concluding_talk: 'Заключительная речь',
     living_christians_extra: 'Христианская жизнь',
@@ -134,6 +137,9 @@ export const PART_NAMES: Record<SupportedLanguage, Record<string, string>> = {
     watchtower_conductor: 'Watchtower study — conductor',
     watchtower_reader: 'Watchtower study — reader',
     weekend_closing_prayer: 'Closing prayer',
+    weekend_closing_prayer_second:
+      'Closing prayer, if the speaker does not stay',
+    public_talk_and_closing_prayer: 'Public talk and closing prayer',
     co_service_talk: 'Service talk (circuit overseer)',
     co_concluding_talk: 'Concluding talk',
     living_christians_extra: 'Living as Christians',
@@ -159,6 +165,9 @@ export const PART_NAMES: Record<SupportedLanguage, Record<string, string>> = {
     watchtower_conductor: 'Wachtturm-Studium — Leiter',
     watchtower_reader: 'Wachtturm-Studium — Vorleser',
     weekend_closing_prayer: 'Schlussgebet',
+    weekend_closing_prayer_second:
+      'Schlussgebet, falls der Redner nicht bleibt',
+    public_talk_and_closing_prayer: 'Öffentlicher Vortrag und Schlussgebet',
     co_service_talk: 'Dienstvortrag des Kreisaufsehers',
     co_concluding_talk: 'Schlussvortrag',
     living_christians_extra: 'Leben als Christ',

@@ -68,6 +68,7 @@ import { canSeeProgrammeDrafts } from './programme-drafts';
 import { assertPartInItsMeeting } from './part-meeting';
 import { PublisherAppointment } from '../common/enums/publisher-appointment.enum';
 import { refusal } from '../common/errors/refusal';
+import { closingPrayers, partLabelKey } from '../common/closing-prayer';
 import { OPENING_SONG_PART_KEY, songNumber } from '../talk-exchange/week-songs';
 import { logSlotFollowed, slotSnapshot } from './slot-journal';
 
@@ -1768,6 +1769,9 @@ export class AssignmentsService {
       // the flags it announced, so the next one finds nothing unless something
       // really changed. The stamp only absorbs a double tap (ten seconds).
       const stamp = Math.floor(Date.now() / 10_000).toString(36);
+      const closing = await closingPrayers(this.repo, congregationId, [
+        weekStartDate,
+      ]);
 
       for (const publisher of publishers) {
         if (!publisher.userId) continue;
@@ -1799,7 +1803,10 @@ export class AssignmentsService {
               type: 'part',
               partnerId: otherId,
             });
-            const title = m.partTitle?.trim() ?? '';
+            // The second brother for the closing prayer, and the speaker who
+            // prays himself, are told what it is and not the song or theme.
+            const said = partLabelKey(m, closing);
+            const title = said === m.partKey ? (m.partTitle?.trim() ?? '') : '';
             // A part done by two is named by its head only — «Начинайте
             // разговор», not the imported note after it — or the pair would
             // sit at the end of 120 characters, cut off on a locked screen.
@@ -1809,7 +1816,7 @@ export class AssignmentsService {
                 : title;
             // A title cut at 120 characters before 23 November may end in an
             // open bracket («(lmd ур»): it goes before anything is said after it.
-            const plain = (head || PART_NAMES[lang][m.partKey] || '').replace(
+            const plain = (head || PART_NAMES[lang][said] || '').replace(
               /\s*\([^)]*$/u,
               '',
             );

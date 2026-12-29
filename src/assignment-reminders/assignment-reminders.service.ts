@@ -64,6 +64,12 @@ import {
   SupportedLanguage,
 } from '../common/i18n/supported-languages';
 import { MEETING_NAMES, PART_NAMES } from '../common/i18n/push-strings';
+import {
+  CLOSING_PRAYER_PART,
+  SECOND_PRAYER_LABEL,
+  closingPrayers,
+  partLabelKey,
+} from '../common/closing-prayer';
 import { addDaysISO } from '../common/week-rules';
 import { WeekRulesService } from '../common/week-rules.service';
 import { mondayOf } from '../common/week';
@@ -406,6 +412,13 @@ export class AssignmentRemindersService {
       return n ? [n] : [];
     };
 
+    // The closing prayer behind a guest, and the talk of a brother who prays.
+    const closing = await closingPrayers(
+      this.assignments,
+      congregationId,
+      parts.map((a) => a.weekStartDate),
+    );
+
     for (const a of parts) {
       const kind = String(a.eventType);
       if (kind !== 'midweek' && kind !== 'weekend') continue;
@@ -416,7 +429,7 @@ export class AssignmentRemindersService {
         id: a.id,
         date,
         kind: kind as MeetingKindOf,
-        labelKey: a.partKey,
+        labelKey: partLabelKey(a, closing),
         labelTitle: a.partTitle,
         slot: null,
         order: a.partOrder,
@@ -1525,6 +1538,9 @@ export class AssignmentRemindersService {
       userId: string | null;
     };
     const drafts: Draft[] = [];
+    const closing = await closingPrayers(this.assignments, congregationId, [
+      weekStartDate,
+    ]);
     for (const a of changed) {
       for (const [publisherId, assistant] of [
         [a.publisherId, false],
@@ -1538,7 +1554,7 @@ export class AssignmentRemindersService {
           label: labelOf(
             {
               type: 'part',
-              labelKey: a.partKey,
+              labelKey: partLabelKey(a, closing),
               labelTitle: a.partTitle,
               assistant,
               slot: null,
@@ -1750,6 +1766,11 @@ export class AssignmentRemindersService {
           if (m.programme.missing.length > 0) {
             lines.push(
               `${words.missing}: ${m.programme.missing
+                .map((k) =>
+                  k === CLOSING_PRAYER_PART && m.programme.secondPrayer
+                    ? SECOND_PRAYER_LABEL
+                    : k,
+                )
                 .map((k) => PART_NAMES[lang][k] ?? k)
                 .join(', ')}`,
             );

@@ -11,6 +11,7 @@ import { ConductLiveController } from './conduct-live.controller';
 import { ConductLiveService } from './conduct-live.service';
 import { TimekeeperReminderService } from './timekeeper-reminder.service';
 import { Congregation } from '../entities/congregation.entity';
+import { AuditLogModule } from '../audit-log/audit-log.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
@@ -25,6 +26,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
     WeekRulesModule,
     CongregationClockModule,
     NotificationsModule,
+    AuditLogModule,
   ],
   controllers: [ConductLiveController],
   providers: [ConductLiveService, MeetingDayService, TimekeeperReminderService],

@@ -1,4 +1,10 @@
 import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import {
+  SECOND_PRAYER_LABEL,
+  TALK_AND_PRAYER_LABEL,
+  closingPrayers,
+  partLabelKey,
+} from '../common/closing-prayer';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In, Between, Brackets } from 'typeorm';
 import { Publisher } from '../entities/publisher.entity';
@@ -77,6 +83,11 @@ export interface MyAssignmentItem {
   slotIndex?: number;
   /** Part key for meeting items (lets the client tailor display). */
   partKey?: string;
+  /**
+   * The weekend's closing prayer (R-87): «second» — it is his only if the
+   * guest speaker does not stay; «too» — he gives the talk and prays after.
+   */
+  closingPrayer?: 'second' | 'too';
   /**
    * The part's whole text from the workbook, when its title is the import's
    * own and keeps only the beginning of it (23 November 2026).
@@ -624,7 +635,14 @@ export class MeService {
       partners.map((p) => [p.id, `${p.lastName} ${p.firstName}`.trim()]),
     );
 
+    const closing = await closingPrayers(
+      this.assignmentsRepo,
+      tenantId,
+      meetings.map((a) => a.weekStartDate),
+    );
+
     for (const a of meetings) {
+      const said = partLabelKey(a, closing);
       const otherId =
         a.assistantPublisherId === pid ? a.publisherId : a.assistantPublisherId;
       items.push({
@@ -639,6 +657,11 @@ export class MeService {
         ...(a.partText && a.partTitle && a.partTitle === a.importedTitle
           ? { text: a.partText }
           : {}),
+        ...(said === SECOND_PRAYER_LABEL
+          ? { closingPrayer: 'second' as const }
+          : said === TALK_AND_PRAYER_LABEL
+            ? { closingPrayer: 'too' as const }
+            : {}),
         partOrder: a.partOrder,
         asAssistant: a.assistantPublisherId === pid,
         partnerName: otherId ? partnerName.get(otherId) : undefined,

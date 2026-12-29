@@ -68,6 +68,8 @@ column assignments.publisher_id
 column assignments.setting
 column assignments.speaker_congregation
 column assignments.speaker_name
+column assignments.speaker_stays
+column assignments.speaker_stays_for
 column assignments.special_talk
 column assignments.status
 column assignments.talk_exchange_id
