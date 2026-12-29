@@ -65,6 +65,7 @@ column assignments.part_text
 column assignments.part_title
 column assignments.public_talk_id
 column assignments.publisher_id
+column assignments.second_publisher_id
 column assignments.setting
 column assignments.speaker_congregation
 column assignments.speaker_name
@@ -1241,6 +1242,7 @@ fk absences.FK_3f462597e0217899df353020322 (congregation_id)
 fk absences.FK_f7a5ab1facdde2b109458606b61 (publisher_id)
 fk assignments.FK_0fd42187245a304e76152295c89 (visiting_speaker_id)
 fk assignments.FK_1ea043e41698186378a42b3cb63 (assistant_publisher_id)
+fk assignments.FK_3163e0e0bc3fbf69cd1b4820111 (second_publisher_id)
 fk assignments.FK_50777db3d13e27dd1b563db2ceb (congregation_id)
 fk assignments.FK_b3a37b6d077d08ff102a155b31d (publisher_id)
 fk assignments.FK_c89b36b2bcf3f7717b5638c1a61 (public_talk_id)

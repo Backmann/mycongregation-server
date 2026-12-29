@@ -56,6 +56,7 @@ import {
 } from '../common/congregation-clock';
 import { speakerOf } from '../special-events/co-visit-speaker';
 import { OPENING_SONG_PART_KEY, songNumber, songTitle } from './week-songs';
+import { followSecondPrayer } from '../assignments/second-prayer';
 import {
   logSlotFollowed,
   SLOT_FIELDS,
@@ -1975,6 +1976,13 @@ export class TalkExchangeService {
     }
     await this.assignmentRepo.save(slot);
     await logSlotFollowed(this.auditLog, was, slot);
+    await followSecondPrayer(
+      this.assignmentRepo,
+      this.auditLog,
+      tenantId,
+      weekStartDate,
+      'talk',
+    );
     return entry;
   }
 
@@ -2542,6 +2550,14 @@ export class TalkExchangeService {
       throw err;
     }
 
+    // One of ours in the guest's place prays himself (R-88).
+    await followSecondPrayer(
+      this.assignmentRepo,
+      this.auditLog,
+      tenantId,
+      dto.weekStartDate,
+      'talk',
+    );
     return { closed, entry };
   }
 
@@ -2746,6 +2762,14 @@ export class TalkExchangeService {
       throw err;
     }
 
+    // The guest is back, and his second brother with him (R-88).
+    await followSecondPrayer(
+      this.assignmentRepo,
+      this.auditLog,
+      tenantId,
+      weekStartDate,
+      'talk',
+    );
     return { restored: closed.id, removed };
   }
 

@@ -190,6 +190,18 @@ export class Assignment {
   @Column({ type: 'varchar', length: 80, nullable: true })
   speakerStaysFor!: string | null;
 
+  /**
+   * On the closing prayer only (R-88): the brother chosen as the second one,
+   * for when the guest leaves. Kept while one of ours speaks instead, so that
+   * he comes back with the guest (assignments/second-prayer.ts).
+   */
+  @Column({ type: 'uuid', nullable: true })
+  secondPublisherId!: string | null;
+
+  @ManyToOne(() => Publisher, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'second_publisher_id' })
+  secondPublisher!: Publisher | null;
+
   // ---- State ----
   @Column({
     type: 'enum',

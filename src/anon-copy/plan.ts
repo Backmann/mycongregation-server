@@ -216,7 +216,7 @@ export const PLAN: Record<string, TablePlan> = {
       part_duration_min publisher_id assistant_publisher_id status created_at
       updated_at deleted_at public_talk_id changed_since_publish
       visiting_speaker_id special_talk talk_exchange_id lesson setting
-      speaker_stays speaker_stays_for`),
+      speaker_stays speaker_stays_for second_publisher_id`),
     {
       part_title: 'scrub',
       imported_title: 'scrub',
