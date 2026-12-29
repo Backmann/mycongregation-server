@@ -9,15 +9,25 @@ import { Publisher } from '../entities/publisher.entity';
 import { Duty } from '../entities/duty.entity';
 import { ConductLiveController } from './conduct-live.controller';
 import { ConductLiveService } from './conduct-live.service';
+import { TimekeeperReminderService } from './timekeeper-reminder.service';
+import { Congregation } from '../entities/congregation.entity';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([ConductLive, Assignment, Publisher, Duty]),
+    TypeOrmModule.forFeature([
+      ConductLive,
+      Assignment,
+      Publisher,
+      Duty,
+      Congregation,
+    ]),
     WeekRulesModule,
     CongregationClockModule,
+    NotificationsModule,
   ],
   controllers: [ConductLiveController],
-  providers: [ConductLiveService, MeetingDayService],
-  exports: [ConductLiveService],
+  providers: [ConductLiveService, MeetingDayService, TimekeeperReminderService],
+  exports: [ConductLiveService, TimekeeperReminderService],
 })
 export class ConductLiveModule {}

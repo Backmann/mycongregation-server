@@ -93,6 +93,8 @@ export const NOTIFICATION_TYPES = [
   'co_visit',
   // Today's meeting still without its attendance figure, at 20:00.
   'attendance_due',
+  // A quarter of an hour before the meeting, to whoever keeps its time.
+  'timekeeper_soon',
   // A new kind of failure met in the app — for whoever runs the platform.
   'client_error',
   // The two people of a part agreeing when to prepare it — removed on 19

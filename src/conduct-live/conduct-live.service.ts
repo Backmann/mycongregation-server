@@ -13,7 +13,7 @@ import { Publisher } from '../entities/publisher.entity';
 import { Duty } from '../entities/duty.entity';
 import { UserRole } from '../common/enums/user-role.enum';
 import { EventType } from '../common/enums/event-type.enum';
-import { DutyType } from '../common/enums/duty-type.enum';
+import { timekeeperOf } from '../common/timekeeper';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { refusal } from '../common/errors/refusal';
 import { isUniqueViolation } from '../common/un-delete';
@@ -67,6 +67,8 @@ export interface ConductLiveRoles {
   isTimekeeper: boolean;
   hasTimekeeper: boolean;
   timekeeperName: string | null;
+  /** Nobody is named: the brother on the Zoom stands in (R-86). */
+  timekeeperReserve: boolean;
   /**
    * When the screen on the stage last asked for this meeting (R-84): the one
    * who is to run it sees, before it begins, that the screen is on the line.
@@ -193,21 +195,23 @@ export class ConductLiveService {
     return this.userOfPublisher(congregationId, chair?.publisherId);
   }
 
-  /** The timekeeper's account for that week's meeting of this kind, or null. */
+  /**
+   * The account of whoever keeps the time at that week's meeting of this
+   * kind (common/timekeeper.ts: the Zoom stands in), or null.
+   */
   async timekeeperUser(
     congregationId: string,
     week: string,
     kind: ConductKind = EventType.MIDWEEK,
   ): Promise<string | null> {
-    const duty = await this.duties.findOne({
-      where: {
-        congregationId,
-        weekStartDate: week,
-        eventType: kind,
-        dutyType: DutyType.TIMEKEEPER,
-      },
-    });
-    return this.userOfPublisher(congregationId, duty?.publisherId);
+    const keeper = await timekeeperOf(
+      this.duties,
+      this.publishers,
+      congregationId,
+      week,
+      kind,
+    );
+    return keeper?.userId ?? null;
   }
 
   /** Chairman, timekeeper, admin — the hands that may run the meeting. */
@@ -409,21 +413,17 @@ export class ConductLiveService {
     practice = false,
   ): Promise<{ live: ConductLiveView | null; roles: ConductLiveRoles }> {
     const week = this.monday(weekStartDate);
-    const [chair, keeperDuty] = await Promise.all([
+    const [chair, timekeeper] = await Promise.all([
       this.chairmanUser(user.congregationId, week, kind),
-      this.duties.findOne({
-        where: {
-          congregationId: user.congregationId,
-          weekStartDate: week,
-          eventType: kind,
-          dutyType: DutyType.TIMEKEEPER,
-        },
-      }),
+      timekeeperOf(
+        this.duties,
+        this.publishers,
+        user.congregationId,
+        week,
+        kind,
+      ),
     ]);
-    const keeper = await this.userOfPublisher(
-      user.congregationId,
-      keeperDuty?.publisherId,
-    );
+    const keeper = timekeeper?.userId ?? null;
     const isChairman = !!chair && chair === user.id;
     const isTimekeeper = !!keeper && keeper === user.id;
     const mayRun = user.role === UserRole.ADMIN || isChairman || isTimekeeper;
@@ -446,7 +446,8 @@ export class ConductLiveService {
       mayRun,
       isChairman,
       isTimekeeper,
-      hasTimekeeper: !!keeperDuty?.publisherId,
+      hasTimekeeper: !!timekeeper,
+      timekeeperReserve: !!timekeeper?.reserve,
       timekeeperName: keeper
         ? await this.nameOf(user.congregationId, keeper)
         : null,

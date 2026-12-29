@@ -111,6 +111,8 @@ export function categoryOfKind(kind: string): NotificationCategory | 'other' {
     kind === 'pioneer_meeting_conduct' ||
     // Entering the attendance figure is the brother's own duty.
     kind === 'attendance_due' ||
+    // …and so is keeping the time of the meeting (R-86).
+    kind === 'timekeeper_soon' ||
     // A territory given to him, and its day coming (11 November 2026).
     kind === 'territory_assigned' ||
     kind === 'territory_due' ||
