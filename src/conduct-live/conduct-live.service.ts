@@ -37,6 +37,8 @@ export const CONDUCT_LIVE_KEEP_MS = 24 * 60 * 60 * 1000;
 export const CONDUCT_PRACTICE_KEEP_MS = 2 * 60 * 60 * 1000;
 /** The largest state the screen may store (a run is a few hundred bytes). */
 const MAX_STATE_CHARS = 32_000;
+/** No part lasts longer between two taps: the study's hour, and as much again. */
+const HOLDS_MS = 2 * 60 * 60 * 1000;
 
 export interface ConductLiveView {
   weekStartDate: string;
@@ -235,8 +237,16 @@ export class ConductLiveService {
    * the song must not be shut out in the middle of a talk, nor his result
    * lost. Until somebody takes the meeting over, it is his.
    */
-  private holds(row: ConductLive | null, user: AuthenticatedUser): boolean {
-    return runsIt(row, user.id);
+  private holds(
+    row: ConductLive | null,
+    user: AuthenticatedUser,
+    now: Date,
+  ): boolean {
+    // Touched lately: a run tried out at noon gives nobody the evening.
+    return (
+      runsIt(row, user.id) &&
+      now.getTime() - new Date(row!.updatedAt).getTime() < HOLDS_MS
+    );
   }
 
   /** Who oversees how the meeting runs (common/conduct-overseer.ts). */
@@ -442,7 +452,7 @@ export class ConductLiveService {
       user.role === UserRole.ADMIN ||
       isChairman ||
       isTimekeeper ||
-      (!practice && this.holds(found, user));
+      (!practice && this.holds(found, user, now));
     // A rehearsal is its runner's and the stage screen's — nobody watches it.
     if (practice && !mayRun && user.role !== UserRole.STAGE)
       throw this.forbidden();
@@ -543,6 +553,7 @@ export class ConductLiveService {
         !this.holds(
           await this.findRow(user.congregationId, week, kind, false),
           user,
+          now,
         ))
     )
       throw this.forbidden();
@@ -642,6 +653,7 @@ export class ConductLiveService {
         !this.holds(
           await this.findRow(user.congregationId, week, kind, false),
           user,
+          now,
         ))
     )
       throw this.forbidden();

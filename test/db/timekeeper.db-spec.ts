@@ -164,6 +164,15 @@ describe('the timekeeper and his reserve (real database)', () => {
           plannedSec: 60,
         });
       expect((await save()).status).toBe(200);
+      // Left since noon it is a try-out, not a meeting he runs.
+      const age = (by: string) =>
+        h.sql(
+          `UPDATE conduct_live SET updated_at = now() - $1::interval WHERE week_start_date = $2`,
+          [by, week],
+        );
+      await age('5 hours');
+      expect((await roles('tk.zoom', week)).status).toBe(403);
+      await age('1 minute');
       // Wiping it is no part of running it.
       const wipe = await h
         .as('tk.zoom')
