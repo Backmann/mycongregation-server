@@ -42,8 +42,8 @@ describe('the timekeeper and his reserve (real database)', () => {
   const told = (day: string, kind: string) =>
     h.sql<{ user_id: string; body: string; data: Record<string, unknown> }>(
       `SELECT user_id, body, data FROM notification_outbox
-        WHERE kind = 'timekeeper_soon' AND dedupe_key = $1`,
-      [`timekeeper-soon:${day}:${kind}`],
+        WHERE kind = 'timekeeper_soon' AND dedupe_key LIKE $1`,
+      [`timekeeper-soon:${day}:${kind}:%`],
     );
   const day = (d: Date) => d.toISOString().slice(0, 10);
 
@@ -122,6 +122,66 @@ describe('the timekeeper and his reserve (real database)', () => {
       .as('tk.zoom')
       .get(`/conduct-live?week=${week}&kind=weekend`);
     expect(weekend.status).toBe(403);
+  });
+
+  it('he runs it, and another is named: it stays his until it is taken over', async () => {
+    // This week's meeting, held today: only then is it run.
+    const week = monday(0);
+    const dow = ((new Date().getUTCDay() + 6) % 7) + 1;
+    await h.sql(`UPDATE meeting_settings SET midweek_dow = $1`, [dow]);
+    try {
+      await duty(week, 'midweek', 'timekeeper', null);
+      await duty(week, 'midweek', 'zoom', card.zoom);
+      const state = { v: 1, index: 2, meetingStartedAt: Date.now() };
+      const put = (epoch: number) =>
+        h.as('tk.zoom').put('/conduct-live', {
+          weekStartDate: week,
+          eventType: 'midweek',
+          epoch,
+          deviceId: 'device-zoom',
+          state,
+          practice: false,
+        });
+      expect((await put(0)).status).toBe(200);
+      await h.sql(
+        `UPDATE duties SET publisher_id = $1
+          WHERE week_start_date = $2 AND event_type = 'midweek' AND duty_type = 'timekeeper'`,
+        [card.keeper, week],
+      );
+      expect((await put(1)).status).toBe(200);
+      expect((await roles('tk.zoom', week)).roles).toMatchObject({
+        mayRun: true,
+        isTimekeeper: false,
+      });
+      const save = () =>
+        h.as('tk.zoom').put('/conduct-runs', {
+          weekStartDate: week,
+          eventType: 'midweek',
+          segments: [
+            { key: 'a', publisherIds: [], plannedSec: 60, actualSec: 60 },
+          ],
+          totalSec: 60,
+          plannedSec: 60,
+        });
+      expect((await save()).status).toBe(200);
+      // Wiping it is no part of running it.
+      const wipe = await h
+        .as('tk.zoom')
+        .delete(`/conduct-runs?week=${week}&kind=midweek`);
+      expect(wipe.status).toBe(403);
+      const taken = await h.as('tk.keeper').post('/conduct-live/take', {
+        weekStartDate: week,
+        eventType: 'midweek',
+        deviceId: 'device-keeper',
+        practice: false,
+      });
+      expect(taken.status).toBe(201);
+      expect((await put(1)).status).toBe(403);
+      expect((await save()).status).toBe(403);
+      expect((await roles('tk.zoom', week)).status).toBe(403);
+    } finally {
+      await h.sql(`UPDATE meeting_settings SET midweek_dow = 3`);
+    }
   });
 
   it('the Zoom without a sign-in cannot stand in: then it is the chairman’s', async () => {

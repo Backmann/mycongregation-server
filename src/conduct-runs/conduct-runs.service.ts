@@ -16,7 +16,7 @@ import { ConductLive } from '../entities/conduct-live.entity';
 import { Assignment } from '../entities/assignment.entity';
 import { Publisher } from '../entities/publisher.entity';
 import { Duty } from '../entities/duty.entity';
-import { timekeeperOf } from '../common/timekeeper';
+import { runsIt, timekeeperOf } from '../common/timekeeper';
 import { UserRole } from '../common/enums/user-role.enum';
 import { EventType } from '../common/enums/event-type.enum';
 import {
@@ -98,6 +98,26 @@ export class ConductRunsService {
     return !!keeper?.userId && keeper.userId === user.id;
   }
 
+  /** Whether the meeting's run on the server is this account's. */
+  private async ranIt(
+    user: AuthenticatedUser,
+    week: string,
+    kind: ConductKind,
+  ): Promise<boolean> {
+    return runsIt(
+      await this.live.findOne({
+        where: {
+          congregationId: user.congregationId,
+          weekStartDate: week,
+          eventType: kind,
+          room: MAIN_ROOM,
+          practice: false,
+        },
+      }),
+      user.id,
+    );
+  }
+
   /** The Monday, or a refusal. */
   private monday(value: string): string {
     const day = (value ?? '').slice(0, 10);
@@ -146,7 +166,9 @@ export class ConductRunsService {
     if (
       user.role !== UserRole.ADMIN &&
       !(await this.isChairman(user, week, kind)) &&
-      !(await this.isTimekeeper(user, week, kind))
+      !(await this.isTimekeeper(user, week, kind)) &&
+      // He ran it to the end; that another was named since changes nothing.
+      !(await this.ranIt(user, week, kind))
     ) {
       throw new ForbiddenException(
         refusal(

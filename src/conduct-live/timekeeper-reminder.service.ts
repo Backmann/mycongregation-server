@@ -134,7 +134,8 @@ export class TimekeeperReminderService {
         text: (lang) =>
           timekeeperText((time ?? '').slice(0, 5), keeper.reserve, lang),
         kind: 'timekeeper_soon',
-        key: `timekeeper-soon:${today}:${kind}`,
+        // The hour too: a meeting put off after the word was given is said again.
+        key: `timekeeper-soon:${today}:${kind}:${(time ?? '').slice(0, 5)}`,
         data: { type: 'timekeeper_soon', week, kind },
         // Tomorrow morning it would say nothing true.
         urgent: true,

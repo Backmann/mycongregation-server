@@ -13,7 +13,7 @@ import { Publisher } from '../entities/publisher.entity';
 import { Duty } from '../entities/duty.entity';
 import { UserRole } from '../common/enums/user-role.enum';
 import { EventType } from '../common/enums/event-type.enum';
-import { timekeeperOf } from '../common/timekeeper';
+import { runsIt, timekeeperOf } from '../common/timekeeper';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { refusal } from '../common/errors/refusal';
 import { isUniqueViolation } from '../common/un-delete';
@@ -228,6 +228,17 @@ export class ConductLiveService {
     return chair === user.id || keeper === user.id;
   }
 
+  /**
+   * THE HAND THAT RUNS IT KEEPS IT (R-86, review of 29 December 2026). The
+   * duties may change while the meeting is held — a timekeeper named at last,
+   * another brother put on the Zoom — and the one who has been tapping since
+   * the song must not be shut out in the middle of a talk, nor his result
+   * lost. Until somebody takes the meeting over, it is his.
+   */
+  private holds(row: ConductLive | null, user: AuthenticatedUser): boolean {
+    return runsIt(row, user.id);
+  }
+
   /** Who oversees how the meeting runs (common/conduct-overseer.ts). */
   private isOverseer(
     user: AuthenticatedUser,
@@ -426,7 +437,12 @@ export class ConductLiveService {
     const keeper = timekeeper?.userId ?? null;
     const isChairman = !!chair && chair === user.id;
     const isTimekeeper = !!keeper && keeper === user.id;
-    const mayRun = user.role === UserRole.ADMIN || isChairman || isTimekeeper;
+    const found = await this.findRow(user.congregationId, week, kind, practice);
+    const mayRun =
+      user.role === UserRole.ADMIN ||
+      isChairman ||
+      isTimekeeper ||
+      (!practice && this.holds(found, user));
     // A rehearsal is its runner's and the stage screen's — nobody watches it.
     if (practice && !mayRun && user.role !== UserRole.STAGE)
       throw this.forbidden();
@@ -460,7 +476,7 @@ export class ConductLiveService {
     if (await this.meetingDay.isOver(user.congregationId, week, kind)) {
       return { live: null, roles };
     }
-    const row = await this.findRow(user.congregationId, week, kind, practice);
+    const row = found;
     if (
       !row ||
       now.getTime() - new Date(row.updatedAt).getTime() > this.keepMs(row)
@@ -521,7 +537,15 @@ export class ConductLiveService {
   ): Promise<ConductLiveView> {
     const week = this.monday(weekStartDate);
     const state = this.checkState(stateIn);
-    if (!(await this.mayRun(user, week, kind))) throw this.forbidden();
+    if (
+      !(await this.mayRun(user, week, kind)) &&
+      (practice === true ||
+        !this.holds(
+          await this.findRow(user.congregationId, week, kind, false),
+          user,
+        ))
+    )
+      throw this.forbidden();
     await this.refuseOutOfTime(user.congregationId, week, kind, practice);
     let row = await this.findRow(
       user.congregationId,
@@ -612,7 +636,15 @@ export class ConductLiveService {
     seenUpdatedAt: Date | null = null,
   ): Promise<ConductLiveView> {
     const week = this.monday(weekStartDate);
-    if (!(await this.mayRun(user, week, kind))) throw this.forbidden();
+    if (
+      !(await this.mayRun(user, week, kind)) &&
+      (practice === true ||
+        !this.holds(
+          await this.findRow(user.congregationId, week, kind, false),
+          user,
+        ))
+    )
+      throw this.forbidden();
     await this.refuseOutOfTime(user.congregationId, week, kind, practice);
     const row = await this.findRow(
       user.congregationId,

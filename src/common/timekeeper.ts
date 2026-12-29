@@ -1,4 +1,5 @@
 import { IsNull, Not, type Repository } from 'typeorm';
+import type { ConductLive } from '../entities/conduct-live.entity';
 import type { Duty } from '../entities/duty.entity';
 import type { Publisher } from '../entities/publisher.entity';
 import { DutyType } from './enums/duty-type.enum';
@@ -55,4 +56,22 @@ export async function timekeeperOf(
   const userId = await userOf(zoom);
   // Without an account he cannot stand in: then it is the chairman's.
   return userId ? { publisherId: zoom, userId, reserve: true } : null;
+}
+
+/**
+ * Whether this account runs the meeting now: its taps are the ones the row
+ * holds, and the meeting has begun. Whatever the duties have come to say
+ * since, it stays his until somebody takes it over.
+ */
+export function runsIt(
+  row: Pick<ConductLive, 'controllerUserId' | 'state' | 'practice'> | null,
+  userId: string,
+): boolean {
+  return (
+    !!row &&
+    !row.practice &&
+    row.controllerUserId === userId &&
+    typeof (row.state as { meetingStartedAt?: unknown } | null)
+      ?.meetingStartedAt === 'number'
+  );
 }
