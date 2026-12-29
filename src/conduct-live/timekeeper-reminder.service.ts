@@ -30,20 +30,20 @@ export function timekeeperText(
       title: `Встреча в ${time}: время ведёте вы`,
       named: 'Откройте экран до начала. Встреча начнётся на нём сама.',
       reserve:
-        'Ведущий времени не назначен, поэтому время ведёт брат на Zoom. Откройте экран до начала: встреча начнётся сама.',
+        'Ведущий времени не назначен, а вы на Zoom, поэтому это вы. Откройте экран до начала: встреча начнётся сама.',
     },
     en: {
       title: `Meeting at ${time}: you keep the time`,
       named: 'Open the screen before the start. The meeting begins by itself.',
       reserve:
-        'No timekeeper is assigned, so the brother on Zoom keeps the time. Open the screen before the start: the meeting begins by itself.',
+        'No timekeeper is assigned and you are on Zoom, so it is you. Open the screen before the start: the meeting begins by itself.',
     },
     de: {
       title: `Zusammenkunft um ${time}: Sie führen die Zeit`,
       named:
         'Öffnen Sie den Bildschirm vor Beginn. Die Zusammenkunft beginnt von selbst.',
       reserve:
-        'Es ist kein Zeitnehmer eingeteilt, daher führt der Bruder an Zoom die Zeit. Öffnen Sie den Bildschirm vor Beginn: Die Zusammenkunft beginnt von selbst.',
+        'Es ist kein Zeitnehmer eingeteilt und Sie sind an Zoom, daher sind Sie es. Öffnen Sie den Bildschirm vor Beginn: Die Zusammenkunft beginnt von selbst.',
     },
   };
   const t = T[lang] ?? T.ru;
