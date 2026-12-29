@@ -75,16 +75,24 @@ for (const [why, day] of days) {
   );
   if (r.status !== 0) {
     failed++;
-    for (const l of out.split('\n').filter((l) => l.startsWith('  ● ')))
-      console.log(`     ${l.trim()}`);
+    // Each failed test with the first line of what went wrong: the name alone
+    // did not say that a failure had nothing to do with the day.
+    const lines = out.split('\n');
+    const said = new Set();
+    lines.forEach((l, i) => {
+      if (!l.startsWith('  ● ') || said.has(l)) return;
+      said.add(l);
+      const why = lines.slice(i + 1).find((x) => x.trim());
+      console.log(`     ${l.trim()}\n         ${(why ?? '').trim()}`);
+    });
   }
 }
 if (failed) {
   console.error(
-    `\n${failed} of ${days.length} days failed: a test names a date that is coming.`,
+    `\n${failed} of ${days.length} days failed: most likely a test names a date that is coming.`,
   );
   console.error(
-    'Count it from today, or use a far year (2083 has the weekdays of 2027).',
+    'Count it from today, or use a far year (2083 has the weekdays of 2027). One day alone, with an error that names no date: a test that does not wait.',
   );
   process.exit(1);
 }
