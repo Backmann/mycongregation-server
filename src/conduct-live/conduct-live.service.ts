@@ -13,7 +13,7 @@ import { Publisher } from '../entities/publisher.entity';
 import { Duty } from '../entities/duty.entity';
 import { UserRole } from '../common/enums/user-role.enum';
 import { EventType } from '../common/enums/event-type.enum';
-import { DutyType } from '../common/enums/duty-type.enum';
+import { runsIt, timekeeperOf } from '../common/timekeeper';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { refusal } from '../common/errors/refusal';
 import { isUniqueViolation } from '../common/un-delete';
@@ -37,6 +37,8 @@ export const CONDUCT_LIVE_KEEP_MS = 24 * 60 * 60 * 1000;
 export const CONDUCT_PRACTICE_KEEP_MS = 2 * 60 * 60 * 1000;
 /** The largest state the screen may store (a run is a few hundred bytes). */
 const MAX_STATE_CHARS = 32_000;
+/** No part lasts longer between two taps: the study's hour, and as much again. */
+const HOLDS_MS = 2 * 60 * 60 * 1000;
 
 export interface ConductLiveView {
   weekStartDate: string;
@@ -67,6 +69,8 @@ export interface ConductLiveRoles {
   isTimekeeper: boolean;
   hasTimekeeper: boolean;
   timekeeperName: string | null;
+  /** Nobody is named: the brother on the Zoom stands in (R-86). */
+  timekeeperReserve: boolean;
   /**
    * When the screen on the stage last asked for this meeting (R-84): the one
    * who is to run it sees, before it begins, that the screen is on the line.
@@ -193,21 +197,23 @@ export class ConductLiveService {
     return this.userOfPublisher(congregationId, chair?.publisherId);
   }
 
-  /** The timekeeper's account for that week's meeting of this kind, or null. */
+  /**
+   * The account of whoever keeps the time at that week's meeting of this
+   * kind (common/timekeeper.ts: the Zoom stands in), or null.
+   */
   async timekeeperUser(
     congregationId: string,
     week: string,
     kind: ConductKind = EventType.MIDWEEK,
   ): Promise<string | null> {
-    const duty = await this.duties.findOne({
-      where: {
-        congregationId,
-        weekStartDate: week,
-        eventType: kind,
-        dutyType: DutyType.TIMEKEEPER,
-      },
-    });
-    return this.userOfPublisher(congregationId, duty?.publisherId);
+    const keeper = await timekeeperOf(
+      this.duties,
+      this.publishers,
+      congregationId,
+      week,
+      kind,
+    );
+    return keeper?.userId ?? null;
   }
 
   /** Chairman, timekeeper, admin — the hands that may run the meeting. */
@@ -222,6 +228,25 @@ export class ConductLiveService {
       this.timekeeperUser(user.congregationId, week, kind),
     ]);
     return chair === user.id || keeper === user.id;
+  }
+
+  /**
+   * THE HAND THAT RUNS IT KEEPS IT (R-86, review of 29 December 2026). The
+   * duties may change while the meeting is held — a timekeeper named at last,
+   * another brother put on the Zoom — and the one who has been tapping since
+   * the song must not be shut out in the middle of a talk, nor his result
+   * lost. Until somebody takes the meeting over, it is his.
+   */
+  private holds(
+    row: ConductLive | null,
+    user: AuthenticatedUser,
+    now: Date,
+  ): boolean {
+    // Touched lately: a run tried out at noon gives nobody the evening.
+    return (
+      runsIt(row, user.id) &&
+      now.getTime() - new Date(row!.updatedAt).getTime() < HOLDS_MS
+    );
   }
 
   /** Who oversees how the meeting runs (common/conduct-overseer.ts). */
@@ -409,24 +434,25 @@ export class ConductLiveService {
     practice = false,
   ): Promise<{ live: ConductLiveView | null; roles: ConductLiveRoles }> {
     const week = this.monday(weekStartDate);
-    const [chair, keeperDuty] = await Promise.all([
+    const [chair, timekeeper] = await Promise.all([
       this.chairmanUser(user.congregationId, week, kind),
-      this.duties.findOne({
-        where: {
-          congregationId: user.congregationId,
-          weekStartDate: week,
-          eventType: kind,
-          dutyType: DutyType.TIMEKEEPER,
-        },
-      }),
+      timekeeperOf(
+        this.duties,
+        this.publishers,
+        user.congregationId,
+        week,
+        kind,
+      ),
     ]);
-    const keeper = await this.userOfPublisher(
-      user.congregationId,
-      keeperDuty?.publisherId,
-    );
+    const keeper = timekeeper?.userId ?? null;
     const isChairman = !!chair && chair === user.id;
     const isTimekeeper = !!keeper && keeper === user.id;
-    const mayRun = user.role === UserRole.ADMIN || isChairman || isTimekeeper;
+    const found = await this.findRow(user.congregationId, week, kind, practice);
+    const mayRun =
+      user.role === UserRole.ADMIN ||
+      isChairman ||
+      isTimekeeper ||
+      (!practice && this.holds(found, user, now));
     // A rehearsal is its runner's and the stage screen's — nobody watches it.
     if (practice && !mayRun && user.role !== UserRole.STAGE)
       throw this.forbidden();
@@ -446,7 +472,8 @@ export class ConductLiveService {
       mayRun,
       isChairman,
       isTimekeeper,
-      hasTimekeeper: !!keeperDuty?.publisherId,
+      hasTimekeeper: !!timekeeper,
+      timekeeperReserve: !!timekeeper?.reserve,
       timekeeperName: keeper
         ? await this.nameOf(user.congregationId, keeper)
         : null,
@@ -459,7 +486,7 @@ export class ConductLiveService {
     if (await this.meetingDay.isOver(user.congregationId, week, kind)) {
       return { live: null, roles };
     }
-    const row = await this.findRow(user.congregationId, week, kind, practice);
+    const row = found;
     if (
       !row ||
       now.getTime() - new Date(row.updatedAt).getTime() > this.keepMs(row)
@@ -520,7 +547,16 @@ export class ConductLiveService {
   ): Promise<ConductLiveView> {
     const week = this.monday(weekStartDate);
     const state = this.checkState(stateIn);
-    if (!(await this.mayRun(user, week, kind))) throw this.forbidden();
+    if (
+      !(await this.mayRun(user, week, kind)) &&
+      (practice === true ||
+        !this.holds(
+          await this.findRow(user.congregationId, week, kind, false),
+          user,
+          now,
+        ))
+    )
+      throw this.forbidden();
     await this.refuseOutOfTime(user.congregationId, week, kind, practice);
     let row = await this.findRow(
       user.congregationId,
@@ -611,7 +647,16 @@ export class ConductLiveService {
     seenUpdatedAt: Date | null = null,
   ): Promise<ConductLiveView> {
     const week = this.monday(weekStartDate);
-    if (!(await this.mayRun(user, week, kind))) throw this.forbidden();
+    if (
+      !(await this.mayRun(user, week, kind)) &&
+      (practice === true ||
+        !this.holds(
+          await this.findRow(user.congregationId, week, kind, false),
+          user,
+          now,
+        ))
+    )
+      throw this.forbidden();
     await this.refuseOutOfTime(user.congregationId, week, kind, practice);
     const row = await this.findRow(
       user.congregationId,

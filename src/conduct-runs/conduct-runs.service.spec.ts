@@ -129,6 +129,7 @@ function build(
       } as never,
       {
         delete: jest.fn(async () => ({ affected: 0 })),
+        findOne: jest.fn(async () => null),
         createQueryBuilder: jest.fn(() => wipe(0)),
       } as never,
       {

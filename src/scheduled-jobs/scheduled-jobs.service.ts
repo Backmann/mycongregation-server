@@ -27,6 +27,7 @@ import { MonthlySentService } from '../service-reports/monthly-sent.service';
 import { UsersService } from '../users/users.service';
 import { ConductRunsService } from '../conduct-runs/conduct-runs.service';
 import { ConductLiveService } from '../conduct-live/conduct-live.service';
+import { TimekeeperReminderService } from '../conduct-live/timekeeper-reminder.service';
 import { ProgrammeNoticeService } from '../assignments/programme-notice.service';
 import { TalkAttentionService } from '../talk-exchange/talk-attention.service';
 import { TalkConsistencyService } from '../talk-exchange/talk-consistency.service';
@@ -118,6 +119,8 @@ export class ScheduledJobsService {
     /** «Кампания приглашения на Вечерю» (Memorial R-40). */
     @Optional()
     private readonly memorialCampaign?: MemorialCampaignService,
+    @Optional()
+    private readonly timekeeperReminder?: TimekeeperReminderService,
   ) {}
 
   /**
@@ -557,6 +560,23 @@ export class ScheduledJobsService {
       await this.cleaningReminders.runTick();
     } catch (err) {
       this.logger.error('[CleaningReminders] tick failed', err as Error);
+    }
+  }
+
+  /**
+   * «Встреча в 19:00: время ведёте вы» — every 5 minutes, sent in the last
+   * quarter of an hour before a meeting (R-86). The key carries the meeting,
+   * so a repeated tick sends nothing.
+   */
+  @Cron('*/5 * * * *', {
+    name: 'timekeeper-reminder',
+    timeZone: 'UTC',
+  })
+  async handleTimekeeperReminder(): Promise<void> {
+    try {
+      await this.timekeeperReminder?.run();
+    } catch (err) {
+      this.logger.error('[TimekeeperReminder] tick failed', err as Error);
     }
   }
 

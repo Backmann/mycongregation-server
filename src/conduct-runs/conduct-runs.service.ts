@@ -16,7 +16,7 @@ import { ConductLive } from '../entities/conduct-live.entity';
 import { Assignment } from '../entities/assignment.entity';
 import { Publisher } from '../entities/publisher.entity';
 import { Duty } from '../entities/duty.entity';
-import { DutyType } from '../common/enums/duty-type.enum';
+import { runsIt, timekeeperOf } from '../common/timekeeper';
 import { UserRole } from '../common/enums/user-role.enum';
 import { EventType } from '../common/enums/event-type.enum';
 import {
@@ -82,25 +82,40 @@ export class ConductRunsService {
     @Optional() private readonly averages?: ConductAveragesService,
   ) {}
 
-  /** Whether this account is the timekeeper named for that week's midweek meeting. */
+  /** Whether this account keeps the time at that meeting (common/timekeeper.ts). */
   async isTimekeeper(
     user: AuthenticatedUser,
     week: string,
     kind: ConductKind = EventType.MIDWEEK,
   ): Promise<boolean> {
-    const duty = await this.duties.findOne({
-      where: {
-        congregationId: user.congregationId,
-        weekStartDate: week,
-        eventType: kind,
-        dutyType: DutyType.TIMEKEEPER,
-      },
-    });
-    if (!duty?.publisherId) return false;
-    const mine = await this.publishers.findOne({
-      where: { id: duty.publisherId, congregationId: user.congregationId },
-    });
-    return !!mine && mine.userId === user.id;
+    const keeper = await timekeeperOf(
+      this.duties,
+      this.publishers,
+      user.congregationId,
+      week,
+      kind,
+    );
+    return !!keeper?.userId && keeper.userId === user.id;
+  }
+
+  /** Whether the meeting's run on the server is this account's. */
+  private async ranIt(
+    user: AuthenticatedUser,
+    week: string,
+    kind: ConductKind,
+  ): Promise<boolean> {
+    return runsIt(
+      await this.live.findOne({
+        where: {
+          congregationId: user.congregationId,
+          weekStartDate: week,
+          eventType: kind,
+          room: MAIN_ROOM,
+          practice: false,
+        },
+      }),
+      user.id,
+    );
   }
 
   /** The Monday, or a refusal. */
@@ -151,7 +166,9 @@ export class ConductRunsService {
     if (
       user.role !== UserRole.ADMIN &&
       !(await this.isChairman(user, week, kind)) &&
-      !(await this.isTimekeeper(user, week, kind))
+      !(await this.isTimekeeper(user, week, kind)) &&
+      // He ran it to the end; that another was named since changes nothing.
+      !(await this.ranIt(user, week, kind))
     ) {
       throw new ForbiddenException(
         refusal(
