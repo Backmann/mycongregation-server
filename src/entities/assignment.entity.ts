@@ -178,6 +178,18 @@ export class Assignment {
   @Column({ type: 'varchar', length: 16, nullable: true })
   setting!: string | null;
 
+  /**
+   * On the weekend's closing prayer only (R-87, 29 December 2026): the guest
+   * speaker said he stays to the end, or that he leaves. Null — nobody has
+   * said. It stands only while `speakerStaysFor` names the guest who speaks
+   * (common/closing-prayer.ts, guestKeyOf).
+   */
+  @Column({ type: 'boolean', nullable: true })
+  speakerStays!: boolean | null;
+
+  @Column({ type: 'varchar', length: 80, nullable: true })
+  speakerStaysFor!: string | null;
+
   // ---- State ----
   @Column({
     type: 'enum',

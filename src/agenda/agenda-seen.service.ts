@@ -3,6 +3,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { LessThan, Repository } from 'typeorm';
 import { AgendaSeen } from '../entities/agenda-seen.entity';
 import { CongregationClock } from '../common/congregation-clock.service';
+import { sameSaidBetter } from '../common/closing-prayer';
+import { PART_NAMES } from '../common/i18n/push-strings';
 import { AgendaService } from './agenda.service';
 import type { AgendaItem } from './agenda.types';
 import type { SupportedLanguage } from '../common/i18n/supported-languages';
@@ -104,7 +106,12 @@ export class AgendaSeenService {
       if (day(was.date) !== it.date) fields.push('date');
       if ((was.start ?? null) !== (it.start ?? null)) fields.push('start');
       // Titles are words of one language: after a switch they all differ.
-      if (was.lang === lang && was.title !== it.title) fields.push('title');
+      if (
+        was.lang === lang &&
+        was.title !== it.title &&
+        !sameSaidBetter(was.title, it.title, PART_NAMES[lang])
+      )
+        fields.push('title');
       if (!sameList(was.with ?? [], withNow)) fields.push('with');
       if ((was.place ?? null) !== (it.place ?? null)) fields.push('place');
       if (fields.length) {

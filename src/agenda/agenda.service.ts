@@ -1,4 +1,5 @@
 import { wifeComes } from '../co-visit-items/co-visit-wife';
+import { closingPrayers, partLabelKey } from '../common/closing-prayer';
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { Between, DataSource, In, IsNull, Not } from 'typeorm';
@@ -366,6 +367,11 @@ export class AgendaService {
         a.assistantPublisherId === pid ? a.publisherId : a.assistantPublisherId,
       ),
     );
+    const closing = await closingPrayers(
+      this.ds.getRepository(Assignment),
+      congregationId,
+      parts.map((a) => day(a.weekStartDate)),
+    );
     for (const a of parts) {
       rank.set(
         `part:${a.id}${a.assistantPublisherId === pid ? ':assistant' : ''}`,
@@ -379,7 +385,7 @@ export class AgendaService {
       const title = labelOf(
         {
           type: 'part',
-          labelKey: a.partKey,
+          labelKey: partLabelKey(a, closing),
           labelTitle: a.partTitle,
           assistant: asAssistant,
           slot: null,

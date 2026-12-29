@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { CLOSING_PRAYER_PART, closingPrayerOf } from '../common/closing-prayer';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Between, In, Not, Repository } from 'typeorm';
 import { AssignmentStatus } from '../common/enums/assignment-status.enum';
@@ -217,6 +218,17 @@ export class PublisherActivityService {
       if (!keys.has(a.partKey)) continue;
       if (String(a.status) === 'cancelled') continue;
       if (a.weekStartDate >= weekStart) continue;
+      // The guest stayed and prayed: the second brother did not (R-87).
+      if (a.partKey === CLOSING_PRAYER_PART && a.speakerStays === true) {
+        const c = closingPrayerOf(
+          rows.filter(
+            (r) =>
+              r.weekStartDate === a.weekStartDate &&
+              r.eventType === a.eventType,
+          ),
+        );
+        if (c?.who === 'guest' && c.stays === true) continue;
+      }
       if (a.publisherId) {
         const e = entry(a.publisherId);
         if (!e.lastPrimaryAt || a.weekStartDate > e.lastPrimaryAt) {

@@ -15,6 +15,7 @@ import {
   effectivePlaces,
 } from '../duty-places/duty-places.service';
 import type { PlaceSpec } from '../duties/duty-places';
+import { CLOSING_PRAYER_PART, closingPrayerOf } from '../common/closing-prayer';
 import { refusal } from '../common/errors/refusal';
 
 /**
@@ -89,6 +90,11 @@ export interface ProgrammeReadiness {
   total: number;
   /** Part keys still without a person. The caller names them. */
   missing: string[];
+  /**
+   * The closing prayer among the missing is the SECOND brother's place: a
+   * guest speaks, and nobody is named for when he leaves (R-87).
+   */
+  secondPrayer?: true;
   /**
    * Set when the reader is not told about the programme at all (see
    * programme-readers.ts); the other four fields are then empty on purpose.
@@ -212,10 +218,11 @@ export class ReadinessService {
  * programme is complete, so the same count must answer both screens.
  */
 export function countProgramme(
-  rows: Pick<
+  rows: (Pick<
     Assignment,
     'partKey' | 'status' | 'publisherId' | 'speakerName'
-  >[],
+  > &
+    Partial<Pick<Assignment, 'weekStartDate'>>)[],
 ): ProgrammeReadiness {
   if (rows.length === 0) {
     return { loaded: false, assigned: 0, total: 0, missing: [] };
@@ -232,6 +239,9 @@ export function countProgramme(
       a.partKey === 'co_service_talk' &&
       a.status !== AssignmentStatus.CANCELLED,
   );
+  // Our own speaker says the closing prayer himself: his empty line is no gap.
+  const closing = closingPrayerOf(rows);
+  let secondPrayer = false;
   for (const a of rows) {
     if (SONG_KEYS.has(a.partKey)) continue;
     if (NOT_OURS_TO_ASSIGN.has(a.partKey)) continue;
@@ -250,9 +260,21 @@ export function countProgramme(
     // same; counting only publisherId made every weekend with a visiting
     // speaker «not ready · no speaker» (25 September).
     if (a.publisherId || a.speakerName?.trim()) assigned += 1;
-    else missing.push(a.partKey);
+    else if (a.partKey === CLOSING_PRAYER_PART && closing?.who === 'ours')
+      assigned += 1;
+    else {
+      missing.push(a.partKey);
+      if (a.partKey === CLOSING_PRAYER_PART && closing?.who === 'guest')
+        secondPrayer = true;
+    }
   }
-  return { loaded: true, assigned, total, missing };
+  return {
+    loaded: true,
+    assigned,
+    total,
+    missing,
+    ...(secondPrayer ? { secondPrayer: true as const } : {}),
+  };
 }
 
 /**

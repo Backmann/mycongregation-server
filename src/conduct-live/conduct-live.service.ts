@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, LessThan, MoreThan, Repository } from 'typeorm';
@@ -16,6 +17,14 @@ import { EventType } from '../common/enums/event-type.enum';
 import { runsIt, timekeeperOf } from '../common/timekeeper';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { refusal } from '../common/errors/refusal';
+import { AuditLogService } from '../audit-log/audit-log.service';
+import { AssignmentStatus } from '../common/enums/assignment-status.enum';
+import {
+  CLOSING_PRAYER_PART,
+  PUBLIC_TALK_PART,
+  closingPrayerOf,
+  guestKeyOf,
+} from '../common/closing-prayer';
 import { isUniqueViolation } from '../common/un-delete';
 import {
   isCongregationElder,
@@ -116,6 +125,8 @@ export class ConductLiveService {
     @InjectRepository(Duty)
     private readonly duties: Repository<Duty>,
     private readonly meetingDay: MeetingDayService,
+    @Optional()
+    private readonly auditLog?: AuditLogService,
   ) {}
 
   /**
@@ -509,6 +520,88 @@ export class ConductLiveService {
       row.chairmanSeenAt = now;
     }
     return { live: await this.view(row, user, deviceId), roles };
+  }
+
+  /**
+   * «Останется ли докладчик?» (R-87, 29 December 2026). Said on the
+   * meeting's day by whoever runs it — the chairman, who receives the guest,
+   * or the timekeeper — and may be said again: he stays, he leaves, or not
+   * known after all (null). It is kept on the prayer's line, so every screen
+   * of the meeting has it at its next ask (programmeStamp).
+   *
+   * No name and no notice goes out: the second brother sits in the hall with
+   * his telephone silent; he was told beforehand to be ready.
+   */
+  async guestStays(
+    user: AuthenticatedUser,
+    weekStartDate: string,
+    stays: boolean | null,
+    about: string,
+    now = new Date(),
+  ): Promise<{ stays: boolean | null }> {
+    const week = this.monday(weekStartDate);
+    const kind = EventType.WEEKEND;
+    if (
+      !(await this.mayRun(user, week, kind)) &&
+      !this.holds(
+        await this.findRow(user.congregationId, week, kind, false),
+        user,
+        now,
+      )
+    )
+      throw this.forbidden();
+    await this.refuseIfOver(user.congregationId, week, kind);
+    await this.refuseIfBefore(user.congregationId, week, kind);
+    const rows = await this.assignments.find({
+      where: {
+        congregationId: user.congregationId,
+        weekStartDate: week,
+        eventType: kind,
+      },
+    });
+    const lives = (key: string) =>
+      rows.find(
+        (r) => r.partKey === key && r.status !== AssignmentStatus.CANCELLED,
+      );
+    const prayer = lives(CLOSING_PRAYER_PART);
+    const talk = lives(PUBLIC_TALK_PART);
+    const closing = closingPrayerOf(rows);
+    if (closing?.who !== 'guest' || !prayer || !talk) {
+      throw new ConflictException(
+        refusal(
+          'CLOSING_PRAYER_NO_GUEST',
+          'No guest speaker says the closing prayer at this meeting.',
+        ),
+      );
+    }
+    // Another guest was put on the talk while the question stood on the
+    // screen: what was said of the first is not said of him.
+    if (about !== guestKeyOf(talk)) {
+      throw new ConflictException(
+        refusal(
+          'CLOSING_PRAYER_OTHER_GUEST',
+          'The speaker has been replaced since; look again and answer about him.',
+        ),
+      );
+    }
+    if (closing.stays === stays) return { stays };
+    await this.assignments.update(
+      { id: prayer.id, congregationId: user.congregationId },
+      {
+        speakerStays: stays,
+        speakerStaysFor: stays === null ? null : guestKeyOf(talk),
+      },
+    );
+    await this.auditLog?.logUpdate({
+      tenantId: user.congregationId,
+      entityType: 'assignment',
+      entityId: prayer.id,
+      subjectId: prayer.publisherId ?? null,
+      before: { speakerStays: closing.stays },
+      after: { speakerStays: stays },
+      fields: ['speakerStays'],
+    });
+    return { stays };
   }
 
   private checkState(state: unknown): Record<string, unknown> {

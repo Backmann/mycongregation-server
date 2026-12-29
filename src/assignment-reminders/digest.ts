@@ -1,5 +1,9 @@
 import { MEETING_NAMES, PART_NAMES } from '../common/i18n/push-strings';
 import {
+  SECOND_PRAYER_LABEL,
+  TALK_AND_PRAYER_LABEL,
+} from '../common/closing-prayer';
+import {
   HALL,
   hallWord,
   noteToSay,
@@ -382,7 +386,9 @@ const ROLE_NAMED = new Set<string>([
   'weekend_chairman',
   'weekend_opening_prayer',
   'weekend_closing_prayer',
+  SECOND_PRAYER_LABEL,
   'public_talk_speaker',
+  TALK_AND_PRAYER_LABEL,
   'watchtower_conductor',
   'watchtower_reader',
   'co_service_talk',

@@ -14,6 +14,7 @@ import { ConductLiveService } from './conduct-live.service';
 import { conductKind } from '../common/conduct-kind';
 import {
   DEVICE_ID_RE,
+  GuestStaysDto,
   TakeConductLiveDto,
   WriteConductLiveDto,
 } from './dto/conduct-live.dto';
@@ -97,6 +98,20 @@ export class ConductLiveController {
       dto.practice,
     );
     return { live, serverNow: new Date().toISOString() };
+  }
+
+  /** Whether the guest speaker stays for the closing prayer (R-87). */
+  @Put('guest-stays')
+  async guestStays(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: GuestStaysDto,
+  ) {
+    return this.service.guestStays(
+      user,
+      dto.weekStartDate,
+      dto.stays,
+      dto.about,
+    );
   }
 
   @Post('take')
