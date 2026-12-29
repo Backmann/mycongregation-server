@@ -47,8 +47,9 @@ export function inMeetingWindow(
       if (m.date === today) starts.push(minutesOf(rules.timeOf(m.kind)));
     }
   }
-  // The Memorial takes the place of a meeting and is no meeting of the week.
-  for (const e of ctx.memorials) {
+  // The Memorial takes the place of a meeting and is no meeting of the week;
+  // a special meeting of a visit is a gathering of its own.
+  for (const e of [...ctx.memorials, ...(ctx.specials ?? [])]) {
     if (e.date === today) starts.push(minutesOf(e.time));
   }
   return starts.some(

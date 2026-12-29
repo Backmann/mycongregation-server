@@ -168,7 +168,7 @@ else
   WINDOW=$(timeout 40 docker compose exec -T server timeout 30 node dist/src/release-window/cli.js </dev/null 2>/dev/null | tail -c 20 || true)
   case "$WINDOW" in
     *meeting)
-      echo "Yes, or within half an hour. The server is not replaced now; nothing was changed. Run this deploy again after the meeting."
+      echo "Yes, or within half an hour. The running server and the database were not touched. Run this deploy again after the meeting."
       echo "For a repair that cannot wait: DURING_A_MEETING=yes."
       exit 1
       ;;

@@ -71,6 +71,15 @@ describe('no release while a meeting is held', () => {
     expect(inMeetingWindow(memorial, '2026-01-08', at(20, 30))).toBe(true);
   });
 
+  it('and a special meeting of a visit', () => {
+    const special = ctx({
+      specials: [
+        { type: 'special_meeting', date: '2026-01-09', time: '19:00' },
+      ] as never,
+    });
+    expect(inMeetingWindow(special, '2026-01-09', at(19, 30))).toBe(true);
+  });
+
   it('the Monday of any day', () => {
     expect(mondayOf(SUN)).toBe('2026-01-05');
     expect(mondayOf('2026-01-05')).toBe('2026-01-05');
