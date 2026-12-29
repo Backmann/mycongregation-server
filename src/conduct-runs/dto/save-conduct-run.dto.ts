@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsIn,
   ArrayMaxSize,
   ArrayMinSize,
@@ -58,6 +59,11 @@ export class ConductRunSegmentDto {
   @Min(0)
   @Max(6 * 60 * 60)
   startSec?: number | null;
+
+  /** False: nobody timed this part (R-85). Absent: measured. */
+  @IsOptional()
+  @IsBoolean()
+  measured?: boolean;
 }
 
 export class SaveConductRunDto {
@@ -92,4 +98,19 @@ export class SaveConductRunDto {
   @IsOptional()
   @IsIn(['midweek', 'weekend'])
   eventType?: 'midweek' | 'weekend';
+
+  /**
+   * How often the running device lost the server, and for how long (R-84).
+   * No upper bound here: a side number out of range must not cost the
+   * meeting its result — the service cuts it to the meeting's length.
+   */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  linkDrops?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  linkDropSec?: number;
 }

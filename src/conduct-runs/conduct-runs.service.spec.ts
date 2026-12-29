@@ -69,6 +69,8 @@ function build(
     over?: boolean;
     before?: boolean;
     noDay?: boolean;
+    /** The run ended before the meeting's hour. */
+    tryOut?: boolean;
   } = {},
 ) {
   const chair = opts.chair === undefined ? CHAIR_PUB : opts.chair;
@@ -119,6 +121,7 @@ function build(
       {
         isOver: jest.fn(async () => opts.over === true),
         isBefore: jest.fn(async () => opts.before === true),
+        endedBeforeStart: jest.fn(async () => opts.tryOut === true),
         // The Wednesday of the week, as the week rules would say.
         meetingDate: jest.fn(async (_c: string, week: string) =>
           opts.noDay ? null : addDaysISO(week, 2),
@@ -448,5 +451,44 @@ describe('what the result teaches the forecast (R-76)', () => {
       service.save(user(UserRole.ELDER, CHAIR_USER), dto as never),
     ).rejects.toBeTruthy();
     expect(averages.record).not.toHaveBeenCalled();
+  });
+});
+
+describe('what is kept of a meeting that began by itself (R-84, R-85)', () => {
+  const admin = user(UserRole.ADMIN);
+  const startedAt = '2026-10-14T10:00:00Z';
+
+  it('a try-out ended before the hour of the meeting leaves no result', async () => {
+    const { service, runs, averages } = build({ tryOut: true });
+    await expect(
+      service.save(admin, { ...dto, startedAt }),
+    ).rejects.toMatchObject({ response: { code: 'CONDUCT_RESULT_EARLY' } });
+    expect(runs.save).not.toHaveBeenCalled();
+    expect(averages.record).not.toHaveBeenCalled();
+  });
+
+  it('an unmeasured part is kept as such; a measured one as before', async () => {
+    const { service } = build();
+    const saved = await service.save(admin, {
+      ...dto,
+      segments: [{ ...dto.segments[0], measured: false }, dto.segments[0]],
+    });
+    expect(saved.segments[0].measured).toBe(false);
+    expect(saved.segments[1]).not.toHaveProperty('measured');
+  });
+
+  it('how the link did is kept; an app that does not count it leaves null', async () => {
+    const { service } = build();
+    expect(
+      await service.save(admin, { ...dto, linkDrops: 3, linkDropSec: 95 }),
+    ).toMatchObject({ linkDrops: 3, linkDropSec: 95 });
+    // Out of range: cut to the meeting, never a refused result.
+    expect(
+      await service.save(admin, { ...dto, linkDrops: 1, linkDropSec: 90_000 }),
+    ).toMatchObject({ linkDropSec: dto.totalSec });
+    expect(await service.save(admin, dto)).toMatchObject({
+      linkDrops: null,
+      linkDropSec: null,
+    });
   });
 });

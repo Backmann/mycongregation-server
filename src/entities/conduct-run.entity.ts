@@ -46,6 +46,12 @@ export interface ConductRunSegment {
    * — where the pauses between parts fell. Absent in results saved before.
    */
   startSec?: number | null;
+  /**
+   * False: nobody timed this part (R-85) — the one who keeps the time came
+   * later, or missed a tap. Its seconds say nothing of the brother, and teach
+   * the forecast nothing. Absent: measured, as every part before.
+   */
+  measured?: boolean;
 }
 
 @Entity('conduct_runs')
@@ -100,6 +106,17 @@ export class ConductRun {
   /** When the first part began (16 October 2026); null in older results. */
   @Column({ type: 'timestamptz', name: 'started_at', nullable: true })
   startedAt!: Date | null;
+
+  /**
+   * How often, and for how many seconds in all, the device that ran the
+   * meeting had no link to the server (R-84) — how the hall's Wi-Fi did.
+   * Null: an app that does not count it.
+   */
+  @Column({ type: 'integer', name: 'link_drops', nullable: true })
+  linkDrops!: number | null;
+
+  @Column({ type: 'integer', name: 'link_drop_sec', nullable: true })
+  linkDropSec!: number | null;
 
   @Column({ type: 'uuid', name: 'saved_by', nullable: true })
   savedBy!: string | null;

@@ -49,6 +49,16 @@ export class TakeConductLiveDto {
   @IsISO8601({ strict: true })
   weekStartDate!: string;
 
+  /**
+   * A FIRST TAP over a row in which the meeting is not begun (R-84): the
+   * row's `updatedAt` as the taker last saw it. If the row has changed since
+   * — somebody began meanwhile — the take is refused. Absent: «Взять
+   * ведение», said and confirmed by a person, which always takes.
+   */
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  seenUpdatedAt?: string;
+
   @IsOptional()
   @IsObject()
   state?: Record<string, unknown>;

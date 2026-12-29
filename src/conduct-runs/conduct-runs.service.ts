@@ -168,6 +168,7 @@ export class ConductRunsService {
       actualSec: s.actualSec,
       counselSec: s.counselSec ?? null,
       startSec: s.startSec ?? null,
+      ...(s.measured === false ? { measured: false } : {}),
     }));
     // BEFORE THE MEETING'S DAY THERE IS NO RESULT (R-73, 22 November 2026):
     // a run then is a rehearsal, and a rehearsal is never kept.
@@ -176,6 +177,25 @@ export class ConductRunsService {
         refusal(
           'CONDUCT_RESULT_EARLY',
           'The meeting is not held yet; a run before its day is not kept.',
+        ),
+      );
+    }
+    // NOR ON ITS DAY BEFORE IT HAS BEGUN (R-84): a run tried out at noon and
+    // ended before the meeting's hour is no result of it. If nobody ran the
+    // meeting itself, the try-out stood as how it went.
+    if (
+      dto.startedAt &&
+      (await this.meetingDay.endedBeforeStart(
+        user.congregationId,
+        week,
+        kind,
+        new Date(Date.parse(dto.startedAt) + dto.totalSec * 1000),
+      ))
+    ) {
+      throw new ConflictException(
+        refusal(
+          'CONDUCT_RESULT_EARLY',
+          'This run ended before the meeting began; it is not kept.',
         ),
       );
     }
@@ -214,6 +234,12 @@ export class ConductRunsService {
     row.totalSec = dto.totalSec;
     row.plannedSec = dto.plannedSec;
     row.startedAt = dto.startedAt ? new Date(dto.startedAt) : null;
+    row.linkDrops =
+      dto.linkDrops === undefined ? null : Math.min(dto.linkDrops, 9999);
+    row.linkDropSec =
+      dto.linkDropSec === undefined
+        ? null
+        : Math.min(dto.linkDropSec, dto.totalSec);
     row.savedBy = user.id;
     row.savedAt = now;
     const saved = await this.runs.save(row);

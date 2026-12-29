@@ -177,4 +177,22 @@ describe('what a finished meeting teaches the forecast (R-76, R-77)', () => {
     expect(median(w([90, 85, 95]))).toBe(90);
     expect(median([])).toBeNull();
   });
+
+  it('a part nobody timed teaches nothing, and no walk is measured from it (R-85)', () => {
+    const untimed = (key: string, startSec: number, actualSec: number) => ({
+      ...seg(key, startSec, actualSec),
+      measured: false,
+    });
+    const m = measuresOf(
+      [
+        seg('treasures_talk', 360, 600),
+        // Its end would leave a walk of 40 s before the next.
+        untimed('spiritual_gems', 980, 600),
+        seg('bible_reading', 1620, 240),
+        untimed('midweek_closing_prayer', 5800, 233),
+      ],
+      () => 150,
+    );
+    expect(m).toEqual({});
+  });
 });

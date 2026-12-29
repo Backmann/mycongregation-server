@@ -878,3 +878,66 @@ describe('a rehearsal (R-73, 22 November 2026)', () => {
     });
   });
 });
+
+describe('the meeting begins by itself (R-84, 29 December 2026)', () => {
+  const write = (s: ConductLiveService, id: string, device: string) =>
+    s.write(
+      user(UserRole.PUBLISHER, id),
+      WEEK,
+      0,
+      STATE,
+      NOW,
+      EventType.MIDWEEK,
+      device,
+      false,
+    );
+  /** The row of the other brother appears between our look and our write. */
+  const raced = (controllerUserId: string, controllerDeviceId: string) => {
+    const { service, live } = build({
+      row: { controllerUserId, controllerDeviceId },
+    });
+    live.findOne.mockImplementationOnce(async () => null);
+    live.save.mockImplementationOnce(async () => {
+      throw Object.assign(new Error('duplicate key'), { code: '23505' });
+    });
+    return { service, live };
+  };
+
+  it('two in the same second: the other is told who runs it, not a server error', async () => {
+    const { service } = raced(CHAIR_USER, 'device-chair');
+    await expect(
+      write(service, KEEPER_USER, 'device-keeper'),
+    ).rejects.toMatchObject({ response: { code: 'CONDUCT_LIVE_NOT_YOURS' } });
+  });
+
+  it('any other failure of the database stays a failure', async () => {
+    const { service, live } = build({ row: null });
+    live.save.mockImplementationOnce(async () => {
+      throw new Error('connection terminated');
+    });
+    await expect(write(service, KEEPER_USER, 'device-keeper')).rejects.toThrow(
+      'connection terminated',
+    );
+  });
+
+  it('the one who is to run it sees that the stage screen is on the line', async () => {
+    const { service } = build({ row: null });
+    const ask = (role: UserRole, id: string, week = WEEK) =>
+      service.find(user(role, id), week, NOW);
+    expect(
+      (await ask(UserRole.PUBLISHER, KEEPER_USER)).roles.stageSeenAt,
+    ).toBeNull();
+    await ask(UserRole.STAGE, 'user-stage');
+    expect((await ask(UserRole.PUBLISHER, KEEPER_USER)).roles.stageSeenAt).toBe(
+      NOW.toISOString(),
+    );
+    // Of another week's meeting, and for one who only watches: nothing.
+    expect(
+      (await ask(UserRole.PUBLISHER, KEEPER_USER, '2026-10-26')).roles
+        .stageSeenAt,
+    ).toBeNull();
+    expect(
+      (await ask(UserRole.PUBLISHER, ELDER_USER)).roles.stageSeenAt,
+    ).toBeNull();
+  });
+});

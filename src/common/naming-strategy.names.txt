@@ -317,6 +317,8 @@ column conduct_runs.created_at
 column conduct_runs.deleted_at
 column conduct_runs.event_type
 column conduct_runs.id
+column conduct_runs.link_drop_sec
+column conduct_runs.link_drops
 column conduct_runs.planned_sec
 column conduct_runs.room
 column conduct_runs.saved_at

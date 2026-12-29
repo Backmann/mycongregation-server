@@ -112,6 +112,7 @@ export class ConductLiveController {
       conductKind(dto.eventType),
       dto.deviceId ?? null,
       dto.practice,
+      dto.seenUpdatedAt ? new Date(dto.seenUpdatedAt) : null,
     );
     return { live, serverNow: new Date().toISOString() };
   }

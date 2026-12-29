@@ -88,3 +88,37 @@ describe('before the day and on it (R-73, 22 November 2026)', () => {
     expect(await svc.isBefore('c1', week)).toBe(false);
   });
 });
+
+describe('ended before the meeting began (R-84, 29 December 2026)', () => {
+  const week = '2026-10-12';
+  const svc = (time: string | null) =>
+    new MeetingDayService(
+      {
+        contextOf: jest.fn(async () => ({})),
+        rulesFrom: jest.fn(() => ({
+          meetings: [{ date: '2026-10-14', kind: 'midweek' }],
+          timeOf: () => time,
+        })),
+      } as never,
+      { timezoneOf: jest.fn(async () => 'Europe/Berlin') } as never,
+    );
+  const ended = (time: string | null, iso: string, kind = 'midweek') =>
+    svc(time).endedBeforeStart('c1', week, kind as never, new Date(iso));
+
+  it("a try-out at noon did; one that ends after the hour did not — by the congregation's clock", async () => {
+    // 19:00 in Berlin is 17:00 UTC in summer time.
+    expect(await ended('19:00', '2026-10-14T10:30:00Z')).toBe(true);
+    expect(await ended('19:00', '2026-10-14T16:59:00Z')).toBe(true);
+    expect(await ended('19:00', '2026-10-14T17:00:00Z')).toBe(false);
+    expect(await ended('19:00', '2026-10-14T18:45:00Z')).toBe(false);
+  });
+
+  it('after midnight, or on a later day, it did not', async () => {
+    expect(await ended('19:00', '2026-10-15T08:00:00Z')).toBe(false);
+  });
+
+  it('with no hour, or no such meeting, nothing is refused', async () => {
+    expect(await ended(null, '2026-10-14T10:30:00Z')).toBe(false);
+    expect(await ended('19:00', '2026-10-14T10:30:00Z', 'weekend')).toBe(false);
+  });
+});
